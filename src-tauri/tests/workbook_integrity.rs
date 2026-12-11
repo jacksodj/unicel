@@ -83,6 +83,8 @@ fn example_file_names_must_be_bare_file_names() {
 #[test]
 fn currency_rates_must_be_positive_and_finite() {
     let state = AppState::default();
+    // The rates belong to the workbook.
+    create_workbook_impl(&state, "t".into()).unwrap();
     for rate in [0.0, -1.5, f64::NAN, f64::INFINITY] {
         assert!(
             set_currency_rate_impl(&state, "CAD".into(), rate).is_err(),

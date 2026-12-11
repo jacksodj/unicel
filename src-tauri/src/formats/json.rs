@@ -1,6 +1,7 @@
 // JSON serialization for workbook files (.usheet format)
 
 use crate::core::cell::{Cell, CellValue};
+use crate::core::settings::UnitPreferences;
 use crate::core::table::{CellAddr, Sheet};
 use crate::core::units::{parse_unit_lenient, Unit, UnitLibrary};
 use crate::core::workbook::{DisplayPreference, Workbook, WorkbookSettings};
@@ -169,11 +170,18 @@ pub struct NamedRangeData {
     cell_address: String,
 }
 
+/// The workbook's settings as stored.
+///
+/// `unit_preferences` was added in format 1.0 without a version bump: it is
+/// optional on read (a file without it, or with only some of its fields,
+/// gets the defaults for what is missing) and always written.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct WorkbookSettingsData {
     display_preference: String, // "AsEntered", "Metric", "Imperial"
     auto_recalculate: bool,
     show_warnings: bool,
+    #[serde(default)]
+    unit_preferences: UnitPreferences,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -510,6 +518,12 @@ impl WorkbookData {
         workbook.set_display_preference(display_preference.unwrap_or_default());
         workbook.settings_mut().auto_recalculate = self.settings.auto_recalculate;
         workbook.settings_mut().show_warnings = self.settings.show_warnings;
+        if let Err(e) = workbook.set_unit_preferences(self.settings.unit_preferences.clone()) {
+            warnings.push(LoadWarning::workbook(format!(
+                "The unit preferences could not be used ({}); the defaults apply.",
+                e
+            )));
+        }
 
         // Restore named ranges before registering dependencies, so formulas
         // that use a name depend on the named cell.
@@ -577,24 +591,15 @@ fn unique_sheet_name(workbook: &Workbook, name: &str) -> String {
 impl WorkbookSettingsData {
     fn from_settings(settings: &WorkbookSettings) -> Self {
         Self {
-            display_preference: match settings.display_preference {
-                DisplayPreference::AsEntered => "AsEntered",
-                DisplayPreference::Metric => "Metric",
-                DisplayPreference::Imperial => "Imperial",
-            }
-            .to_string(),
+            display_preference: settings.display_preference.name().to_string(),
             auto_recalculate: settings.auto_recalculate,
             show_warnings: settings.show_warnings,
+            unit_preferences: settings.unit_preferences.clone(),
         }
     }
 
     fn to_display_preference(&self) -> Option<DisplayPreference> {
-        match self.display_preference.as_str() {
-            "AsEntered" => Some(DisplayPreference::AsEntered),
-            "Metric" => Some(DisplayPreference::Metric),
-            "Imperial" => Some(DisplayPreference::Imperial),
-            _ => None,
-        }
+        DisplayPreference::from_name(&self.display_preference)
     }
 }
 

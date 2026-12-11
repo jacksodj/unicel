@@ -72,12 +72,13 @@ fn test_area_conversion_ft2_to_m2() {
     // Set a cell with area value
     let cell = Cell::new(100.0, parse_unit("ft^2"));
 
-    {
-        let mut wb = state.workbook.lock().unwrap();
-        let workbook = wb.as_mut().unwrap();
-        let addr = CellAddr::from_string("A1").unwrap();
-        workbook.active_sheet_mut().set(addr, cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let addr = CellAddr::from_string("A1").unwrap();
+            workbook.active_sheet_mut().set(addr, cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     // Switch to metric mode
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
@@ -124,12 +125,13 @@ fn test_reciprocal_area_conversion_1_per_ft2() {
         ),
     );
 
-    {
-        let mut wb = state.workbook.lock().unwrap();
-        let workbook = wb.as_mut().unwrap();
-        let addr = CellAddr::from_string("A1").unwrap();
-        workbook.active_sheet_mut().set(addr, cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let addr = CellAddr::from_string("A1").unwrap();
+            workbook.active_sheet_mut().set(addr, cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     // Switch to metric mode
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
@@ -166,12 +168,13 @@ fn test_volume_conversion_ft3_to_m3() {
 
     let cell = Cell::new(10.0, parse_unit("ft^3"));
 
-    {
-        let mut wb = state.workbook.lock().unwrap();
-        let workbook = wb.as_mut().unwrap();
-        let addr = CellAddr::from_string("A1").unwrap();
-        workbook.active_sheet_mut().set(addr, cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let addr = CellAddr::from_string("A1").unwrap();
+            workbook.active_sheet_mut().set(addr, cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
@@ -210,12 +213,13 @@ fn test_price_per_area_conversion() {
         ),
     );
 
-    {
-        let mut wb = state.workbook.lock().unwrap();
-        let workbook = wb.as_mut().unwrap();
-        let addr = CellAddr::from_string("A1").unwrap();
-        workbook.active_sheet_mut().set(addr, cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let addr = CellAddr::from_string("A1").unwrap();
+            workbook.active_sheet_mut().set(addr, cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
@@ -258,18 +262,20 @@ fn test_mixed_compound_unit_mi_per_hr2() {
         ),
     );
 
-    {
-        let mut wb = state.workbook.lock().unwrap();
-        let workbook = wb.as_mut().unwrap();
-        let addr = CellAddr::from_string("A1").unwrap();
-        workbook.active_sheet_mut().set(addr, cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let addr = CellAddr::from_string("A1").unwrap();
+            workbook.active_sheet_mut().set(addr, cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     // Set preferences to use km and s
     {
-        let mut prefs = state.unit_preferences.lock().unwrap();
+        let mut prefs = workbook::get_unit_preferences_impl(&state).unwrap();
         prefs.metric_length = "km".to_string();
         prefs.metric_time = "s".to_string();
+        workbook::update_unit_preferences_impl(&state, prefs).unwrap();
     }
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
@@ -313,12 +319,13 @@ fn test_area_with_numerator_exponent_ft2_per_s() {
         ),
     );
 
-    {
-        let mut wb = state.workbook.lock().unwrap();
-        let workbook = wb.as_mut().unwrap();
-        let addr = CellAddr::from_string("A1").unwrap();
-        workbook.active_sheet_mut().set(addr, cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let addr = CellAddr::from_string("A1").unwrap();
+            workbook.active_sheet_mut().set(addr, cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 

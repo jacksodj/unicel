@@ -6,6 +6,7 @@
 
 use crate::core::address::{column_to_number, number_to_column};
 use crate::core::cell::Cell;
+use crate::core::settings::{MetricSystem, SettingsError, UnitPreferences};
 use crate::core::table::{CellAddr, Sheet, SheetError};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -56,11 +57,40 @@ pub enum DisplayPreference {
     Imperial,
 }
 
-/// Workbook settings
+impl DisplayPreference {
+    /// The preference's name as the frontend sends it and `.usheet` stores
+    /// it: `"AsEntered"`, `"Metric"` or `"Imperial"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AsEntered => "AsEntered",
+            Self::Metric => "Metric",
+            Self::Imperial => "Imperial",
+        }
+    }
+
+    /// The preference with this [name](DisplayPreference::name) (exact,
+    /// case-sensitive), or `None`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "AsEntered" => Some(Self::AsEntered),
+            "Metric" => Some(Self::Metric),
+            "Imperial" => Some(Self::Imperial),
+            _ => None,
+        }
+    }
+}
+
+/// Workbook settings. The workbook owns its display mode and unit
+/// preferences, and both are saved with it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkbookSettings {
     /// Display preference for units
     pub display_preference: DisplayPreference,
+
+    /// Preferred display units, rate period, currency and display currency
+    /// rates.
+    #[serde(default)]
+    pub unit_preferences: UnitPreferences,
 
     /// Auto-recalculate on cell change
     pub auto_recalculate: bool,
@@ -73,6 +103,7 @@ impl Default for WorkbookSettings {
     fn default() -> Self {
         Self {
             display_preference: DisplayPreference::AsEntered,
+            unit_preferences: UnitPreferences::default(),
             auto_recalculate: true,
             show_warnings: true,
         }
@@ -123,6 +154,9 @@ pub struct Workbook {
 
     /// Dirty flag (has unsaved changes)
     dirty: bool,
+
+    /// Counts changes: every [`Workbook::mark_dirty`] adds one.
+    revision: u64,
 }
 
 impl Workbook {
@@ -136,6 +170,7 @@ impl Workbook {
             named_ranges: HashMap::new(),
             created_at: None,
             dirty: false,
+            revision: 0,
         }
     }
 
@@ -333,10 +368,57 @@ impl Workbook {
         &mut self.settings
     }
 
-    /// Set display preference
+    /// The display preference (As Entered, Metric, Imperial).
+    pub fn display_preference(&self) -> DisplayPreference {
+        self.settings.display_preference
+    }
+
+    /// Set the display preference. Marks the workbook dirty if it changes.
     pub fn set_display_preference(&mut self, pref: DisplayPreference) {
-        self.settings.display_preference = pref;
+        if self.settings.display_preference != pref {
+            self.settings.display_preference = pref;
+            self.mark_dirty();
+        }
+    }
+
+    /// The workbook's unit preferences.
+    pub fn unit_preferences(&self) -> &UnitPreferences {
+        &self.settings.unit_preferences
+    }
+
+    /// Replace the unit preferences, after checking every currency rate.
+    /// Marks the workbook dirty if they change; on error nothing changes.
+    pub fn set_unit_preferences(
+        &mut self,
+        preferences: UnitPreferences,
+    ) -> Result<(), SettingsError> {
+        preferences.validate()?;
+        if self.settings.unit_preferences != preferences {
+            self.settings.unit_preferences = preferences;
+            self.mark_dirty();
+        }
+        Ok(())
+    }
+
+    /// Choose the metric system (see [`UnitPreferences::set_metric_system`]).
+    /// Marks the workbook dirty.
+    pub fn set_metric_system(&mut self, system: MetricSystem) {
+        self.settings.unit_preferences.set_metric_system(system);
         self.mark_dirty();
+    }
+
+    /// Set one display currency rate (units of `currency` per US dollar).
+    /// Marks the workbook dirty; a rejected rate changes nothing.
+    pub fn set_currency_rate(
+        &mut self,
+        currency: impl Into<String>,
+        rate: f64,
+    ) -> Result<(), SettingsError> {
+        self.settings
+            .unit_preferences
+            .set_currency_rate(currency.into(), rate)?;
+        self.mark_dirty();
+        Ok(())
     }
 
     /// Check if the workbook has unsaved changes
@@ -344,9 +426,19 @@ impl Workbook {
         self.dirty
     }
 
-    /// Mark the workbook as having unsaved changes
+    /// Mark the workbook as having unsaved changes. Also advances
+    /// [`Workbook::revision`].
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// A counter that every change advances (every [`Workbook::mark_dirty`]).
+    /// A saver records it before writing and clears the dirty flag only if
+    /// it is unchanged afterwards, so an edit made during the write is not
+    /// lost from the "unsaved changes" state. Not saved in files.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Mark the workbook as saved (no unsaved changes)
@@ -1046,6 +1138,58 @@ mod tests {
 
         wb.set_name("New Name");
         assert!(wb.is_dirty());
+    }
+
+    #[test]
+    fn every_change_advances_the_revision() {
+        let mut wb = Workbook::new("Test");
+        let start = wb.revision();
+        wb.mark_clean();
+        assert_eq!(wb.revision(), start, "marking clean is not a change");
+        wb.add_sheet();
+        let after_sheet = wb.revision();
+        assert!(after_sheet > start);
+        wb.set_cell(
+            0,
+            CellAddr::new("A", 1),
+            Cell::new(1.0, Unit::dimensionless()),
+        )
+        .unwrap();
+        assert!(wb.revision() > after_sheet);
+    }
+
+    #[test]
+    fn preferences_belong_to_the_workbook() {
+        let mut wb = Workbook::new("Test");
+        wb.set_display_preference(DisplayPreference::AsEntered);
+        assert!(!wb.is_dirty(), "setting the same mode is not a change");
+
+        wb.set_metric_system(MetricSystem::CGS);
+        assert!(wb.is_dirty());
+        assert_eq!(wb.unit_preferences().metric_length, "cm");
+
+        wb.mark_clean();
+        assert!(wb.set_currency_rate("EUR", -1.0).is_err());
+        assert!(!wb.is_dirty());
+        wb.set_currency_rate("EUR", 0.5).unwrap();
+        assert_eq!(wb.unit_preferences().currency_rate("EUR"), Some(0.5));
+
+        let mut bad = wb.unit_preferences().clone();
+        bad.currency_rates.insert("XYZ".into(), 0.0);
+        assert!(wb.set_unit_preferences(bad).is_err());
+        assert_eq!(wb.unit_preferences().currency_rate("XYZ"), None);
+    }
+
+    #[test]
+    fn display_preference_names_round_trip() {
+        for pref in [
+            DisplayPreference::AsEntered,
+            DisplayPreference::Metric,
+            DisplayPreference::Imperial,
+        ] {
+            assert_eq!(DisplayPreference::from_name(pref.name()), Some(pref));
+        }
+        assert_eq!(DisplayPreference::from_name("metric"), None);
     }
 
     #[test]
