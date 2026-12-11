@@ -106,6 +106,13 @@ impl UnitLibrary {
         self.units.contains_key(symbol)
     }
 
+    /// Every symbol the library defines, in sorted order.
+    pub fn symbols(&self) -> impl Iterator<Item = &str> {
+        let mut symbols: Vec<&str> = self.units.keys().map(String::as_str).collect();
+        symbols.sort_unstable();
+        symbols.into_iter()
+    }
+
     /// Convert a value from one unit to another
     /// Returns None if units are not compatible or conversion doesn't exist
     /// Uses BFS to find multi-hop conversion paths if no direct conversion exists
@@ -836,6 +843,17 @@ impl Default for UnitLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbols_are_sorted_and_cover_the_library() {
+        let library = UnitLibrary::new();
+        let symbols: Vec<&str> = library.symbols().collect();
+        assert!(symbols.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(symbols.iter().all(|symbol| library.contains(symbol)));
+        for symbol in ["m", "ft", "USD", "GB", "month", "C"] {
+            assert!(symbols.contains(&symbol), "missing {symbol}");
+        }
+    }
 
     #[test]
     fn test_unit_library_contains_tier1_units() {

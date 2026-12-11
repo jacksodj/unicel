@@ -2,4 +2,4 @@
 
 mod mcp_server;
 
-pub use mcp_server::McpServer;
+pub use mcp_server::{run_stdio, McpServer, PROTOCOL_VERSION};
