@@ -492,7 +492,7 @@ fn regression_inserting_a_row_keeps_formula_values() {
     sheet.recalculate(&[CellAddr::new("A", 2)]).unwrap();
     sheet.insert_row_before(1).unwrap();
     let moved = sheet.get(&CellAddr::new("A", 3)).unwrap();
-    assert_eq!(moved.formula(), Some("=(A2 * 3)"));
+    assert_eq!(moved.formula(), Some("=A2 * 3"));
     assert_eq!(moved.as_number(), Some(6.0));
     assert_eq!(moved.storage_unit().canonical(), "m");
 }

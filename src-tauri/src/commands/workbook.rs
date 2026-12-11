@@ -288,27 +288,9 @@ pub fn load_workbook_impl(state: &AppState, path: String) -> Result<(), String> 
     for sheet_idx in 0..workbook.sheet_count() {
         workbook.set_active_sheet(sheet_idx).ok();
 
-        let changed_cells: Vec<CellAddr> = workbook
-            .active_sheet()
-            .cell_addresses()
-            .into_iter()
-            .filter(|addr| {
-                workbook
-                    .active_sheet()
-                    .get(addr)
-                    .map(|cell| cell.formula().is_some())
-                    .unwrap_or(false)
-            })
-            .collect();
-
-        if !changed_cells.is_empty() {
-            // Resolve named ranges before recalculation
-            let named_refs = workbook.resolve_named_ranges();
-            workbook
-                .active_sheet_mut()
-                .recalculate_with_named_refs(&changed_cells, Some(&named_refs))
-                .map_err(|e| e.to_string())?;
-        }
+        workbook
+            .recalculate_active_sheet()
+            .map_err(|e| e.to_string())?;
     }
 
     // Restore the original active sheet
@@ -650,27 +632,9 @@ pub fn set_active_sheet_impl(state: &AppState, index: usize) -> Result<(), Strin
 
     // Recalculate all formulas in the newly active sheet
     // This ensures all formula cells have up-to-date values
-    let changed_cells: Vec<CellAddr> = workbook
-        .active_sheet()
-        .cell_addresses()
-        .into_iter()
-        .filter(|addr| {
-            workbook
-                .active_sheet()
-                .get(addr)
-                .map(|cell| cell.formula().is_some())
-                .unwrap_or(false)
-        })
-        .collect();
-
-    if !changed_cells.is_empty() {
-        // Resolve named ranges before recalculation
-        let named_refs = workbook.resolve_named_ranges();
-        workbook
-            .active_sheet_mut()
-            .recalculate_with_named_refs(&changed_cells, Some(&named_refs))
-            .map_err(|e| e.to_string())?;
-    }
+    workbook
+        .recalculate_active_sheet()
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -892,6 +856,10 @@ pub fn insert_column_before_impl(state: &AppState, col: String) -> Result<(), St
         .active_sheet_mut()
         .insert_column_before(&col)
         .map_err(|e| e.to_string())?;
+    // A structural edit can change any formula's inputs.
+    workbook
+        .recalculate_active_sheet()
+        .map_err(|e| e.to_string())?;
 
     workbook.mark_dirty();
     Ok(())
@@ -904,6 +872,10 @@ pub fn insert_column_after_impl(state: &AppState, col: String) -> Result<(), Str
     workbook
         .active_sheet_mut()
         .insert_column_after(&col)
+        .map_err(|e| e.to_string())?;
+    // A structural edit can change any formula's inputs.
+    workbook
+        .recalculate_active_sheet()
         .map_err(|e| e.to_string())?;
 
     workbook.mark_dirty();
@@ -918,6 +890,10 @@ pub fn insert_row_before_impl(state: &AppState, row: usize) -> Result<(), String
         .active_sheet_mut()
         .insert_row_before(row)
         .map_err(|e| e.to_string())?;
+    // A structural edit can change any formula's inputs.
+    workbook
+        .recalculate_active_sheet()
+        .map_err(|e| e.to_string())?;
 
     workbook.mark_dirty();
     Ok(())
@@ -930,6 +906,10 @@ pub fn insert_row_after_impl(state: &AppState, row: usize) -> Result<(), String>
     workbook
         .active_sheet_mut()
         .insert_row_after(row)
+        .map_err(|e| e.to_string())?;
+    // A structural edit can change any formula's inputs.
+    workbook
+        .recalculate_active_sheet()
         .map_err(|e| e.to_string())?;
 
     workbook.mark_dirty();
@@ -944,6 +924,10 @@ pub fn delete_column_impl(state: &AppState, col: String) -> Result<(), String> {
         .active_sheet_mut()
         .delete_column(&col)
         .map_err(|e| e.to_string())?;
+    // A structural edit can change any formula's inputs.
+    workbook
+        .recalculate_active_sheet()
+        .map_err(|e| e.to_string())?;
 
     workbook.mark_dirty();
     Ok(())
@@ -956,6 +940,10 @@ pub fn delete_row_impl(state: &AppState, row: usize) -> Result<(), String> {
     workbook
         .active_sheet_mut()
         .delete_row(row)
+        .map_err(|e| e.to_string())?;
+    // A structural edit can change any formula's inputs.
+    workbook
+        .recalculate_active_sheet()
         .map_err(|e| e.to_string())?;
 
     workbook.mark_dirty();

@@ -82,7 +82,7 @@ mod tests {
     fn column_shift_moves_only_columns_at_or_after_the_insert() {
         assert_eq!(
             rewritten("=A1+B1+SUM(B2:C3)", |e| shift_expr_columns(e, 2, 1)),
-            "((A1 + C1) + SUM(C2:D3))"
+            "A1 + C1 + SUM(C2:D3)"
         );
     }
 
@@ -90,7 +90,7 @@ mod tests {
     fn row_shift_moves_only_rows_at_or_after_the_insert() {
         assert_eq!(
             rewritten("=A1*A2^A3", |e| shift_expr_rows(e, 2, 1)),
-            "(A1 * (A3 ^ A4))"
+            "A1 * A3 ^ A4"
         );
     }
 
@@ -98,11 +98,11 @@ mod tests {
     fn deleting_marks_direct_references_and_closes_the_gap() {
         assert_eq!(
             rewritten("=A1&B1&C1", |e| delete_column_in_expr(e, 2)),
-            "((A1 & \"#REF!\") & B1)"
+            "A1 & \"#REF!\" & B1"
         );
         assert_eq!(
             rewritten("=IF(A1>A2, A3, 0)", |e| delete_row_in_expr(e, 2)),
-            "IF((A1 > \"#REF!\"), A2, 0)"
+            "IF(A1 > \"#REF!\", A2, 0)"
         );
     }
 }

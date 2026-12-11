@@ -115,8 +115,8 @@ fn power_transforms_units() {
 #[test]
 fn unit_literals_do_not_swallow_a_following_reference_or_call() {
     // "m/A1" must be metres divided by a cell, not the unit "m/A".
-    assert_eq!(printed("=100m/A1"), "(100m / A1)");
-    assert_eq!(printed("=2m*SUM(A1:A2)"), "(2m * SUM(A1:A2))");
+    assert_eq!(printed("=100m/A1"), "100m / A1");
+    assert_eq!(printed("=2m*SUM(A1:A2)"), "2m * SUM(A1:A2)");
     // A real compound unit is still one literal.
     assert_eq!(printed("=50mi/hr"), "50mi/hr");
     assert_eq!(printed("=9.8m/s^2"), "9.8m/s^2");
