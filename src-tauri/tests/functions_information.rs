@@ -161,7 +161,9 @@ fn error_tests_tell_not_available_from_other_errors() {
     let cases = [
         ("1/0", 1.0, 1.0, 0.0),
         ("NA()", 1.0, 0.0, 1.0),
-        ("1m + 1s", 1.0, 1.0, 0.0),
+        // Comparing across dimensions is an error; adding fails soft.
+        ("1m > 1s", 1.0, 1.0, 0.0),
+        ("1m + 1s", 0.0, 0.0, 0.0),
         ("SQRT(\"x\")", 1.0, 1.0, 0.0),
         ("NO_SUCH_FUNCTION(1)", 1.0, 1.0, 0.0),
         ("1 + NA()", 1.0, 0.0, 1.0),

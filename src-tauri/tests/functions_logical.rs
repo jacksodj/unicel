@@ -252,7 +252,9 @@ fn iferror_catches_every_error() {
     let c = cells(&[("A1", "#DIV/0!"), ("A2", "#N/A"), ("A3", "4kg")]);
     assert_eq!(number(&c, "=IFERROR(1/0, 9)"), 9.0);
     assert_eq!(text(&c, "=IFERROR(NA(), \"none\")"), "none");
-    assert_eq!(number(&c, "=IFERROR(1m + 1s, 9)"), 9.0);
+    assert_eq!(number(&c, "=IFERROR(1m > 1s, 9)"), 9.0);
+    // Adding across dimensions fails soft, so there is nothing to catch.
+    assert_eq!(number(&c, "=IFERROR(1m + 1s, 9)"), 2.0);
     assert_eq!(number(&c, "=IFERROR(SQRT(\"x\"), 9)"), 9.0);
     assert_eq!(number(&c, "=IFERROR(NO_SUCH_FUNCTION(1), 9)"), 9.0);
     assert_eq!(number(&c, "=IFERROR(A1, 9)"), 9.0);
