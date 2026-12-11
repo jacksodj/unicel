@@ -224,17 +224,29 @@ impl Sheet {
         self.evaluate_expr(formula, named_refs)
     }
 
+    /// Evaluate an already parsed expression against this sheet, exactly as
+    /// a formula cell holding it would be evaluated. Tools that need the
+    /// engine's verdict on part of a formula (the Excel exporter asks for
+    /// the unit of each operand) use this.
+    pub fn evaluate_expr_result(
+        &self,
+        expr: &Expr,
+        named_refs: Option<&HashMap<String, (f64, Unit)>>,
+    ) -> Result<EvalResult, EvalError> {
+        let context = SheetContext {
+            sheet: self,
+            named_refs,
+        };
+        Evaluator::with_context(&self.library, &context).eval(expr)
+    }
+
     fn evaluate_expr(
         &self,
         formula: &str,
         named_refs: Option<&HashMap<String, (f64, Unit)>>,
     ) -> Result<EvalResult, SheetError> {
         let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
-        let context = SheetContext {
-            sheet: self,
-            named_refs,
-        };
-        Ok(Evaluator::with_context(&self.library, &context).eval(&expr)?)
+        Ok(self.evaluate_expr_result(&expr, named_refs)?)
     }
 
     /// Recalculate cells that depend on changed cells

@@ -1,0 +1,293 @@
+//! Fidelity of the Excel export: every exported formula, recalculated the
+//! way Excel would (plain numbers, no units), gives the value Unicel shows.
+//!
+//! The in-repo oracle is `evaluate_excel_formula`, which evaluates the
+//! Excel formula text with Unicel's own evaluator over the exported raw
+//! values. `tests/excel_libreoffice.rs` checks the same workbook with an
+//! independent spreadsheet engine when one is installed.
+
+mod excel_support;
+
+use excel_support::*;
+use unicel_lib::core::formula::FunctionRegistry;
+use unicel_lib::formats::excel::{ExportValue, Translation};
+use unicel_lib::formats::WorkbookFile;
+
+#[test]
+fn every_formula_in_the_fidelity_workbook_is_faithful_or_value_only() {
+    let plan = fidelity_workbook().plan();
+    let tally = assert_fidelity(&plan);
+    println!(
+        "fidelity workbook: {} formulas, {} values",
+        tally.formulas, tally.values
+    );
+    assert!(tally.formulas >= 80, "{tally:?}");
+}
+
+/// Cases that must stay formulas: the safety net may not hide a translator
+/// that gives up on them.
+#[test]
+fn important_cases_are_exported_as_formulas() {
+    let plan = fidelity_workbook().plan();
+    let expected = [
+        ("D1", "A13+A14"),
+        ("D14", "10-(2+3)"),
+        ("D15", "12/(2*3)"),
+        ("D16", "2^(3^2)"),
+        ("D17", "-2^2"),
+        ("D8", "(A13>A14)*1"),
+        ("E1", "A1+A2*cm_to_m_m"),
+        ("E3", "A1-A2*cm_to_m_m"),
+        ("E4", "A3+A4*in_to_ft_m"),
+        ("E5", "A5+A6*eur_to_usd_m"),
+        ("E6", "A7+(A8*f_to_c_m+f_to_c_o)"),
+        ("E8", "(A1>A2*cm_to_m_m)*1"),
+        ("E12", "(A1>A2*cm_to_m_m)*1"),
+        ("E14", "A20+A21*dollar_per_year_to_dollar_per_quarter_m"),
+        ("E15", "A1+A15"),
+        ("F1", "A9*A10*scale_mb_times_dollar_per_kb_m"),
+        ("F2", "A18*A19*scale_tb_times_dollar_per_gb_m"),
+        ("F6", "A5*A17"),
+        ("G1", "A16&\" x \"&A13"),
+        ("G2", "\"Total: \"&(A1&\" m\")"),
+        ("H1", "SUM(C1:C3)"),
+        ("H2", "AVERAGE(C1:C3)"),
+        ("H3", "MIN(C1:C3)"),
+        ("H4", "MAX(C1:C3)"),
+        ("H9", "SUM(A1,A2*cm_to_m_m)"),
+        ("H12", "IF(A1>A2*cm_to_m_m,A13,A14)"),
+        ("H13", "IF(A13<A14,A1,A2)"),
+        ("H14", "ROUND(A13/3,2)"),
+        ("H16", "CEILING(A1,30*cm_to_m_m)"),
+        ("H19", "A1*m_to_cm_m"),
+        ("H20", "A7*c_to_f_m+c_to_f_o"),
+        ("H22", "A11*mi_per_hr_to_km_per_hr_m"),
+        ("H23", "A20*dollar_per_quarter_to_dollar_per_year_m"),
+        ("I1", "I1*2"),
+        ("I2", "Q1+A2*cm_to_m_m"),
+        ("I8", "price*2"),
+    ];
+    for (address, formula) in expected {
+        assert_eq!(formula_of(&plan, 0, address), formula, "{address}");
+    }
+}
+
+#[test]
+fn values_are_unicels() {
+    let plan = fidelity_workbook().plan();
+    // Defect 2: grouping is kept.
+    assert_eq!(number(&plan, 0, "D14"), 5.0);
+    assert_eq!(number(&plan, 0, "D15"), 2.0);
+    assert_eq!(number(&plan, 0, "D16"), 512.0);
+    assert_eq!(number(&plan, 0, "D17"), 4.0);
+    // Defect 3: compatible units are converted.
+    assert_eq!(number(&plan, 0, "E1"), 1.5);
+    assert_eq!(number(&plan, 0, "E2"), 150.0);
+    assert_eq!(number(&plan, 0, "E6"), 40.0);
+    // Defect 4: scales cancel.
+    assert_eq!(number(&plan, 0, "F1"), 204_800.0);
+    assert_eq!(number(&plan, 0, "F2"), 1_536_000.0);
+    // Booleans are numbers.
+    assert_eq!(number(&plan, 0, "D8"), 1.0);
+}
+
+#[test]
+fn mixed_unit_ranges_are_values_with_a_reason() {
+    let plan = fidelity_workbook().plan();
+    for address in ["H5", "H6", "H7", "H8"] {
+        let c = cell(&plan, 0, address);
+        assert_eq!(
+            c.value_only_reason(),
+            Some("range mixes units"),
+            "{address}"
+        );
+    }
+    // The value written is Unicel's: 1 m + 50 cm + 2 m = 3.5 m.
+    assert_eq!(number(&plan, 0, "H5"), 3.5);
+}
+
+#[test]
+fn units_and_warnings_reach_the_metadata() {
+    let plan = fidelity_workbook().plan();
+    let e1 = cell(&plan, 0, "E1");
+    assert_eq!(e1.unit, "m");
+    assert_eq!(e1.excel_ref, "I1");
+    let e15 = cell(&plan, 0, "E15");
+    assert!(
+        e15.note().unwrap().contains("Incompatible units"),
+        "{e15:?}"
+    );
+    let a1 = cell(&plan, 0, "A1");
+    assert!(a1.translation.is_none());
+    assert_eq!(a1.unit, "m");
+}
+
+#[test]
+fn errors_text_lower_case_and_unknown_names() {
+    let plan = fidelity_workbook().plan();
+    // An error the formula reproduces stays a formula.
+    assert_eq!(formula_of(&plan, 0, "I4"), "1/0");
+    assert!(
+        matches!(cell(&plan, 0, "I4").value, ExportValue::Error { ref code, .. } if code == "#DIV/0!")
+    );
+    // Comparing metres with seconds fails in Unicel but not in Excel.
+    let i5 = cell(&plan, 0, "I5");
+    assert!(i5
+        .value_only_reason()
+        .unwrap()
+        .starts_with("fidelity check failed"));
+    // A lower-case reference is a (missing) name in Unicel, not a cell.
+    let i6 = cell(&plan, 0, "I6");
+    assert!(i6.value_only_reason().unwrap().contains("'b1'"), "{i6:?}");
+    assert!(matches!(i6.value, ExportValue::Error { .. }));
+    assert!(cell(&plan, 0, "I7")
+        .value_only_reason()
+        .unwrap()
+        .contains("not a known function"));
+    // Text concatenation with `+`.
+    assert_eq!(formula_of(&plan, 0, "I10"), "A16&1");
+    assert_eq!(
+        cell(&plan, 0, "G2").value,
+        ExportValue::Text("Total: 1 m".to_string())
+    );
+}
+
+#[test]
+fn named_ranges_are_defined_names_and_lookalikes_are_not() {
+    let mut b = Book::new();
+    b.num("A1", 0.2, "")
+        .name("tax_rate", "A1")
+        .num("B1", 100.0, "USD")
+        .name("b2", "B1")
+        .formula("C1", "=B1*tax_rate")
+        .formula("C2", "=b2*2");
+    let plan = b.plan();
+    assert_fidelity(&plan);
+    assert_eq!(formula_of(&plan, 0, "C1"), "C1*tax_rate");
+    let name = &plan.defined_names[0];
+    assert_eq!(name.name, "tax_rate");
+    assert_eq!(name.refers_to, "='Sheet1'!$A$1");
+    assert_eq!(plan.defined_names.len(), 1);
+    assert_eq!(plan.skipped_names[0].0, "b2");
+    assert!(cell(&plan, 0, "C2").value_only_reason().is_some());
+    assert_eq!(number(&plan, 0, "C2"), 200.0);
+}
+
+#[test]
+fn conversion_names_avoid_workbook_names() {
+    let mut b = Book::new();
+    b.num("A1", 1.0, "m")
+        .num("A2", 50.0, "cm")
+        .name("cm_to_m", "A1")
+        .formula("A3", "=A1+A2");
+    let plan = b.plan();
+    assert_fidelity(&plan);
+    assert_eq!(formula_of(&plan, 0, "A3"), "A1+A2*cm_to_m_2_m");
+}
+
+#[test]
+fn several_sheets() {
+    let mut b = Book::new();
+    b.num("A1", 2.0, "km").formula("A2", "=A1+500m");
+    b.add_sheet("Second sheet");
+    b.num("A1", 3.0, "ft").formula("B1", "=A1+6in");
+    let plan = b.plan();
+    assert_fidelity(&plan);
+    assert_eq!(formula_of(&plan, 0, "A2"), "A1+500*m_to_km_m");
+    assert_eq!(formula_of(&plan, 1, "B1"), "A1+6*in_to_ft_m");
+    assert_eq!(number(&plan, 1, "B1"), 3.5);
+}
+
+#[test]
+fn uncalculated_formulas_are_not_claimed_faithful() {
+    let mut workbook = unicel_lib::core::workbook::Workbook::new("Raw");
+    workbook
+        .active_sheet_mut()
+        .set(
+            unicel_lib::core::table::CellAddr::new("A", 1),
+            unicel_lib::core::cell::Cell::with_formula("=1+1"),
+        )
+        .unwrap();
+    let plan = unicel_lib::formats::excel::plan_export(&workbook);
+    let c = cell(&plan, 0, "A1");
+    assert!(c.value_only_reason().unwrap().contains("no value"), "{c:?}");
+}
+
+/// Every registered function, called with a handful of generic argument
+/// shapes. Whatever each function's `excel` annotation, each cell must be
+/// faithful or value-only.
+#[test]
+fn every_registered_function_is_faithful_or_value_only() {
+    let (mut b, cells) = registry_workbook();
+    let registry = FunctionRegistry::standard();
+    let plan = b.plan();
+    let tally = assert_fidelity(&plan);
+
+    let mut per_function: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
+    for (address, name) in &cells {
+        let entry = per_function.entry(name).or_default();
+        match cell(&plan, 0, address).translation.as_ref().unwrap() {
+            Translation::Formula(_) => entry.0 += 1,
+            Translation::ValueOnly { .. } => entry.1 += 1,
+        }
+    }
+    println!(
+        "{} functions, {} calls: {} exported as formulas, {} as values",
+        registry.len(),
+        cells.len(),
+        tally.formulas,
+        tally.values
+    );
+    let never: Vec<&str> = per_function
+        .iter()
+        .filter(|(_, (f, _))| *f == 0)
+        .map(|(n, _)| *n)
+        .collect();
+    println!("never exported as a formula: {never:?}");
+}
+
+/// The example workbooks: report how much is exported as formulas.
+#[test]
+fn example_workbooks_export_mostly_as_formulas() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "usheet"))
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    let (mut formulas, mut values) = (0, 0);
+    for path in paths {
+        let mut workbook = WorkbookFile::load_from_file(&path)
+            .unwrap()
+            .to_workbook()
+            .unwrap();
+        recalculate(&mut workbook);
+        let plan = unicel_lib::formats::excel::plan_export(&workbook);
+        let tally = assert_fidelity(&plan);
+        println!(
+            "{}: {} formulas, {} values",
+            path.file_name().unwrap().to_string_lossy(),
+            tally.formulas,
+            tally.values
+        );
+        for (_, c) in plan.formula_cells() {
+            if let Some(reason) = c.value_only_reason() {
+                println!("  value only {} {:?}: {reason}", c.address, c.formula);
+            }
+        }
+        formulas += tally.formulas;
+        values += tally.values;
+    }
+    let ratio = formulas as f64 / (formulas + values) as f64;
+    println!(
+        "examples: {formulas} formulas, {values} values ({:.0}% formulas)",
+        ratio * 100.0
+    );
+    assert!(
+        ratio >= 0.9,
+        "only {:.0}% exported as formulas",
+        ratio * 100.0
+    );
+}

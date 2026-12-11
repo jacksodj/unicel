@@ -4,13 +4,14 @@
 /// - Row 2 (costs): Should show 1,536,000 $, 1,500 $, 1.46484375 $
 /// - Row 3 (costs/month): Should show 1,536,000 $/Month, 1,500 $/Month, 1.46484375 $/Month
 ///
-/// Before the fix, all cells showed "1500" because formulas were exported without evaluation.
-/// After the fix, they show the correctly computed values with unit conversions applied.
+/// The cells are formulas (blue italic) that multiply by a named scale factor
+/// from the Conversions sheet, so Excel recalculates them to these values.
+/// The automated equivalent is `tests/excel_conversion_arithmetic.rs`.
 use unicel_lib::core::cell::Cell;
 use unicel_lib::core::table::CellAddr;
 use unicel_lib::core::units::{BaseDimension, Unit};
 use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::export_to_excel;
+use unicel_lib::formats::excel::{export_to_excel, plan_export};
 
 #[test]
 #[ignore] // Run manually with: cargo test --test excel_conversion_manual_check -- --ignored --nocapture
@@ -147,14 +148,24 @@ fn manual_check_excel_conversion_arithmetic() {
     );
 
     // Export to Excel
-    let output_file = "/tmp/excel_conversion_arithmetic_manual_check.xlsx";
+    let output_file = std::env::temp_dir().join("excel_conversion_arithmetic_manual_check.xlsx");
+    let output_file = output_file.to_str().unwrap();
     export_to_excel(&workbook, output_file).expect("Export failed");
+    for (_, c) in plan_export(&workbook).formula_cells() {
+        println!(
+            "  {} exported as {}",
+            c.address,
+            c.excel_formula()
+                .map(|f| format!("={f}"))
+                .unwrap_or_else(|| format!("a value ({})", c.value_only_reason().unwrap_or("")))
+        );
+    }
 
     println!("\n=== Excel file created ===");
     println!("Location: {}", output_file);
     println!("\nPlease open this file in Excel and verify:");
     println!("  Row 2 cells show: 1,536,000 $, 1,500 $, 1.46484375 $");
     println!("  Row 3 cells show: 1,536,000 $/Month, 1,500 $/Month, 1.46484375 $/Month");
-    println!("\nThe values should be static numbers (blue italic), not formulas.");
-    println!("Check the 'Unit Metadata' sheet for formula information.");
+    println!("\nThe cells should be formulas (blue italic) that recalculate to those values.");
+    println!("Check the 'Conversions' sheet for the scale factors and 'Unit Metadata' for units.");
 }
