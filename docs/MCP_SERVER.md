@@ -358,4 +358,4 @@ RUST_LOG=debug ./target/debug/unicel-mcp-server
 
 - [MCP Tool Design](./MCP_TOOL_DESIGN.md) - Detailed tool specifications
 - [Model Context Protocol](https://modelcontextprotocol.io/) - Official MCP documentation
-- [Unit Aware Spreadsheet Design](../requirements/Unit%20Aware%20Spreadsheet%20Design.md) - Unicel design document
+- [Unit Aware Spreadsheet Design](https://github.com/jacksodj/unicel/blob/main/requirements/Unit%20Aware%20Spreadsheet%20Design.md) - Unicel design document
