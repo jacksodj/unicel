@@ -145,15 +145,14 @@ fn test_invalid_sheet_index() {
 fn test_duplicate_sheet_names() {
     let mut workbook = Workbook::new("Test");
 
-    // Add sheet with duplicate name
-    workbook.add_sheet_with_name("Sheet1");
+    // A duplicate name is rejected, ignoring case as Excel does
+    assert!(workbook.add_sheet_with_name("Sheet1").is_err());
+    assert!(workbook.add_sheet_with_name("sheet1").is_err());
+    assert_eq!(workbook.sheet_count(), 1);
 
-    // System should handle this (either allow duplicates or auto-rename)
+    // A different name is accepted
+    assert_eq!(workbook.add_sheet_with_name("Sheet1 copy").unwrap(), 1);
     assert_eq!(workbook.sheet_count(), 2);
-
-    // Both sheets should exist
-    assert!(workbook.get_sheet(0).is_some());
-    assert!(workbook.get_sheet(1).is_some());
 }
 
 #[test]
@@ -529,7 +528,7 @@ fn test_unicode_in_names() {
     assert!(workbook.name().contains("🎉"));
 
     // Unicode in sheet names
-    workbook.add_sheet_with_name("Лист тест");
+    workbook.add_sheet_with_name("Лист тест").unwrap();
     let sheet = workbook.get_sheet(1).unwrap();
     assert_eq!(sheet.name(), "Лист тест");
 

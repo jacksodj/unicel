@@ -301,8 +301,8 @@ fn test_validate_unit() {
 #[test]
 fn test_list_tables() {
     let mut workbook = Workbook::new("Test Workbook");
-    workbook.add_sheet_with_name("Sales Data");
-    workbook.add_sheet_with_name("Analytics");
+    workbook.add_sheet_with_name("Sales Data").unwrap();
+    workbook.add_sheet_with_name("Analytics").unwrap();
 
     let workbook = Arc::new(Mutex::new(workbook));
     let unit_library = Arc::new(UnitLibrary::new());
@@ -334,7 +334,7 @@ fn test_list_tables() {
 #[test]
 fn test_get_workbook_metadata() {
     let mut workbook = Workbook::new("My Test Workbook");
-    workbook.add_sheet_with_name("Data");
+    workbook.add_sheet_with_name("Data").unwrap();
 
     // Add some cells
     {
@@ -486,8 +486,8 @@ fn test_server_creation() {
 #[test]
 fn test_multi_sheet_operations() {
     let mut workbook = Workbook::new("Multi-Sheet Test");
-    workbook.add_sheet_with_name("Sheet2");
-    workbook.add_sheet_with_name("Sheet3");
+    workbook.add_sheet_with_name("Sheet2").unwrap();
+    workbook.add_sheet_with_name("Sheet3").unwrap();
 
     // Add cells to different sheets
     {

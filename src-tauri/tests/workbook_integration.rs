@@ -107,7 +107,7 @@ fn test_multi_sheet_workflow() {
     let mut workbook = Workbook::new("Multi-Sheet Test");
 
     // Add second sheet
-    let sheet2_idx = workbook.add_sheet_with_name("Sheet2");
+    let sheet2_idx = workbook.add_sheet_with_name("Sheet2").unwrap();
 
     // Add data to first sheet
     workbook

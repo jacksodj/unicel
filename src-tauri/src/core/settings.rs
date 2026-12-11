@@ -2,6 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use thiserror::Error;
+
+/// A rejected change to the unit preferences.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum SettingsError {
+    #[error("Invalid exchange rate for {currency}: {rate} (it must be a positive, finite number)")]
+    InvalidCurrencyRate { currency: String, rate: f64 },
+}
 
 /// Metric system variant
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -115,9 +123,35 @@ impl UnitPreferences {
         Some(usd_value * to_rate)
     }
 
-    /// Update a currency conversion rate
-    pub fn set_currency_rate(&mut self, currency: String, rate: f64) {
+    /// Update a currency conversion rate (units of `currency` per US
+    /// dollar). Rejects zero, negative, infinite and NaN rates, which would
+    /// make conversions divide by zero or produce nonsense.
+    pub fn set_currency_rate(&mut self, currency: String, rate: f64) -> Result<(), SettingsError> {
+        Self::check_currency_rate(&currency, rate)?;
         self.currency_rates.insert(currency, rate);
+        Ok(())
+    }
+
+    /// Check every stored currency rate (for preferences that arrive whole,
+    /// for example from the frontend).
+    pub fn validate(&self) -> Result<(), SettingsError> {
+        let mut rates: Vec<_> = self.currency_rates.iter().collect();
+        rates.sort_by(|a, b| a.0.cmp(b.0));
+        for (currency, rate) in rates {
+            Self::check_currency_rate(currency, *rate)?;
+        }
+        Ok(())
+    }
+
+    fn check_currency_rate(currency: &str, rate: f64) -> Result<(), SettingsError> {
+        if rate.is_finite() && rate > 0.0 {
+            Ok(())
+        } else {
+            Err(SettingsError::InvalidCurrencyRate {
+                currency: currency.to_string(),
+                rate,
+            })
+        }
     }
 
     /// Get all available currencies
@@ -177,7 +211,25 @@ mod tests {
     #[test]
     fn test_set_currency_rate() {
         let mut prefs = UnitPreferences::default();
-        prefs.set_currency_rate("CAD".to_string(), 1.35);
+        prefs.set_currency_rate("CAD".to_string(), 1.35).unwrap();
         assert_eq!(prefs.currency_rates.get("CAD"), Some(&1.35));
+    }
+
+    #[test]
+    fn test_set_currency_rate_rejects_zero_negative_and_non_finite() {
+        let mut prefs = UnitPreferences::default();
+        for rate in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                prefs.set_currency_rate("CHF".to_string(), rate).is_err(),
+                "{rate} accepted"
+            );
+            assert!(prefs.set_currency_rate("CAD".to_string(), rate).is_err());
+        }
+        assert_eq!(prefs.currency_rates.get("CHF"), None);
+        assert_eq!(prefs.currency_rates.get("CAD"), Some(&1.36));
+        assert!(prefs.validate().is_ok());
+
+        prefs.currency_rates.insert("XYZ".to_string(), 0.0);
+        assert!(prefs.validate().is_err());
     }
 }

@@ -286,7 +286,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sheet1.recalculate(&changed1)?;
 
     // Sheet 2: EU West (Ireland) - Similar structure with EUR pricing
-    let sheet2_idx = workbook.add_sheet_with_name("EU West");
+    let sheet2_idx = workbook.add_sheet_with_name("EU West")?;
     let sheet2 = workbook.get_sheet_mut(sheet2_idx).unwrap();
 
     sheet2.set(
@@ -392,7 +392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sheet2.recalculate(&changed2)?;
 
     // Sheet 3: Scaling Scenario
-    let sheet3_idx = workbook.add_sheet_with_name("Scaling Scenario");
+    let sheet3_idx = workbook.add_sheet_with_name("Scaling Scenario")?;
     let sheet3 = workbook.get_sheet_mut(sheet3_idx).unwrap();
 
     sheet3.set(
