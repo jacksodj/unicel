@@ -16,14 +16,14 @@ Use this directory as the starting point for project documentation.
 ## Demos & References
 
 - [Demo Script](./DEMO_SCRIPT.md) - Demo walkthrough for showcasing Unicel
-- [Design Document](../requirements/Unit%20Aware%20Spreadsheet%20Design.md) - Core technical specification
-- [Use Cases](../requirements/use%20cases/) - Example problem domains and workbook scenarios
+- [Design Document](https://github.com/jacksodj/unicel/blob/main/requirements/Unit%20Aware%20Spreadsheet%20Design.md) - Core technical specification
+- [Use Cases](https://github.com/jacksodj/unicel/tree/main/requirements/use%20cases) - Example problem domains and workbook scenarios
 
 ## Contributing
 
-- [Repository README](../README.md) - Project overview and quick start
+- [Repository README](https://github.com/jacksodj/unicel/blob/main/README.md) - Project overview and quick start
 - [Contributing Guide](./CONTRIBUTING.md) - Contribution workflow and expectations
-- [Agent Guidance](../AGENTS.md) - Repository-specific development guidance for coding agents
+- [Agent Guidance](https://github.com/jacksodj/unicel/blob/main/AGENTS.md) - Repository-specific development guidance for coding agents
 
 ## Release History
 
