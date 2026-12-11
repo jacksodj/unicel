@@ -55,12 +55,12 @@ fn test_add_incompatible_units() {
         Expr::number_with_unit(100.0, "m"),
         Expr::number_with_unit(50.0, "kg"),
     );
-    let result = eval.eval(&expr);
-    assert!(result.is_err());
-    assert!(matches!(
-        result.unwrap_err(),
-        EvalError::IncompatibleUnits { .. }
-    ));
+    // Fail soft: calculate on the raw numbers, dimensionless result, warning.
+    let result = eval.eval(&expr).unwrap();
+    assert_eq!(result.as_number(), Some(150.0));
+    assert!(result.unit.is_dimensionless());
+    let warning = result.warning.expect("incompatible addition must warn");
+    assert!(warning.contains("m") && warning.contains("kg"), "{warning}");
 }
 
 #[test]

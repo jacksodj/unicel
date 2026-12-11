@@ -142,15 +142,39 @@ date display format yet, so `=TODAY()` shows a number unless wrapped in
 `TEXT(..., "yyyy-mm-dd")`. Durations that date functions return (`DAYS`,
 `DATEDIF`) carry time units. See O4.
 
+## Unit rules
+
+### D19. Incompatible units fail soft (owner correction)
+
+**Decided by the owner.** I had left the engine returning an
+`IncompatibleUnits` error for `5m + 10s` and logged it as an open question.
+The user guide and the design spec are explicit: Unicel shows a warning,
+still performs the operation, and the result is dimensionless. The engine now
+does that:
+
+- `+` and `-` on incompatible units (including a unit and a plain number)
+  calculate on the raw numbers, return a dimensionless result and a warning.
+- Aggregates that need a common unit (`SUM`, `AVERAGE`, `MIN`, `MAX`,
+  `MEDIAN`, `STDEV`, `VAR` and the new ones built on `align_all`) follow the
+  same rule over a mixed set.
+- The warning is attached to the formula's final result even when the
+  mismatch is nested (`=(5m + 10s) * 2`), stored on the cell, and cleared
+  when the inputs are fixed.
+
+*Judgement calls inside this, for review:* (a) comparisons across dimensions
+(`5m > 10s`) and conversions (`CONVERT`, a `CEILING` significance in another
+dimension) are still errors, since there is no raw-number answer that means
+anything; (b) a warning is not inherited by other cells that reference the
+warned cell, which see an ordinary dimensionless number.
+
+*Changed test:* `test_add_incompatible_units`. *New:*
+`tests/incompatible_units.rs`.
+
 ## Open questions
 
 ### O1. Incompatible additions: error or soft warning?
 
-**Open.** The design spec and `AGENTS.md` say `5m + 10s` should still
-calculate, mark the cell with a warning and give a dimensionless result. The
-code returns an error (`IncompatibleUnits`) and existing tests assert that.
-`EvalResult.warning` and `Cell.warning` exist but nothing sets them from
-arithmetic. Left as is until the owner chooses.
+**Resolved by the owner: soft warning.** See D19.
 
 ### O2. Command layer holds domain rules
 

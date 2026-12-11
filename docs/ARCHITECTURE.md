@@ -117,6 +117,16 @@ The evaluator and the sheet do not change.
 ## Known gaps
 
 Tracked in `docs/DECISIONS.md` under "Open questions": the command layer
-still holds display-conversion and input-parsing rules that belong in `core`,
-and incompatible additions are errors rather than the soft warnings the design
-spec describes.
+still holds display-conversion and input-parsing rules that belong in `core`.
+
+## Incompatible units fail soft
+
+Adding, subtracting or aggregating values whose units cannot be reconciled
+(`5m + 10s`, `SUM` over metres and seconds, `5m + 3`) is not an error. The
+operation runs on the raw numbers, the result is dimensionless, and a warning
+is raised. `Arithmetic` records the warning in a sink owned by the
+`Evaluator`; the outermost `eval` attaches everything collected to
+`EvalResult.warning`, and `Sheet::recalculate` stores it on the cell
+(`Cell::warning`), which the grid shows as the warning marker and tooltip.
+Comparisons and explicit conversions between different dimensions remain
+errors, because they have no number to fall back on.

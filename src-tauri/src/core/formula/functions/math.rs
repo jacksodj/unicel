@@ -205,9 +205,13 @@ fn ceiling(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
 fn modulo(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     let dividend = scope.number(&args[0])?;
     let divisor = scope.number(&args[1])?;
-    scope
+    // The divisor is expressed in the dividend's unit. A divisor of another
+    // dimension is an error: a remainder has no fail-soft reading.
+    let value = dividend.require_number(scope.name())?;
+    let divisor = scope
         .arithmetic()
-        .additive(&dividend, &divisor, |a, b| a % b, "MOD")
+        .align(&divisor, &dividend.unit, scope.name())?;
+    Ok(EvalResult::new(value % divisor, dividend.unit))
 }
 
 fn sign(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {

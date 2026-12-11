@@ -201,19 +201,35 @@ impl Sheet {
         formula: &str,
         named_refs: Option<&HashMap<String, (f64, Unit)>>,
     ) -> Result<(CellValue, Unit), SheetError> {
-        let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
-
-        let context = SheetContext {
-            sheet: self,
-            named_refs,
-        };
-        let result = Evaluator::with_context(&self.library, &context).eval(&expr)?;
-
+        let result = self.evaluate_expr(formula, named_refs)?;
         let cell_value = match result.value {
             EvalValue::Number(n) => CellValue::Number(n),
             EvalValue::Text(s) => CellValue::Text(s),
         };
         Ok((cell_value, result.unit))
+    }
+
+    /// Evaluate a formula and keep the whole result, including the warning
+    /// a fail-soft operation (such as adding incompatible units) raised.
+    pub fn evaluate_formula_result(
+        &self,
+        formula: &str,
+        named_refs: Option<&HashMap<String, (f64, Unit)>>,
+    ) -> Result<EvalResult, SheetError> {
+        self.evaluate_expr(formula, named_refs)
+    }
+
+    fn evaluate_expr(
+        &self,
+        formula: &str,
+        named_refs: Option<&HashMap<String, (f64, Unit)>>,
+    ) -> Result<EvalResult, SheetError> {
+        let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
+        let context = SheetContext {
+            sheet: self,
+            named_refs,
+        };
+        Ok(Evaluator::with_context(&self.library, &context).eval(&expr)?)
     }
 
     /// Recalculate cells that depend on changed cells
@@ -232,15 +248,20 @@ impl Sheet {
         for addr in order {
             if let Some(cell) = self.cells.get(&addr).cloned() {
                 if let Some(formula) = cell.formula() {
-                    match self.evaluate_formula_with_named_refs(formula, named_refs) {
-                        Ok((value, unit)) => {
+                    match self.evaluate_formula_result(formula, named_refs) {
+                        Ok(result) => {
                             let mut updated_cell = cell;
-                            updated_cell.set_value(value);
-                            updated_cell.set_storage_unit(unit);
+                            updated_cell.set_value(match result.value {
+                                EvalValue::Number(n) => CellValue::Number(n),
+                                EvalValue::Text(s) => CellValue::Text(s),
+                            });
+                            updated_cell.set_storage_unit(result.unit);
+                            updated_cell.set_warning(result.warning);
                             self.cells.insert(addr, updated_cell);
                         }
                         Err(e) => {
                             let mut updated_cell = cell;
+                            updated_cell.set_warning(None);
                             updated_cell.set_value(CellValue::Error(e.to_string()));
                             self.cells.insert(addr, updated_cell);
                         }

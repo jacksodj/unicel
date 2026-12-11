@@ -690,9 +690,11 @@ fn test_min_incompatible_units() {
         )
         .unwrap();
 
-    // Evaluate MIN(A1, A2) - should error
-    let result = sheet.evaluate_formula("=MIN(A1, A2)");
-    assert!(result.is_err());
+    // Incompatible units fail soft: raw numbers, dimensionless, with a warning.
+    let result = sheet.evaluate_formula_result("=MIN(A1, A2)", None).unwrap();
+    assert_eq!(result.as_number(), Some(50.0));
+    assert!(result.unit.is_dimensionless());
+    assert!(result.warning.is_some());
 }
 
 #[test]
@@ -713,9 +715,11 @@ fn test_max_incompatible_units() {
         )
         .unwrap();
 
-    // Evaluate MAX(A1, A2) - should error
-    let result = sheet.evaluate_formula("=MAX(A1, A2)");
-    assert!(result.is_err());
+    // Incompatible units fail soft: raw numbers, dimensionless, with a warning.
+    let result = sheet.evaluate_formula_result("=MAX(A1, A2)", None).unwrap();
+    assert_eq!(result.as_number(), Some(100.0));
+    assert!(result.unit.is_dimensionless());
+    assert!(result.warning.is_some());
 }
 
 #[test]
@@ -1756,6 +1760,11 @@ fn test_median_incompatible_units() {
         )
         .unwrap();
 
-    let result = sheet.evaluate_formula("=MEDIAN(A1:A2)");
-    assert!(result.is_err());
+    // Incompatible units fail soft: raw numbers, dimensionless, with a warning.
+    let result = sheet
+        .evaluate_formula_result("=MEDIAN(A1:A2)", None)
+        .unwrap();
+    assert_eq!(result.as_number(), Some(150.0));
+    assert!(result.unit.is_dimensionless());
+    assert!(result.warning.is_some());
 }
