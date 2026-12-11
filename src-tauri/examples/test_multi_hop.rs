@@ -1,9 +1,5 @@
 use unicel_lib::{
-    core::{
-        cell::Cell,
-        table::CellAddr,
-        units::{BaseDimension, Unit, UnitLibrary},
-    },
+    core::{table::CellAddr, units::UnitLibrary},
     formats::json::WorkbookFile,
 };
 

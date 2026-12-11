@@ -49,7 +49,7 @@ fn test_sheet_tb_times_dollar_per_gb() {
         .unwrap();
 
     // Recalculate formulas
-    sheet.recalculate(&[b2.clone()]).unwrap();
+    sheet.recalculate(std::slice::from_ref(&b2)).unwrap();
 
     // Check result
     let result_cell = sheet.get(&b2).unwrap();
@@ -121,7 +121,7 @@ fn test_sheet_gb_cancellation() {
         .unwrap();
 
     // Recalculate formulas
-    sheet.recalculate(&[c3.clone()]).unwrap();
+    sheet.recalculate(std::slice::from_ref(&c3)).unwrap();
 
     // Check result
     let result_cell = sheet.get(&c3).unwrap();
@@ -191,7 +191,7 @@ fn test_sheet_cross_scale_conversion_mb_to_kb() {
         .unwrap();
 
     // Recalculate formulas
-    sheet.recalculate(&[c1.clone()]).unwrap();
+    sheet.recalculate(std::slice::from_ref(&c1)).unwrap();
 
     // Check result
     let result_cell = sheet.get(&c1).unwrap();

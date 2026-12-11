@@ -150,8 +150,10 @@ mod tests {
 
     #[test]
     fn test_get_preferred_unit_cgs() {
-        let mut prefs = UnitPreferences::default();
-        prefs.metric_system = MetricSystem::CGS;
+        let prefs = UnitPreferences {
+            metric_system: MetricSystem::CGS,
+            ..Default::default()
+        };
         assert_eq!(prefs.get_preferred_unit("Length", true), "cm");
         assert_eq!(prefs.get_preferred_unit("Mass", true), "g");
     }

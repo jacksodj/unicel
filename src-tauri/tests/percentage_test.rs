@@ -44,7 +44,7 @@ fn test_percentage_multiplication() {
         .unwrap();
 
     // Recalculate
-    sheet.recalculate(&[d8.clone()]).unwrap();
+    sheet.recalculate(std::slice::from_ref(&d8)).unwrap();
 
     // Check result
     let result = sheet.get(&d8).unwrap();
@@ -90,7 +90,7 @@ fn test_percentage_division() {
         .unwrap();
 
     // Recalculate
-    sheet.recalculate(&[c1.clone()]).unwrap();
+    sheet.recalculate(std::slice::from_ref(&c1)).unwrap();
 
     // Check result
     let result = sheet.get(&c1).unwrap();

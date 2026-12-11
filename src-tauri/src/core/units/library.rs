@@ -165,7 +165,8 @@ impl UnitLibrary {
                 let mut rational_denominators = Vec::new();
 
                 for (from_unit, to_unit) in &path {
-                    if let Some(factor) = self.get_conversion(from_unit, to_unit) {
+                    {
+                        let factor = self.get_conversion(from_unit, to_unit)?;
                         // Check for offset (temperature conversions)
                         if factor.offset != 0.0 {
                             has_offset = true;
@@ -178,8 +179,6 @@ impl UnitLibrary {
                         } else {
                             all_rational = false;
                         }
-                    } else {
-                        return None;
                     }
                 }
 
@@ -188,10 +187,9 @@ impl UnitLibrary {
                 if has_offset {
                     let mut result = value;
                     for (from_unit, to_unit) in path {
-                        if let Some(factor) = self.get_conversion(&from_unit, &to_unit) {
+                        {
+                            let factor = self.get_conversion(&from_unit, &to_unit)?;
                             result = factor.convert(result);
-                        } else {
-                            return None;
                         }
                     }
                     return Some(result);
@@ -212,10 +210,9 @@ impl UnitLibrary {
                 // Fall back to floating-point arithmetic
                 let mut result = value;
                 for (from_unit, to_unit) in path {
-                    if let Some(factor) = self.get_conversion(&from_unit, &to_unit) {
+                    {
+                        let factor = self.get_conversion(&from_unit, &to_unit)?;
                         result = factor.convert(result);
-                    } else {
-                        return None;
                     }
                 }
 
@@ -314,7 +311,8 @@ impl UnitLibrary {
                 let mut rational_denominators = Vec::new();
 
                 for (from_unit, to_unit) in &path {
-                    if let Some(factor) = self.get_conversion(from_unit, to_unit) {
+                    {
+                        let factor = self.get_conversion(from_unit, to_unit)?;
                         if factor.offset != 0.0 {
                             has_offset = true;
                         }
@@ -325,8 +323,6 @@ impl UnitLibrary {
                         } else {
                             all_rational = false;
                         }
-                    } else {
-                        return None;
                     }
                 }
 

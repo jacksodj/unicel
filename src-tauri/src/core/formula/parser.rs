@@ -224,8 +224,8 @@ mod tests {
         let expr = parse_formula("42").unwrap();
         assert!(matches!(expr, Expr::Number(42.0)));
 
-        let expr = parse_formula("3.14").unwrap();
-        assert!(matches!(expr, Expr::Number(v) if (v - 3.14).abs() < 0.001));
+        let expr = parse_formula("2.75").unwrap();
+        assert!(matches!(expr, Expr::Number(v) if (v - 2.75).abs() < 0.001));
     }
 
     #[test]

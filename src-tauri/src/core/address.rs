@@ -1,0 +1,208 @@
+//! Cell addressing: A1-style addresses and column letter arithmetic.
+//!
+//! This is the single home for address parsing and column conversion. The
+//! formula engine, the sheet model and the file formats all share it, so a
+//! column letter means the same thing everywhere.
+
+use std::fmt;
+use thiserror::Error;
+
+/// Error produced when text is not a valid A1-style cell address or column.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("Invalid cell reference: {0}")]
+pub struct AddressError(pub String);
+
+/// A cell address (column letters, 1-based row).
+///
+/// Invariant for addresses built by [`CellAddr::from_string`]: `col` is
+/// non-empty upper-case ASCII letters and `row` parsed as a number.
+/// [`CellAddr::new`] stores what it is given, so callers that build addresses
+/// from user input should prefer `from_string`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CellAddr {
+    pub col: String,
+    pub row: usize,
+}
+
+impl CellAddr {
+    /// Build an address from a column and a 1-based row.
+    pub fn new(col: impl Into<String>, row: usize) -> Self {
+        Self {
+            col: col.into(),
+            row,
+        }
+    }
+
+    /// Parse an A1-style address such as `B12` (case-insensitive).
+    pub fn parse(s: &str) -> Result<Self, AddressError> {
+        let mut col = String::new();
+        let mut row = String::new();
+
+        for ch in s.chars() {
+            if ch.is_ascii_alphabetic() {
+                col.push(ch.to_ascii_uppercase());
+            } else if ch.is_ascii_digit() {
+                row.push(ch);
+            }
+        }
+
+        if col.is_empty() || row.is_empty() {
+            return Err(AddressError(s.to_string()));
+        }
+
+        let row_num = row
+            .parse::<usize>()
+            .map_err(|_| AddressError(s.to_string()))?;
+
+        Ok(Self { col, row: row_num })
+    }
+
+    /// Parse an A1-style address. Same as [`CellAddr::parse`]; kept because
+    /// it is the name existing callers use.
+    pub fn from_string(s: &str) -> Result<Self, AddressError> {
+        Self::parse(s)
+    }
+
+    /// 1-based column number (`A` = 1, `Z` = 26, `AA` = 27).
+    pub fn col_number(&self) -> Result<usize, AddressError> {
+        column_to_number(&self.col)
+    }
+}
+
+impl fmt::Display for CellAddr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.col, self.row)
+    }
+}
+
+/// Convert column letters to a 1-based number (`A` = 1, `Z` = 26, `AA` = 27).
+pub fn column_to_number(col: &str) -> Result<usize, AddressError> {
+    if col.is_empty() {
+        return Err(AddressError("Empty column letter".to_string()));
+    }
+
+    let mut result = 0usize;
+    for ch in col.chars() {
+        if !ch.is_ascii_alphabetic() {
+            return Err(AddressError(format!("Invalid column letter: {}", col)));
+        }
+        result = result * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+    }
+
+    Ok(result)
+}
+
+/// Convert a 1-based column number to letters (1 = `A`, 26 = `Z`, 27 = `AA`).
+pub fn number_to_column(mut num: usize) -> Result<String, AddressError> {
+    if num == 0 {
+        return Err(AddressError("Column number must be >= 1".to_string()));
+    }
+
+    let mut result = String::new();
+    while num > 0 {
+        let rem = (num - 1) % 26;
+        result.push((b'A' + rem as u8) as char);
+        num = (num - 1) / 26;
+    }
+
+    Ok(result.chars().rev().collect())
+}
+
+/// A rectangular block of cells, normalised so `start` is the top-left corner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellRange {
+    first_col: usize,
+    last_col: usize,
+    first_row: usize,
+    last_row: usize,
+}
+
+impl CellRange {
+    /// Build the rectangle spanned by two corner addresses, in either order.
+    pub fn new(a: &CellAddr, b: &CellAddr) -> Result<Self, AddressError> {
+        let (ca, cb) = (a.col_number()?, b.col_number()?);
+        Ok(Self {
+            first_col: ca.min(cb),
+            last_col: ca.max(cb),
+            first_row: a.row.min(b.row),
+            last_row: a.row.max(b.row),
+        })
+    }
+
+    /// Number of columns in the rectangle.
+    pub fn width(&self) -> usize {
+        self.last_col - self.first_col + 1
+    }
+
+    /// Number of rows in the rectangle.
+    pub fn height(&self) -> usize {
+        self.last_row - self.first_row + 1
+    }
+
+    /// Number of cells in the rectangle.
+    pub fn len(&self) -> usize {
+        self.width() * self.height()
+    }
+
+    /// A range always holds at least one cell.
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// Whether the address lies inside the rectangle.
+    pub fn contains(&self, addr: &CellAddr) -> bool {
+        match addr.col_number() {
+            Ok(col) => {
+                (self.first_col..=self.last_col).contains(&col)
+                    && (self.first_row..=self.last_row).contains(&addr.row)
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Every address in the rectangle, row by row (row-major order).
+    pub fn addresses(&self) -> impl Iterator<Item = CellAddr> + '_ {
+        (self.first_row..=self.last_row).flat_map(move |row| {
+            (self.first_col..=self.last_col).map(move |col| {
+                // `col` is >= 1 because it came from `column_to_number`.
+                CellAddr::new(number_to_column(col).unwrap_or_default(), row)
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_displays_addresses() {
+        let addr = CellAddr::parse("b12").unwrap();
+        assert_eq!(addr, CellAddr::new("B", 12));
+        assert_eq!(addr.to_string(), "B12");
+        assert!(CellAddr::parse("12").is_err());
+        assert!(CellAddr::parse("B").is_err());
+    }
+
+    #[test]
+    fn column_letters_round_trip() {
+        for n in [1, 2, 26, 27, 52, 53, 702, 703, 16384] {
+            let letters = number_to_column(n).unwrap();
+            assert_eq!(column_to_number(&letters).unwrap(), n);
+        }
+        assert_eq!(number_to_column(27).unwrap(), "AA");
+        assert!(number_to_column(0).is_err());
+        assert!(column_to_number("A1").is_err());
+    }
+
+    #[test]
+    fn range_is_normalised_and_row_major() {
+        let range = CellRange::new(&CellAddr::new("B", 3), &CellAddr::new("A", 2)).unwrap();
+        assert_eq!(range.width(), 2);
+        assert_eq!(range.height(), 2);
+        let cells: Vec<String> = range.addresses().map(|a| a.to_string()).collect();
+        assert_eq!(cells, ["A2", "B2", "A3", "B3"]);
+        assert!(range.contains(&CellAddr::new("B", 2)));
+        assert!(!range.contains(&CellAddr::new("C", 2)));
+    }
+}

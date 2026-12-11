@@ -9,6 +9,7 @@
 // For MLP, we use a simplified direct-lookup conversion system rather than graph pathfinding.
 // This is sufficient for Tier 1 units and keeps the implementation straightforward.
 
+pub mod algebra;
 mod library;
 mod parser;
 
@@ -40,7 +41,7 @@ pub enum Dimension {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum BaseDimension {
     Length,
     Mass,
@@ -108,9 +109,13 @@ impl Unit {
         matches!(self.dimension, Dimension::Dimensionless)
     }
 
-    /// Check if this unit is compatible with another (same dimension)
+    /// Check if this unit is compatible with another (same dimension).
+    ///
+    /// Dimensions are compared as exponent vectors, so the order in which a
+    /// compound unit lists its parts does not matter (`m*s` is compatible
+    /// with `s*m`, and `m*m` with `m^2`).
     pub fn is_compatible(&self, other: &Unit) -> bool {
-        self.dimension == other.dimension
+        self.dimension.exponents() == other.dimension.exponents()
     }
 
     /// Check if two units are exactly equal (same canonical form)
@@ -162,6 +167,35 @@ impl Dimension {
     /// Check if dimension is dimensionless
     pub fn is_dimensionless(&self) -> bool {
         matches!(self, Dimension::Dimensionless)
+    }
+
+    /// The dimension as a map from base dimension to net exponent.
+    ///
+    /// This is the normal form of a dimension: numerator exponents count
+    /// positive, denominator exponents negative, and base dimensions whose
+    /// exponents cancel to zero are left out. Two dimensions describe the
+    /// same physical quantity exactly when their exponent maps are equal.
+    pub fn exponents(&self) -> std::collections::BTreeMap<BaseDimension, i32> {
+        let mut exponents = std::collections::BTreeMap::new();
+        match self {
+            Dimension::Dimensionless => {}
+            Dimension::Simple(base) => {
+                exponents.insert(base.clone(), 1);
+            }
+            Dimension::Compound {
+                numerator,
+                denominator,
+            } => {
+                for (base, power) in numerator {
+                    *exponents.entry(base.clone()).or_insert(0) += power;
+                }
+                for (base, power) in denominator {
+                    *exponents.entry(base.clone()).or_insert(0) -= power;
+                }
+            }
+        }
+        exponents.retain(|_, power| *power != 0);
+        exponents
     }
 
     /// Get the base dimension if this is a simple dimension

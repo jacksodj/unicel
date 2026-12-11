@@ -91,8 +91,9 @@ fn test_gb_times_dollar_per_gb_month() {
 
 #[test]
 fn test_minute_minus_seconds() {
-    // Addition/subtraction should align to finer unit
-    // 1 min - 15 sec = 45 sec (not 0.75 min)
+    // Addition/subtraction take the left operand's unit (design spec, and
+    // what the sheet runtime and the Excel export have always done):
+    // 1 min - 15 sec = 0.75 min
     let library = UnitLibrary::new();
     let eval = Evaluator::new(&library);
 
@@ -103,10 +104,8 @@ fn test_minute_minus_seconds() {
 
     let result = eval.eval(&expr).unwrap();
 
-    // Expected: converted to seconds (finer unit)
-    // 1 min = 60 sec, 60 - 15 = 45 sec
-    assert_eq!(result.value, EvalValue::Number(45.0));
-    assert_eq!(result.unit.canonical(), "s");
+    assert_eq!(result.value, EvalValue::Number(0.75));
+    assert_eq!(result.unit.canonical(), "min");
 }
 
 #[test]

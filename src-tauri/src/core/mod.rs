@@ -1,5 +1,6 @@
 // Core calculation engine modules
 
+pub mod address;
 pub mod cell;
 pub mod cell_input;
 pub mod conversion;

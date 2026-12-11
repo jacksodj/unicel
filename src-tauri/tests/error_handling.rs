@@ -183,7 +183,7 @@ fn test_invalid_formula_syntax() {
     let mut sheet = Sheet::new();
 
     // Invalid formulas may be rejected during set() or evaluation
-    let formulas = vec![
+    let formulas = [
         "=",          // Empty expression
         "=+",         // Invalid operator
         "=A1 +",      // Incomplete expression
@@ -203,7 +203,7 @@ fn test_invalid_formula_syntax() {
         }
 
         // If set succeeded, cell should show error after evaluation
-        sheet.recalculate(&[addr.clone()]).ok();
+        sheet.recalculate(std::slice::from_ref(&addr)).ok();
 
         let cell = sheet.get(&addr).unwrap();
         assert!(

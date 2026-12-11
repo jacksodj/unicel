@@ -12,11 +12,13 @@ It is a Tauri 2 app: a Rust library holds the whole calculation engine, and a Re
 
 ```
 src-tauri/                  Rust crate `unicel` (lib `unicel_lib` + the app binary); the root Cargo.toml is a one-member workspace
-  src/core/units/           Unit library, unit parsing, dimensions (library.rs, parser.rs)
-  src/core/formula/         Formula grammar (formula.pest), parser, AST, unit-aware evaluator
+  src/core/address.rs       Cell addresses, ranges, column letter conversion
+  src/core/units/           Unit library, unit parsing, dimensions (library.rs, parser.rs), unit algebra (algebra.rs)
+  src/core/formula/         Grammar (formula.pest), parser, AST, evaluator, unit-aware arithmetic, EvalContext
+  src/core/formula/functions/     Formula functions, one file per category, and the FunctionRegistry
   src/core/cell/, cell_input.rs   Cell values and parsing user input into value + unit
   src/core/conversion/      Display conversion (storage unit vs display unit)
-  src/core/table/, workbook/      Sheets and workbook model
+  src/core/table/, workbook/      Sheets (storage, dependency graph, recalculation) and workbook model
   src/core/settings.rs      Workbook settings (unit preferences)
   src/formats/              json.rs (.usheet load/save), excel.rs (one-way export)
   src/commands/             Tauri commands the frontend calls
@@ -71,7 +73,8 @@ The standalone MCP server binary is deliberately not declared in `src-tauri/Carg
 - **Dimensional analysis first.** Addition needs compatible dimensions; multiplication and division build compound units and cancel matching ones (`100mi / 2hr → 50 mi/hr`, `100m / 50m → 2`).
 - **Soft warnings, not errors.** Incompatible operations (`5m + 10s`) still calculate, mark the cell with a warning and explain it in a tooltip.
 - **Adding a unit:** add it to `src-tauri/src/core/units/library.rs` with its dimension and conversion factors, then test it under `src-tauri/tests/`.
-- **Adding a formula function:** extend the grammar in `formula.pest` and the parser if needed, implement it in `src-tauri/src/core/formula/evaluator.rs` with unit-aware logic (check dimensions, preserve or derive units), and add an integration test such as `src-tauri/tests/ceiling_function.rs`.
+- **Adding a formula function:** write the body in the file for its category under `src-tauri/src/core/formula/functions/`, register it with a complete `FunctionSpec` (arity, unit rule, Excel export mode), and add a test. Use `CallScope` and `Arithmetic` for unit handling rather than converting by hand. The evaluator and the sheet do not change; extend `formula.pest` only for new syntax. `docs/ARCHITECTURE.md` has the steps and the contracts.
+- **Architecture:** `core` has no I/O and does not depend on `commands`, `mcp` or `formats`; `core::formula` does not depend on `core::table` (it reads cells through `EvalContext`). Keep it that way. Record decisions the owner should review in `docs/DECISIONS.md`.
 - **Rust style:** rustfmt defaults; clippy clean with `-D warnings`; return `Result` rather than panic; `///` doc comments on public APIs; `anyhow` in application code, `thiserror` for library errors.
 - **TypeScript style:** Prettier (`.prettierrc`, `npm run format`); functional components with hooks; prefer `const`; no `any`; descriptive names.
 - **Every behavior change gets a test,** either a `#[cfg(test)]` module beside the code or a file in `src-tauri/tests/`.
