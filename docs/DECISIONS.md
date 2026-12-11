@@ -170,6 +170,69 @@ warned cell, which see an ordinary dimensionless number.
 *Changed test:* `test_add_incompatible_units`. *New:*
 `tests/incompatible_units.rs`.
 
+## Function library
+
+The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
+function's unit rule is in its catalogue entry. The choices below are where
+Unicel departs from Excel on purpose, or where a judgement was made.
+
+### D20. Unit rules shared by the function families
+
+**Decided.**
+- Functions that keep the nature of their argument keep its unit (`ROUND`,
+  `INT`, `ABS`, `LARGE`, `PERCENTILE`, `MODE`).
+- Functions that only mean something for pure numbers require a
+  dimensionless argument and reject a unit rather than strip it: `EXP`, `LN`,
+  `LOG`, trigonometry, `FACT`, `COMBIN`, `GCD`, `LCM`, `ISEVEN`, `ISODD`,
+  counts, indexes, digit counts, interest rates and period counts. Use
+  `MAGNITUDE(x)` to drop a unit deliberately; `UNIT(x)` returns it as text.
+- Products and quotients combine units: `PRODUCT(2m, 3m)` is `6 m^2`,
+  `SUMPRODUCT` multiplies units pairwise, `SUMSQ` and `VAR.P` square the
+  unit, `SLOPE` is y-unit per x-unit, `SLN(cost, salvage, life)` is money
+  per unit of life.
+- A step or bound is converted to the value's unit (`MOD`, `MROUND`,
+  `FLOOR`/`CEILING` significance, `RANDBETWEEN`, `RANK`'s value,
+  `FORECAST`'s x). A different dimension there is an error, not fail-soft.
+- Criteria and lookups compare after conversion: `SUMIF(A1:A9, ">5m", ...)`
+  matches a cell holding `600 cm`, and `VLOOKUP(1km, ...)` finds `1000 m`. A
+  cell of another dimension does not match and is not an error. A bare
+  number in a criterion (`">5"`) compares against the stored number.
+- Money arguments of the financial functions share the first money
+  argument's unit and the result carries it; `IRR`, `RATE` and `NPER` are
+  dimensionless.
+- `DAYS` and `DATEDIF` return time units (`day`, `month`, `year`), so the
+  result converts.
+- `VALUE("5 m")`, `VALUE("$15")` and `VALUE("15%")` read the unit. `TEXT`
+  formats the number only and drops the unit.
+
+### D21. Departures from Excel in individual functions
+
+**Decided for now; each is easy to change.**
+- Counts, positions and indexes: text functions and `LARGE`/`SMALL`/
+  `QUARTILE` require whole numbers; lookups, `CHOOSE`, date parts and digit
+  counts truncate as Excel does.
+- `ROUNDUP`/`ROUNDDOWN` take an optional digit count (Excel requires it).
+  Rounding ignores binary noise in the last place, so `ROUND(2.675, 2)` is
+  2.68 and `CEILING(0.7, 0.1)` is 0.7.
+- `MOD` takes the divisor's sign, as in Excel; a zero divisor is `#DIV/0!`.
+- Approximate lookups scan linearly rather than by binary search; results
+  agree with Excel on sorted data. `XLOOKUP` binary modes behave like the
+  linear ones and it does not spill a two-dimensional return range.
+- `INDEX` with a row or column of 0 (Excel's whole row/column) is an error.
+  `ROW()` and `COLUMN()` need a reference argument.
+- `<>` criteria are the exact complement of `=`, so `"<>5m"` also selects
+  blanks, text and cells of other dimensions.
+- `SUMIF`/`AVERAGEIF` require the sum range to have the criteria range's
+  shape (Excel anchors at the top-left cell).
+- `DATEDIF(..., "MD")` is never negative (Excel's is documented as buggy).
+  `WEEKDAY` also accepts return types 11 to 17. Date arguments may be ISO
+  text (`"2026-03-01"`).
+- `CHAR`/`CODE` use Unicode code points; they match Excel for ASCII and
+  Latin-1 only. Month and weekday names in `TEXT` are English.
+- `IRR`/`RATE` use Newton's method with a bracketing fallback; with several
+  roots they may pick a different one than Excel.
+- `RAND` is not cryptographic.
+
 ## Open questions
 
 ### O1. Incompatible additions: error or soft warning?
@@ -192,3 +255,22 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
 
 **Open.** See D18. Options: a `date` unit with special arithmetic
 (`date - date = days`), or a number format on the cell as in Excel.
+
+### O5. Two date epochs before 1 March 1900
+
+**Open (to fix).** The date functions count from 1899-12-30, so serials
+below 61 are one day off Excel's, while `TEXT` reproduces Excel's 1900
+system including its fictitious 29 February 1900. They agree from
+1900-03-01 on. One of the two should change.
+
+### O6. Error kind is lost between cells
+
+**Open (to fix).** A cell stores its error as text, so `ISNA`/`IFNA` on a
+reference to a cell holding `#N/A` recognise it by message. `CellValue::Error`
+should carry the error kind.
+
+### O7. Text shown for numbers
+
+**Open.** A number joined to text uses the shortest round-trip form
+(`0.30000000000000004`) where Excel shows 15 significant digits, and a
+percentage reads `0.15 %` rather than `15%`.
