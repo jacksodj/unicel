@@ -30,20 +30,15 @@ pub enum WorkbookError {
 }
 
 /// Display preference for units
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DisplayPreference {
     /// Display units as entered (no conversion)
+    #[default]
     AsEntered,
     /// Prefer metric units (m, kg, etc.)
     Metric,
     /// Prefer imperial units (ft, lb, etc.)
     Imperial,
-}
-
-impl Default for DisplayPreference {
-    fn default() -> Self {
-        Self::AsEntered
-    }
 }
 
 /// Workbook settings

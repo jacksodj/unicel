@@ -35,7 +35,7 @@ fn test_long_unit_name_recognition() {
     ];
 
     for (input, expected_unit) in test_cases {
-        let cell = parse_cell_input(input).expect(&format!("Failed to parse: {}", input));
+        let cell = parse_cell_input(input).unwrap_or_else(|_| panic!("Failed to parse: {}", input));
         let unit_str = cell.storage_unit().canonical();
         assert_eq!(
             unit_str, expected_unit,
@@ -227,7 +227,7 @@ fn test_singular_and_plural_forms() {
     ];
 
     for (input, expected_unit) in test_cases {
-        let cell = parse_cell_input(input).expect(&format!("Failed to parse: {}", input));
+        let cell = parse_cell_input(input).unwrap_or_else(|_| panic!("Failed to parse: {}", input));
         let unit_str = cell.storage_unit().canonical();
         assert_eq!(
             unit_str, expected_unit,
@@ -250,7 +250,7 @@ fn test_mixed_case_temperature() {
     ];
 
     for (input, expected_unit) in test_cases {
-        let cell = parse_cell_input(input).expect(&format!("Failed to parse: {}", input));
+        let cell = parse_cell_input(input).unwrap_or_else(|_| panic!("Failed to parse: {}", input));
         let unit_str = cell.storage_unit().canonical();
         assert_eq!(
             unit_str, expected_unit,

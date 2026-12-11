@@ -92,7 +92,7 @@ fn test_excel_export_mixed_concatenation() {
     sheet
         .set(
             CellAddr::new("B", 1),
-            Cell::new(3.14, Unit::dimensionless()),
+            Cell::new(2.75, Unit::dimensionless()),
         )
         .unwrap();
 

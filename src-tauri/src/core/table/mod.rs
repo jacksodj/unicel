@@ -1,5 +1,8 @@
-// Table/Sheet management
+//! Sheets: cell storage, dependencies and recalculation.
 
+pub mod dependency;
 pub mod sheet;
 
-pub use sheet::{CellAddr, DependencyGraph, Sheet, SheetError};
+pub use crate::core::address::CellAddr;
+pub use dependency::DependencyGraph;
+pub use sheet::{Sheet, SheetError};
