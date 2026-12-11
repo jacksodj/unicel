@@ -3,21 +3,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 
-// Types matching Rust structures
-export interface CellData {
-  value: CellValueData;
-  storage_unit: string;
-  display_unit?: string;
-  formula?: string;
-  warning?: string;
-}
+import type { DisplayMode } from '../types/workbook';
+import type { CellData } from './cells';
 
-export type CellValueData =
-  | { type: 'Empty' }
-  | { type: 'Number'; value: number }
-  | { type: 'Text'; text: string }
-  | { type: 'Error'; message: string };
+export type { CellData, CellValueData } from './cells';
 
+// Types matching the Rust DTOs in src-tauri/src/commands and src-tauri/src/core/settings.rs
 export interface WorkbookInfo {
   name: string;
   sheet_names: string[];
@@ -47,6 +38,15 @@ export interface NamedRangeInfo {
   cell_address: string;
 }
 
+/** Something in a loaded file that could not be read as written (`formats::json::LoadWarning`). */
+export interface LoadWarning {
+  /** The sheet concerned, as named in the file. */
+  sheet: string | null;
+  /** The cell concerned, as written in the file. */
+  cell: string | null;
+  message: string;
+}
+
 // Tauri command wrappers
 export const tauriApi = {
   // Workbook operations
@@ -74,6 +74,11 @@ export const tauriApi = {
     return invoke('load_workbook', { path });
   },
 
+  /** What the last load could not read as written. Empty after a clean load. */
+  async getLoadWarnings(): Promise<LoadWarning[]> {
+    return invoke('get_load_warnings');
+  },
+
   async getCurrentFile(): Promise<string | null> {
     return invoke('get_current_file');
   },
@@ -82,7 +87,12 @@ export const tauriApi = {
     return invoke('get_recent_files');
   },
 
-  async setDisplayMode(mode: 'AsEntered' | 'Metric' | 'Imperial'): Promise<void> {
+  /** The display mode stored with the open workbook. */
+  async getDisplayMode(): Promise<DisplayMode> {
+    return invoke('get_display_mode');
+  },
+
+  async setDisplayMode(mode: DisplayMode): Promise<void> {
     return invoke('set_display_mode', { mode });
   },
 
@@ -92,22 +102,6 @@ export const tauriApi = {
 
   async updateUnitPreferences(preferences: UnitPreferences): Promise<void> {
     return invoke('update_unit_preferences', { preferences });
-  },
-
-  async setMetricSystem(system: 'CGS' | 'MKS'): Promise<void> {
-    return invoke('set_metric_system', { system });
-  },
-
-  async setCurrencyRate(currency: string, rate: number): Promise<void> {
-    return invoke('set_currency_rate', { currency, rate });
-  },
-
-  async getCurrencies(): Promise<string[]> {
-    return invoke('get_currencies');
-  },
-
-  async getUnitsInUse(): Promise<string[]> {
-    return invoke('get_units_in_use');
   },
 
   async getBaseUnitsInUse(): Promise<string[]> {
@@ -166,12 +160,13 @@ export const tauriApi = {
     return invoke('create_named_range', { name, sheetIndex, cellAddress });
   },
 
-  async deleteNamedRange(name: string): Promise<void> {
-    return invoke('delete_named_range', { name });
+  /** Rename atomically; fails (leaving the old name) if the new name is invalid or taken. */
+  async renameNamedRange(oldName: string, newName: string): Promise<void> {
+    return invoke('rename_named_range', { oldName, newName });
   },
 
-  async getNamedRange(name: string): Promise<NamedRangeInfo> {
-    return invoke('get_named_range', { name });
+  async deleteNamedRange(name: string): Promise<void> {
+    return invoke('delete_named_range', { name });
   },
 
   async getNamedRangeForCell(sheetIndex: number, cellAddress: string): Promise<string | null> {
@@ -183,16 +178,8 @@ export const tauriApi = {
     return invoke('set_column_width', { col, width });
   },
 
-  async getColumnWidth(col: string): Promise<number | null> {
-    return invoke('get_column_width', { col });
-  },
-
   async setRowHeight(row: number, height: number): Promise<void> {
     return invoke('set_row_height', { row, height });
-  },
-
-  async getRowHeight(row: number): Promise<number | null> {
-    return invoke('get_row_height', { row });
   },
 
   async getAllColumnWidths(): Promise<Record<string, number>> {
@@ -278,30 +265,3 @@ export const tauriApi = {
     return path;
   },
 };
-
-// Convert Rust CellData to frontend Cell format
-export function convertCellData(data: CellData) {
-  let value;
-  switch (data.value.type) {
-    case 'Empty':
-      value = { type: 'empty' as const };
-      break;
-    case 'Number':
-      value = { type: 'number' as const, value: data.value.value };
-      break;
-    case 'Text':
-      value = { type: 'text' as const, text: data.value.text };
-      break;
-    case 'Error':
-      value = { type: 'error' as const, error: data.value.message };
-      break;
-  }
-
-  return {
-    value,
-    storageUnit: data.storage_unit,
-    displayUnit: data.display_unit,
-    formula: data.formula,
-    warning: data.warning,
-  };
-}

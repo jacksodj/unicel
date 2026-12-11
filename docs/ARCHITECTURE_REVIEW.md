@@ -13,9 +13,9 @@ interface contracts, with what was changed as a result and what is left.
 | Functions | 29, in two `match` statements | 158 in a registry; each declares its arity, unit rule and Excel export mode |
 | Unit rules | Stated in several places, sometimes differently | Stated once, in `Arithmetic`; incompatible units fail soft with a warning, as the user guide says |
 | Unit parsing | Three parsers (formulas, typed cells, file loading) that disagreed | One parser with a strict and a lenient mode |
-| Command layer | 1,680 lines including unit parsing and conversion maths | 951 lines of orchestration; the rules are in `core` |
+| Command layer | 1,680 lines including unit parsing and conversion maths; string errors; `unwrap()` on every lock | Orchestration only; typed errors; no panics on locks; the rules are in `core` |
 | Excel export | One 1,835-line file rewriting formula text with string matching | `translate` / `plan` / `write`, with an invariant checked for every formula |
-| Tests | Example-based only | 807 tests, including five property-based suites and LibreOffice recalculation of the export |
+| Tests | Example-based Rust tests only; no frontend tests | 905 Rust tests, including five property-based suites and LibreOffice recalculation of the export; 76 frontend tests |
 | CI | Red on `main` (lint) | Green on Linux, macOS and Windows |
 
 ## Findings and what was done, by principle
@@ -94,9 +94,9 @@ All are fixed and covered by tests; `docs/DECISIONS.md` has the detail.
 
 A read-only review of the code the first pass had not touched (the MCP
 server, the app shell and commands, the workbook model, the file format,
-the frontend, CI) found 30 issues. The ones that could lose data, show
-wrong values or mislead a client are fixed; the rest are listed under
-"What remains".
+the frontend, CI) found 30 issues. Those that could lose data, show wrong
+values or mislead a client are fixed, as are most of the rest; what is
+left is listed under "What remains".
 
 ### Fixed
 
@@ -144,6 +144,20 @@ wrong values or mislead a client are fixed; the rest are listed under
   errors). One serialisation module, the library's own unit list, typed
   arguments, and a protocol-level test now cover these.
 
+**Command layer** (`commands/`): every command returned a bare string as
+its error and took its locks with `unwrap()`, so the UI could not tell
+failures apart and one panic made every later command panic. Commands now
+return a typed error with a stable kind, a poisoned lock is an error, and
+file writes happen outside the workbook lock. Display mode and unit
+preferences, which lived in application state and were lost on restart,
+are saved with the workbook; the currency rates the UI lets users edit now
+affect display.
+
+**Frontend** (`src/`): cancelling a cell edit erased the cell (data loss);
+fixed. There was no lint configuration and no tests; there are now both
+(76 tests). The grid has accessibility roles, load warnings are shown, and
+the unsaved-changes mark comes from the backend.
+
 **Hygiene**: six unused dependencies removed; one version number in three
 files, kept in step by a test; strict cell-address parsing (`Sheet2!A1`
 used to parse to a nonsense address).
@@ -161,17 +175,12 @@ Open items are listed with their reasons under "Open questions" in
   for very large ranges.
 - **Two compound-unit converters** with a deliberate difference in how they
   treat rate periods (O8).
-- **Preferences are not part of the workbook** (O11). Display mode and
-  unit preferences live in application state, are not saved in `.usheet`,
-  and the currency-rate editor in the UI changes rates that display
-  conversion does not use.
-- **Commands return `Result<_, String>`** and take about 45 locks with
-  `unwrap()` (O11). The UI cannot tell error kinds apart, and one panic
-  while a lock is held poisons it for every later command.
-- **The frontend re-implements display rules** (O11): number and currency
-  formatting, the unit lists in the preferences dialog, and when a bare
-  number inherits a unit. It has no tests, no lint configuration and no
-  accessibility attributes on the grid, and two components hold nearly all
-  the state.
+- **Whether formulas follow the user's currency rates** (D37). Display
+  does; formula arithmetic uses the library's fixed rates.
+- **The frontend still re-implements display rules** (O11): number and
+  currency formatting and the unit lists. Two components hold nearly all
+  UI state, and the grid's key handling listens on `document`.
 - **"Active sheet" is still how most commands choose a sheet** (O11).
-
+- **CI** lints without `--all-targets` and does not run the frontend's
+  lint or tests; both need a workflow change this work could not push
+  (O10).

@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import { tauriApi } from '../api/tauri';
+import { errorMessage } from '../api/errors';
 
 interface ExamplePickerDialogProps {
   isOpen: boolean;
@@ -14,6 +15,7 @@ export default function ExamplePickerDialog({
 }: ExamplePickerDialogProps) {
   const [examples, setExamples] = useState<Array<[string, string]>>([]);
   const [selectedFilename, setSelectedFilename] = useState<string | null>(null);
+  const titleId = useId();
 
   useEffect(() => {
     if (isOpen) {
@@ -25,7 +27,7 @@ export default function ExamplePickerDialog({
             setSelectedFilename(examplesList[0][0]);
           }
         } catch (error) {
-          console.error('Failed to load examples:', error);
+          console.error('Failed to load examples:', errorMessage(error));
         }
       };
       loadExamples();
@@ -48,10 +50,17 @@ export default function ExamplePickerDialog({
 
       {/* Dialog */}
       <div className="fixed inset-0 flex items-center justify-center z-50 pointer-events-none">
-        <div className="bg-white rounded-lg shadow-xl max-w-md w-full pointer-events-auto">
+        <div
+          className="bg-white rounded-lg shadow-xl max-w-md w-full pointer-events-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+        >
           {/* Header */}
           <div className="px-6 py-4 border-b border-gray-200">
-            <h2 className="text-xl font-semibold text-gray-800">Open Example Workbook</h2>
+            <h2 id={titleId} className="text-xl font-semibold text-gray-800">
+              Open Example Workbook
+            </h2>
           </div>
 
           {/* Content */}

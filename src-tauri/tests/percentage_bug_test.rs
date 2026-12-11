@@ -24,12 +24,13 @@ fn test_percentage_multiplication_bug() {
         b2_cell.value(),
         b2_cell.storage_unit().canonical()
     );
-    {
-        let mut workbook_guard = state.workbook.lock().unwrap();
-        let workbook = workbook_guard.as_mut().unwrap();
-        let b2_addr = CellAddr::from_string("B2").unwrap();
-        workbook.active_sheet_mut().set(b2_addr, b2_cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let b2_addr = CellAddr::from_string("B2").unwrap();
+            workbook.active_sheet_mut().set(b2_addr, b2_cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     // Set C7 = 10%
     let c7_cell = parse_cell_entry("10%", &UnitLibrary::new()).into_cell();
@@ -50,12 +51,13 @@ fn test_percentage_multiplication_bug() {
         is_percentage_unit(c7_cell.storage_unit())
     );
 
-    {
-        let mut workbook_guard = state.workbook.lock().unwrap();
-        let workbook = workbook_guard.as_mut().unwrap();
-        let c7_addr = CellAddr::from_string("C7").unwrap();
-        workbook.active_sheet_mut().set(c7_addr, c7_cell).unwrap();
-    }
+    state
+        .with_workbook_mut(|workbook| {
+            let c7_addr = CellAddr::from_string("C7").unwrap();
+            workbook.active_sheet_mut().set(c7_addr, c7_cell).unwrap();
+            Ok(())
+        })
+        .unwrap();
 
     // Set B8 = =B2*C7
     println!("\nSetting B8 formula =B2*C7...");

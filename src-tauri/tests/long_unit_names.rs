@@ -4,7 +4,8 @@
 // recognized and converted in display mode.
 
 use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_sheet_cells_impl, set_cell_impl, AppState, CellValueData, DisplayMode,
+    create_workbook_impl, get_sheet_cells_impl, get_unit_preferences_impl, set_cell_impl,
+    set_display_mode_impl, update_unit_preferences_impl, AppState, CellValueData,
 };
 use unicel_lib::core::cell_input::parse_cell_entry;
 use unicel_lib::core::units::UnitLibrary;
@@ -60,12 +61,12 @@ fn test_miles_to_km_conversion() {
     set_cell_impl(&state, "A1".to_string(), "60 miles".to_string()).unwrap();
 
     // Switch to Metric mode
-    *state.display_mode.lock().unwrap() = DisplayMode::Metric;
+    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
     // Set metric preferences to use km for length
-    let mut prefs = state.unit_preferences.lock().unwrap().clone();
+    let mut prefs = get_unit_preferences_impl(&state).unwrap();
     prefs.metric_length = "km".to_string();
-    *state.unit_preferences.lock().unwrap() = prefs.clone();
+    update_unit_preferences_impl(&state, prefs.clone()).unwrap();
 
     // Get the cells
     let cells = get_sheet_cells_impl(&state).unwrap();
@@ -104,11 +105,11 @@ fn test_feet_to_meters_conversion() {
     create_workbook_impl(&state, "Test".to_string()).unwrap();
     set_cell_impl(&state, "A1".to_string(), "100 feet".to_string()).unwrap();
 
-    *state.display_mode.lock().unwrap() = DisplayMode::Metric;
+    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let mut prefs = state.unit_preferences.lock().unwrap().clone();
+    let mut prefs = get_unit_preferences_impl(&state).unwrap();
     prefs.metric_length = "m".to_string();
-    *state.unit_preferences.lock().unwrap() = prefs;
+    update_unit_preferences_impl(&state, prefs).unwrap();
 
     let cells = get_sheet_cells_impl(&state).unwrap();
     let (_, cell_data) = &cells[0];
@@ -134,11 +135,11 @@ fn test_pounds_to_kilograms_conversion() {
     create_workbook_impl(&state, "Test".to_string()).unwrap();
     set_cell_impl(&state, "A1".to_string(), "100 pounds".to_string()).unwrap();
 
-    *state.display_mode.lock().unwrap() = DisplayMode::Metric;
+    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let mut prefs = state.unit_preferences.lock().unwrap().clone();
+    let mut prefs = get_unit_preferences_impl(&state).unwrap();
     prefs.metric_mass = "kg".to_string();
-    *state.unit_preferences.lock().unwrap() = prefs;
+    update_unit_preferences_impl(&state, prefs).unwrap();
 
     let cells = get_sheet_cells_impl(&state).unwrap();
     let (_, cell_data) = &cells[0];
@@ -164,11 +165,11 @@ fn test_hours_conversion() {
     create_workbook_impl(&state, "Test".to_string()).unwrap();
     set_cell_impl(&state, "A1".to_string(), "2 hours".to_string()).unwrap();
 
-    *state.display_mode.lock().unwrap() = DisplayMode::Metric;
+    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let mut prefs = state.unit_preferences.lock().unwrap().clone();
+    let mut prefs = get_unit_preferences_impl(&state).unwrap();
     prefs.metric_time = "min".to_string(); // Convert hours to minutes
-    *state.unit_preferences.lock().unwrap() = prefs;
+    update_unit_preferences_impl(&state, prefs).unwrap();
 
     let cells = get_sheet_cells_impl(&state).unwrap();
     let (_, cell_data) = &cells[0];
@@ -192,11 +193,11 @@ fn test_celsius_to_fahrenheit_conversion() {
     create_workbook_impl(&state, "Test".to_string()).unwrap();
     set_cell_impl(&state, "A1".to_string(), "0 Celsius".to_string()).unwrap();
 
-    *state.display_mode.lock().unwrap() = DisplayMode::Imperial;
+    set_display_mode_impl(&state, "Imperial".to_string()).unwrap();
 
-    let mut prefs = state.unit_preferences.lock().unwrap().clone();
+    let mut prefs = get_unit_preferences_impl(&state).unwrap();
     prefs.imperial_temperature = "F".to_string();
-    *state.unit_preferences.lock().unwrap() = prefs;
+    update_unit_preferences_impl(&state, prefs).unwrap();
 
     let cells = get_sheet_cells_impl(&state).unwrap();
     let (_, cell_data) = &cells[0];

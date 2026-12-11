@@ -1,4 +1,9 @@
-// Unit preference settings for the application
+//! Unit preferences: which unit each dimension is shown in under the Metric
+//! and Imperial display modes, the period rates are shown per, the preferred
+//! currency and the currency rates used for display.
+//!
+//! They belong to a workbook (`WorkbookSettings::unit_preferences`) and are
+//! saved in its `.usheet` file.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -21,8 +26,55 @@ pub enum MetricSystem {
     MKS,
 }
 
-/// Unit preferences for different categories
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl MetricSystem {
+    /// The system named `"CGS"` or `"MKS"` (the names the frontend sends).
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "CGS" => Some(Self::CGS),
+            "MKS" => Some(Self::MKS),
+            _ => None,
+        }
+    }
+
+    /// The length unit this system is built on (`cm` or `m`).
+    pub fn length_unit(&self) -> &'static str {
+        match self {
+            Self::CGS => "cm",
+            Self::MKS => "m",
+        }
+    }
+
+    /// The mass unit this system is built on (`g` or `kg`).
+    pub fn mass_unit(&self) -> &'static str {
+        match self {
+            Self::CGS => "g",
+            Self::MKS => "kg",
+        }
+    }
+}
+
+/// How many units of each default currency one US dollar buys, for display.
+///
+/// EUR and GBP are the inverses of the unit library's fixed rates
+/// (1 EUR = 1.08 USD, 1 GBP = 1.27 USD), so that out of the box a converted
+/// display agrees with formula arithmetic; a test keeps them in step. The
+/// library has no JPY, CAD or AUD, so those rates are the UI's starting
+/// values only.
+const DEFAULT_CURRENCY_RATES: [(&str, f64); 6] = [
+    ("USD", 1.0),
+    ("EUR", 1.0 / 1.08),
+    ("GBP", 1.0 / 1.27),
+    ("JPY", 149.50),
+    ("CAD", 1.36),
+    ("AUD", 1.53),
+];
+
+/// Unit preferences for different categories.
+///
+/// Deserialising fills any missing field with its default, so a file or a
+/// caller that predates a field still reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UnitPreferences {
     /// Metric system choice (CGS or MKS)
     pub metric_system: MetricSystem,
@@ -46,8 +98,11 @@ pub struct UnitPreferences {
     /// Preferred currency
     pub currency: String, // e.g., "USD", "EUR", "GBP"
 
-    /// Currency conversion rates (relative to USD)
-    /// e.g., {"EUR": 0.92, "GBP": 0.79}
+    /// Currency rates for display: units of each currency per US dollar,
+    /// e.g. {"EUR": 0.92, "GBP": 0.79}. Display conversion between two
+    /// currencies uses these where set and the unit library's fixed rate
+    /// otherwise (see `core::conversion`). Formula arithmetic always uses the
+    /// library's fixed rates.
     pub currency_rates: HashMap<String, f64>,
 
     /// Temperature preference for metric
@@ -59,18 +114,16 @@ pub struct UnitPreferences {
 
 impl Default for UnitPreferences {
     fn default() -> Self {
-        let mut rates = HashMap::new();
-        rates.insert("USD".to_string(), 1.0);
-        rates.insert("EUR".to_string(), 0.92);
-        rates.insert("GBP".to_string(), 0.79);
-        rates.insert("JPY".to_string(), 149.50);
-        rates.insert("CAD".to_string(), 1.36);
-        rates.insert("AUD".to_string(), 1.53);
+        let rates = DEFAULT_CURRENCY_RATES
+            .iter()
+            .map(|(code, rate)| (code.to_string(), *rate))
+            .collect();
+        let metric_system = MetricSystem::MKS;
 
         Self {
-            metric_system: MetricSystem::MKS,
-            metric_length: "m".to_string(),
-            metric_mass: "kg".to_string(),
+            metric_length: metric_system.length_unit().to_string(),
+            metric_mass: metric_system.mass_unit().to_string(),
+            metric_system,
             metric_time: "s".to_string(),
             imperial_length: "ft".to_string(),
             imperial_mass: "lb".to_string(),
@@ -90,12 +143,12 @@ impl UnitPreferences {
     pub fn get_preferred_unit(&self, base_dimension: &str, is_metric: bool) -> String {
         match (base_dimension, is_metric) {
             ("Length", true) => match self.metric_system {
-                MetricSystem::CGS => "cm".to_string(),
+                MetricSystem::CGS => MetricSystem::CGS.length_unit().to_string(),
                 MetricSystem::MKS => self.metric_length.clone(),
             },
             ("Length", false) => self.imperial_length.clone(),
             ("Mass", true) => match self.metric_system {
-                MetricSystem::CGS => "g".to_string(),
+                MetricSystem::CGS => MetricSystem::CGS.mass_unit().to_string(),
                 MetricSystem::MKS => self.metric_mass.clone(),
             },
             ("Mass", false) => self.imperial_mass.clone(),
@@ -109,7 +162,21 @@ impl UnitPreferences {
         }
     }
 
-    /// Convert currency value from one currency to another
+    /// Choose the metric system, and make its base length and mass units
+    /// (`cm`/`g` for CGS, `m`/`kg` for MKS) the preferred metric units.
+    pub fn set_metric_system(&mut self, system: MetricSystem) {
+        self.metric_length = system.length_unit().to_string();
+        self.metric_mass = system.mass_unit().to_string();
+        self.metric_system = system;
+    }
+
+    /// The display rate set for a currency code (units per US dollar).
+    pub fn currency_rate(&self, currency: &str) -> Option<f64> {
+        self.currency_rates.get(currency).copied()
+    }
+
+    /// Convert a value between two currencies using only these rates
+    /// (`None` if either has no rate).
     pub fn convert_currency(&self, value: f64, from: &str, to: &str) -> Option<f64> {
         if from == to {
             return Some(value);
@@ -206,6 +273,49 @@ mod tests {
         // EUR to GBP
         let gbp = prefs.convert_currency(100.0, "EUR", "GBP");
         assert!(gbp.is_some());
+    }
+
+    #[test]
+    fn set_metric_system_sets_the_base_units() {
+        let mut prefs = UnitPreferences::default();
+        prefs.set_metric_system(MetricSystem::CGS);
+        assert_eq!(prefs.metric_system, MetricSystem::CGS);
+        assert_eq!(
+            (prefs.metric_length.as_str(), prefs.metric_mass.as_str()),
+            ("cm", "g")
+        );
+        prefs.set_metric_system(MetricSystem::MKS);
+        assert_eq!(
+            (prefs.metric_length.as_str(), prefs.metric_mass.as_str()),
+            ("m", "kg")
+        );
+        assert_eq!(MetricSystem::from_name("CGS"), Some(MetricSystem::CGS));
+        assert_eq!(MetricSystem::from_name("cgs"), None);
+    }
+
+    #[test]
+    fn default_rates_agree_with_the_unit_library() {
+        let library = crate::core::units::UnitLibrary::new();
+        let prefs = UnitPreferences::default();
+        for code in ["USD", "EUR", "GBP"] {
+            let library_rate = library.convert(1.0, "USD", code).unwrap();
+            let rate = prefs.currency_rate(code).unwrap();
+            assert!(
+                (rate - library_rate).abs() < 1e-12,
+                "{code}: {rate} vs {library_rate}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_fields_deserialize_to_defaults() {
+        let prefs: UnitPreferences = serde_json::from_str(r#"{"currency": "EUR"}"#).unwrap();
+        assert_eq!(prefs.currency, "EUR");
+        assert_eq!(prefs.metric_length, "m");
+        assert_eq!(
+            prefs.currency_rates,
+            UnitPreferences::default().currency_rates
+        );
     }
 
     #[test]

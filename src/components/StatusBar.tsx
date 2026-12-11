@@ -1,23 +1,17 @@
 import { useState, useEffect } from 'react';
 import { tauriApi } from '../api/tauri';
+import { errorMessage } from '../api/errors';
+import { parseCellAddress } from '../lib/address';
+import type { CellAddress, DisplayMode } from '../types/workbook';
 
 interface StatusBarProps {
-  displayMode: 'AsEntered' | 'Metric' | 'Imperial';
+  displayMode: DisplayMode;
   autoRecalculate: boolean;
   cellCount: number;
-  selectedCell?: { col: string; row: number } | null;
+  selectedCell?: CellAddress | null;
   cellUnit?: string;
-  onSelectCell?: (cell: { col: string; row: number }) => void;
+  onSelectCell?: (cell: CellAddress) => void;
 }
-
-// Helper function to parse cell address like "A1" into { col: "A", row: 1 }
-const parseCellAddress = (address: string): { col: string; row: number } => {
-  const match = address.match(/^([A-Z]+)(\d+)$/);
-  if (!match || !match[1] || !match[2]) {
-    throw new Error(`Invalid cell address: ${address}`);
-  }
-  return { col: match[1], row: parseInt(match[2], 10) };
-};
 
 export default function StatusBar({
   displayMode,
@@ -44,7 +38,7 @@ export default function StatusBar({
         const units = await tauriApi.getBaseUnitsInUse();
         setBaseUnits(units);
       } catch (error) {
-        console.warn('Failed to load base units:', error);
+        console.warn('Failed to load base units:', errorMessage(error));
       }
     };
 
@@ -62,10 +56,18 @@ export default function StatusBar({
       const firstCell = cells[0];
       if (firstCell && onSelectCell) {
         const cellAddress = parseCellAddress(firstCell);
+        if (!cellAddress) {
+          console.error(
+            'Failed to find cells with unit:',
+            unit,
+            `Invalid cell address: ${firstCell}`
+          );
+          return;
+        }
         onSelectCell(cellAddress);
       }
     } catch (error) {
-      console.error('Failed to find cells with unit:', unit, error);
+      console.error('Failed to find cells with unit:', unit, errorMessage(error));
     }
   };
 
@@ -94,7 +96,9 @@ export default function StatusBar({
           <div className="flex gap-4 items-center">
             {selectedCell && cellUnit && (
               <div className="flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 border border-blue-200 rounded-md">
-                <span className="text-blue-600 text-sm">📏</span>
+                <span className="text-blue-600 text-sm" aria-hidden="true">
+                  📏
+                </span>
                 <span className="font-semibold text-blue-700">{cellUnit}</span>
               </div>
             )}

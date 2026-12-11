@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { tauriApi, UnitPreferences } from '../api/tauri';
+import { errorMessage } from '../api/errors';
 
 interface UnitPreferencesDialogProps {
   isOpen: boolean;
@@ -19,14 +20,9 @@ export default function UnitPreferencesDialog({
     'metric' | 'imperial' | 'digital' | 'rates' | 'currency'
   >('metric');
   const [unitsInUse, setUnitsInUse] = useState<string[]>([]);
+  const titleId = useId();
 
-  useEffect(() => {
-    if (isOpen) {
-      loadPreferences();
-    }
-  }, [isOpen]);
-
-  const loadPreferences = async () => {
+  const loadPreferences = useCallback(async () => {
     try {
       setLoading(true);
       // Load preferences and units separately with individual error handling
@@ -38,34 +34,34 @@ export default function UnitPreferencesDialog({
         const units = await tauriApi.getBaseUnitsInUse();
         setUnitsInUse(units);
       } catch (unitsError) {
-        console.warn('Failed to load base units in use:', unitsError);
+        console.warn('Failed to load base units in use:', errorMessage(unitsError));
         setUnitsInUse([]);
       }
     } catch (error) {
-      console.error('Failed to load preferences:', error);
+      console.error('Failed to load preferences:', errorMessage(error));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      loadPreferences();
+    }
+  }, [isOpen, loadPreferences]);
 
   const handleSave = async () => {
-    console.log('[UnitPreferencesDialog] handleSave called');
-    console.log('[UnitPreferencesDialog] preferences:', preferences);
-
     if (!preferences) {
-      console.log('[UnitPreferencesDialog] No preferences to save');
       return;
     }
 
     try {
       setSaving(true);
-      console.log('[UnitPreferencesDialog] Calling updateUnitPreferences with:', preferences);
       await tauriApi.updateUnitPreferences(preferences);
-      console.log('[UnitPreferencesDialog] Save successful');
       onSave?.();
       onClose();
     } catch (error) {
-      console.error('[UnitPreferencesDialog] Failed to save preferences:', error);
+      console.error('[UnitPreferencesDialog] Failed to save preferences:', errorMessage(error));
     } finally {
       setSaving(false);
     }
@@ -76,7 +72,13 @@ export default function UnitPreferencesDialog({
   if (loading || !preferences) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-        <div className="bg-white rounded-lg p-8">
+        <div
+          className="bg-white rounded-lg p-8"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Unit Preferences"
+          aria-busy="true"
+        >
           <div className="text-center">Loading preferences...</div>
         </div>
       </div>
@@ -85,17 +87,24 @@ export default function UnitPreferencesDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
+      <div
+        className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         {/* Header */}
         <div className="bg-blue-600 text-white px-6 py-4">
-          <h2 className="text-xl font-semibold">Unit Preferences</h2>
+          <h2 id={titleId} className="text-xl font-semibold">
+            Unit Preferences
+          </h2>
           <p className="text-sm text-blue-100 mt-1">
             Configure how units are displayed in Metric and Imperial modes
           </p>
         </div>
 
         {/* Tabs */}
-        <div className="border-b border-gray-200 flex">
+        <div className="border-b border-gray-200 flex" role="tablist">
           {[
             { id: 'metric' as const, label: 'Metric System', icon: '🌍' },
             { id: 'imperial' as const, label: 'Imperial System', icon: '🇺🇸' },
@@ -105,6 +114,8 @@ export default function UnitPreferencesDialog({
           ].map((tab) => (
             <button
               key={tab.id}
+              role="tab"
+              aria-selected={activeTab === tab.id}
               className={`flex-1 px-6 py-3 text-sm font-medium flex items-center justify-center gap-2 ${
                 activeTab === tab.id
                   ? 'border-b-2 border-blue-600 text-blue-600 bg-blue-50'
@@ -112,7 +123,7 @@ export default function UnitPreferencesDialog({
               }`}
               onClick={() => setActiveTab(tab.id)}
             >
-              <span>{tab.icon}</span>
+              <span aria-hidden="true">{tab.icon}</span>
               <span>{tab.label}</span>
             </button>
           ))}

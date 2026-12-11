@@ -426,6 +426,64 @@ affect how Tauri bundles the app, which is why it is left for the owner.
 and digits (`1A`, `A1B2`, `Sheet2!A1`). It now accepts column letters
 followed by a row of 1 or more, each optionally preceded by `$`.
 
+### D36. Commands return typed errors and never panic on a lock
+
+**Decided.** Every command returns `CommandError`, which reaches the
+frontend as `{ "kind": "<snake_case>", "message": "<text>" }`. The kinds
+are `no_workbook`, `invalid_address`, `invalid_input`,
+`circular_reference`, `name_exists`, `name_not_found`, `sheet_exists`,
+`sheet_not_found`, `io`, `file_format`, `export` and `internal`
+(`commands/error.rs` has the table; `tests/command_errors.rs` pins the
+JSON of each). Message text is what users saw before. The frontend reads
+either shape through `src/api/errors.ts`.
+
+The workbook, its file path and its load warnings sit behind one lock, so
+they change together. A poisoned lock is an `internal` error instead of a
+panic, and New or Open clears it. Saving and exporting build their output
+under the lock and write the file after releasing it; a save clears the
+unsaved-changes flag only if nothing changed meanwhile
+(`Workbook::revision`).
+
+### D37. Preferences are saved with the workbook
+
+**Decided.** Display mode and unit preferences (including currency rates)
+moved from application state into `WorkbookSettings` and are written to
+`.usheet` under `settings.unit_preferences`. Older files load with the
+defaults; the format version is unchanged.
+
+*Behaviour changes, for review:*
+- Preferences reset on New and follow the file on Open; changing the
+  display mode marks the workbook unsaved; the preference commands fail
+  with `no_workbook` when nothing is open.
+- **Currency rates now do something, for display only.** A rate set in the
+  preferences dialog is used when a value is shown in another currency.
+  Formula arithmetic still uses the unit library's fixed rates. Whether
+  formulas should follow the user's rates too is an owner decision: it
+  would make a formula's result depend on a preference.
+- The default EUR and GBP rates changed from 0.92 and 0.79 to the
+  library's own (1/1.08 and 1/1.27), so what is displayed out of the box
+  did not change.
+
+### D38. Frontend baseline
+
+**Decided.**
+- **Cancelling an edit erased the cell** (data loss, found in review).
+  Pressing Escape in a cell editor sent an empty value to the backend,
+  which stores that as an empty cell. Cancelling now only leaves edit
+  mode. Clearing a cell on purpose (delete the text, press Enter) still
+  works.
+- ESLint has a configuration and passes with no warnings; there are 76
+  frontend tests where there were none (`npm run test`).
+- One typed cell model; backend errors read through one helper; seven
+  uncalled API wrappers, three unused types and two unused dependencies
+  (`zustand`, `@tauri-apps/plugin-shell`) removed.
+- The grid and dialogs have ARIA roles and labels, the grid is reachable
+  with Tab, and toasts are announced.
+- Opening a file shows what loading could not read (D33); the
+  unsaved-changes mark comes from the backend, so resizing a column or
+  editing names now shows it; renaming a name is one atomic call; the
+  display-mode toggle follows the opened file.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -569,24 +627,32 @@ edits recalculate the sheet, and deleted references are real errors
 
 ### O11. From the second architecture review, not yet done
 
-**Open.** Each is described in `docs/ARCHITECTURE_REVIEW.md`.
-- Display mode and unit preferences live in application state and are not
-  saved with the workbook; the currency-rate editor has no effect on
-  display conversion. Either wire the rates in and save preferences in
-  `.usheet`, or hide the editor.
-- Commands return `Result<_, String>`; a typed, serialisable error would
-  let the UI react to the kind of failure.
-- The command layer takes locks with `unwrap()` and holds the workbook
-  lock across file writes and Excel export.
-- Most commands act on the active sheet; index-taking methods exist in
-  `Workbook` now, and the commands could take a sheet argument.
-- The frontend re-implements number and currency formatting and the unit
-  lists, has no tests, no ESLint configuration (the script and packages
-  are declared) and no accessibility attributes on the grid. `zustand` and
-  `@tauri-apps/plugin-shell` are declared but unused, and seven API
-  wrappers have no caller.
+**Mostly resolved** (D36 to D38). Still open:
+- Whether formulas should use the user's currency rates (D37).
+- Most commands act on the active sheet; `Workbook` has index-taking
+  methods now, and the commands could take a sheet argument.
+- The frontend still re-implements rules the backend owns: number,
+  percent and currency formatting (`src/lib/formatCell.ts`), the unit
+  lists and CGS/MKS defaults in the preferences dialog, name and address
+  validation in the named-ranges dialog. The backend could send display
+  and edit text and a unit list.
+- `Spreadsheet.tsx` and `Grid.tsx` hold nearly all UI state; the grid's
+  key handling is a listener on `document`, so keys typed in the formula
+  bar or a dialog can reach the grid. The Undo and Redo buttons have no
+  handlers. An edit left with Tab or an arrow key may re-commit unchanged
+  text because the "modified" tracking is unreliable (harmless, but it
+  marks the workbook unsaved).
+- TypeScript types for the command DTOs are written by hand; generating
+  them from Rust would catch drift at build time.
 - A cycle through names on different sheets is not detected up front;
   recalculation stops at its pass limit.
-- Workbook `Sheet!A1` references are not in the grammar; names are the
-  only way to read another sheet.
-
+- `Sheet!A1` references are not in the grammar; names are the only way to
+  read another sheet.
+- **Two example folders have drifted.** The app bundles
+  `src-tauri/examples/`; the docs and several tests use `/examples/`.
+  Three of the four shared workbooks differ between them, the tutorial
+  exists only in `src-tauri/examples/`, and a stray
+  `unit_conversion_tutorial.usheet.backup` is tracked there. The owner
+  should say which copies are canonical.
+- CI does not run `npm run lint` or `npm run test`; adding them needs a
+  workflow change (see O10).

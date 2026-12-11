@@ -4,7 +4,8 @@
 // are correctly recognized and converted in Metric/Imperial display modes.
 
 use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_sheet_cells_impl, set_cell_impl, AppState, DisplayMode,
+    create_workbook_impl, get_sheet_cells_impl, get_unit_preferences_impl, set_cell_impl,
+    set_display_mode_impl, update_unit_preferences_impl, AppState,
 };
 
 fn main() {
@@ -28,24 +29,24 @@ fn main() {
 
     // Display in AsEntered mode (no conversion)
     println!("Display Mode: AsEntered (no conversion)");
-    *state.display_mode.lock().unwrap() = DisplayMode::AsEntered;
+    set_display_mode_impl(&state, "AsEntered".to_string()).unwrap();
     print_cells(&state);
 
     // Display in Metric mode (should convert)
     println!("Display Mode: Metric (should convert to metric units)");
-    *state.display_mode.lock().unwrap() = DisplayMode::Metric;
+    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let mut prefs = state.unit_preferences.lock().unwrap().clone();
+    let mut prefs = get_unit_preferences_impl(&state).unwrap();
     prefs.metric_length = "km".to_string();
     prefs.metric_mass = "kg".to_string();
     prefs.metric_time = "min".to_string();
-    *state.unit_preferences.lock().unwrap() = prefs;
+    update_unit_preferences_impl(&state, prefs).unwrap();
 
     print_cells(&state);
 
     // Display in Imperial mode (should keep imperial units or convert)
     println!("Display Mode: Imperial (keep or convert within imperial system)");
-    *state.display_mode.lock().unwrap() = DisplayMode::Imperial;
+    set_display_mode_impl(&state, "Imperial".to_string()).unwrap();
     print_cells(&state);
 
     println!("\n=== Test Complete ===");

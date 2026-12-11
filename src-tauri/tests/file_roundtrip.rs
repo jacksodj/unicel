@@ -82,7 +82,7 @@ fn after_loading_a_file_formulas_using_a_name_follow_the_named_cell() {
 
     let loaded = AppState::default();
     load_workbook_impl(&loaded, path_string(&path)).unwrap();
-    assert!(get_load_warnings_impl(&loaded).is_empty());
+    assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
     set_cell_impl(&loaded, "A1".into(), "7".into()).unwrap();
     assert_eq!(number(&loaded, "B1"), Some(14.0));
 
@@ -233,12 +233,12 @@ fn load_workbook_keeps_the_warnings_for_the_frontend() {
 
     let state = AppState::default();
     load_workbook_impl(&state, path_string(&path)).unwrap();
-    let warnings = get_load_warnings_impl(&state);
+    let warnings = get_load_warnings_impl(&state).unwrap();
     assert!(warnings.len() >= 6, "{warnings:#?}");
 
     // A new workbook clears them.
     create_workbook_impl(&state, "fresh".into()).unwrap();
-    assert!(get_load_warnings_impl(&state).is_empty());
+    assert!(get_load_warnings_impl(&state).unwrap().is_empty());
 
     let _ = std::fs::remove_dir_all(dir);
 }
