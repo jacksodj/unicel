@@ -138,13 +138,15 @@ impl<'a> Evaluator<'a> {
             Expr::Equal(l, r) => self.compare(l, r, |o| o == Some(Ordering::Equal)),
             Expr::NotEqual(l, r) => self.compare(l, r, |o| o != Some(Ordering::Equal)),
 
-            Expr::And(l, r) => Ok(EvalResult::boolean(
-                self.eval(l)?.is_truthy("AND")? & self.eval(r)?.is_truthy("AND")?,
-            )),
-            Expr::Or(l, r) => Ok(EvalResult::boolean(
-                self.eval(l)?.is_truthy("OR")? | self.eval(r)?.is_truthy("OR")?,
-            )),
-            Expr::Not(e) => Ok(EvalResult::boolean(!self.eval(e)?.is_truthy("NOT")?)),
+            // The logical nodes mean exactly what the functions they print as
+            // mean (`AND(l, r)`, ...), so a printed formula keeps its value.
+            Expr::And(l, r) => self
+                .functions
+                .call(self, "AND", &[(**l).clone(), (**r).clone()]),
+            Expr::Or(l, r) => self
+                .functions
+                .call(self, "OR", &[(**l).clone(), (**r).clone()]),
+            Expr::Not(e) => self.functions.call(self, "NOT", &[(**e).clone()]),
 
             Expr::Function { name, args } => self.functions.call(self, name, args),
         }

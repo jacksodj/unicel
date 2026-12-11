@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0ccb935168da4c8d8ccea1b25dc8f982d1d69a6876a1bc5b6e85aaa428222096 # shrinks to model = [Literal(0.0, "m"), Formula(Add(0, 0))], target_pick = Index(9336553981384451613), back_pick = Index(14444603303695907173), literal_pick = Index(5398878079974492054), replacement = Literal(91.0, "in")
+cc 983198446c1627dd9fcce7ff48cae4fff0ce64134d0eade343d3dde3519b3ef6 # shrinks to model = [Literal(0.0, "m"), Literal(0.0, "m"), Formula(Max(0, 0)), Literal(-67.0, "cm"), Literal(11.25, "mm")], at_col = 1
+cc 8ed5b50d04f1ff809dc9f3bc241d10482b896de3acd5b1ef70605a43491e8788 # shrinks to model = [Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.0, "m"), Literal(0.25, "mm"), Formula(Max(10, 3)), Literal(172.25, "mm"), Formula(Add(2, 1))], at_row = 8
