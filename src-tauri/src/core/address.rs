@@ -34,27 +34,30 @@ impl CellAddr {
     }
 
     /// Parse an A1-style address such as `B12` (case-insensitive).
+    ///
+    /// The text must be column letters followed by a row number of 1 or
+    /// more, each optionally preceded by `$` (`$B$12`); surrounding spaces
+    /// are ignored. Anything else, such as `1A`, `A0` or `Sheet2!A1`, is an
+    /// error rather than a guess.
     pub fn parse(s: &str) -> Result<Self, AddressError> {
-        let mut col = String::new();
-        let mut row = String::new();
-
-        for ch in s.chars() {
-            if ch.is_ascii_alphabetic() {
-                col.push(ch.to_ascii_uppercase());
-            } else if ch.is_ascii_digit() {
-                row.push(ch);
-            }
+        let invalid = || AddressError(s.to_string());
+        let text = s.trim();
+        let text = text.strip_prefix('$').unwrap_or(text);
+        let letters = text
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .ok_or_else(invalid)?;
+        let (col, rest) = text.split_at(letters);
+        let digits = rest.strip_prefix('$').unwrap_or(rest);
+        if col.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
         }
-
-        if col.is_empty() || row.is_empty() {
-            return Err(AddressError(s.to_string()));
+        match digits.parse::<usize>() {
+            Ok(row) if row >= 1 => Ok(Self {
+                col: col.to_ascii_uppercase(),
+                row,
+            }),
+            _ => Err(invalid()),
         }
-
-        let row_num = row
-            .parse::<usize>()
-            .map_err(|_| AddressError(s.to_string()))?;
-
-        Ok(Self { col, row: row_num })
     }
 
     /// Parse an A1-style address. Same as [`CellAddr::parse`]; kept because
@@ -204,5 +207,37 @@ mod tests {
         assert_eq!(cells, ["A2", "B2", "A3", "B3"]);
         assert!(range.contains(&CellAddr::new("B", 2)));
         assert!(!range.contains(&CellAddr::new("C", 2)));
+    }
+
+    #[test]
+    fn parse_accepts_only_well_formed_addresses() {
+        for (text, col, row) in [
+            ("B12", "B", 12),
+            ("aa7", "AA", 7),
+            ("$C$3", "C", 3),
+            (" D4 ", "D", 4),
+        ] {
+            let addr = CellAddr::parse(text).unwrap();
+            assert_eq!((addr.col.as_str(), addr.row), (col, row), "{text}");
+        }
+        for text in [
+            "",
+            "A",
+            "12",
+            "1A",
+            "A0",
+            "A1B2",
+            "Sheet2!A1",
+            "A-1",
+            "A1:B2",
+            "A 1",
+            "$",
+            "A$",
+        ] {
+            assert!(
+                CellAddr::parse(text).is_err(),
+                "{text:?} should be rejected"
+            );
+        }
     }
 }

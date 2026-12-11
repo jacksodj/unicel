@@ -615,7 +615,7 @@ fn written_formula_is_evaluated_and_dependents_follow() {
 #[test]
 fn formula_reading_a_named_cell_on_another_sheet_is_recalculated() {
     let mut workbook = Workbook::new("Test");
-    workbook.add_sheet_with_name("Inputs");
+    workbook.add_sheet_with_name("Inputs").unwrap();
     workbook
         .get_sheet_mut(1)
         .unwrap()
@@ -669,7 +669,7 @@ fn server_recalculates_every_sheet_when_it_opens_a_file() {
 
     // A file whose formula cells hold no computed value.
     let mut workbook = Workbook::new("Saved");
-    workbook.add_sheet_with_name("Second");
+    workbook.add_sheet_with_name("Second").unwrap();
     for index in 0..2 {
         let sheet = workbook.get_sheet_mut(index).unwrap();
         sheet
@@ -936,7 +936,7 @@ fn write_range_shape_and_value_errors_write_nothing() {
 #[test]
 fn sheet_name_selects_the_sheet() {
     let mut workbook = Workbook::new("Test");
-    workbook.add_sheet_with_name("Data");
+    workbook.add_sheet_with_name("Data").unwrap();
     let (workbook, handler) = handler_for(workbook);
 
     ok(

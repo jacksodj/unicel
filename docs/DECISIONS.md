@@ -360,6 +360,72 @@ Only a range that lay entirely in the deleted row or column becomes
 - The repository URL in `Cargo.toml` and the clone and issue links in the
   user guide and demo script point at `jacksodj/unicel`.
 
+## Workbook, file format and MCP server
+
+### D32. Structural edits, names and recalculation belong to the workbook
+
+**Decided.** Inserting and deleting rows and columns are `Workbook`
+operations (`apply_structural_edit` and six wrappers); the commands call
+them. They move named ranges with their cells, rebuild dependencies and
+recalculate every sheet. `Workbook::set_cell`, `recalculate_all` and
+`rebuild_dependencies` are the entry points for edits and loads. Existing
+command names, arguments and DTOs are unchanged; `get_load_warnings` and
+`rename_named_range` are new.
+
+*Behaviour changes, for review:*
+- A name whose cell is deleted is removed.
+- Sheet names must be unique, ignoring case; `add_sheet` picks the next
+  free default name.
+- Creating a name that exists is an error (the UI's create used to
+  overwrite). A cell label that already names a different cell is an
+  error; it used to move the name silently.
+- Removing or renaming a name recalculates, so formulas that used the old
+  name show an error. Renaming does not rewrite formulas that use the
+  name.
+- Zero, negative and non-finite currency rates are rejected.
+
+### D33. Loading reports what it could not read; saving is atomic
+
+**Decided.** `to_workbook_with_warnings` returns the workbook and a list
+of warnings; a formula that is circular or does not parse is kept as its
+text and shows an error instead of being dropped. Saving writes a
+temporary file in the same directory, syncs it and renames it over the
+target. The format version is compared by major number (a newer minor
+loads with a warning). `created_at` is preserved across saves. All four
+example workbooks load without warnings and round-trip unchanged
+(`tests/file_roundtrip.rs`). Nothing in the UI shows load warnings yet.
+
+### D34. The MCP server evaluates, saves and tells the truth
+
+**Decided.** See `docs/MCP_SERVER.md` for the tool list and shapes.
+*Wire-format changes, for review:*
+- Protocol field names are camelCase as MCP specifies (`isError`,
+  `mimeType`, `listChanged`).
+- `dimension` is a stable name (`Length`, `Length/Time`, `Length^2`)
+  where it was Rust debug text (`Simple(Length)`).
+- `write_cell` parses text as the app does (`"5 m"` is five metres),
+  recalculates, and returns the cell and `saved: false`.
+- `write_range` takes `range` and `values`. `query_table` and
+  `append_row`, which were stubs, are no longer advertised.
+- `convert_value` and `get_conversion_rate` use the engine's conversion;
+  a temperature conversion returns a formula instead of a single rate.
+- Unknown arguments are rejected; "not initialized" is error -32600.
+- The standalone server refuses to start on a file it cannot read (it
+  used to fall back to an empty workbook, which a save could then write
+  over the file).
+
+*Not done:* the standalone binary is still not a declared Cargo target
+(the `[[bin]]` block in `src-tauri/Cargo.toml` is commented out), so
+`cargo build` does not produce `unicel-mcp-server`. Its source is compiled
+by `tests/mcp_protocol.rs`, so it cannot rot. Enabling the target may
+affect how Tauri bundles the app, which is why it is left for the owner.
+
+### D35. Cell addresses are parsed strictly
+
+**Decided.** `CellAddr::parse` accepted any text that contained letters
+and digits (`1A`, `A1B2`, `Sheet2!A1`). It now accepts column letters
+followed by a row of 1 or more, each optionally preceded by `$`.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -500,3 +566,27 @@ edits recalculate the sheet, and deleted references are real errors
 - `docs/USER_GUIDE.md` ends with "© 2025 Anthropic. All rights reserved."
   while the project is licensed MIT OR Apache-2.0 under "Unicel
   Contributors". The line is the owner's to correct.
+
+### O11. From the second architecture review, not yet done
+
+**Open.** Each is described in `docs/ARCHITECTURE_REVIEW.md`.
+- Display mode and unit preferences live in application state and are not
+  saved with the workbook; the currency-rate editor has no effect on
+  display conversion. Either wire the rates in and save preferences in
+  `.usheet`, or hide the editor.
+- Commands return `Result<_, String>`; a typed, serialisable error would
+  let the UI react to the kind of failure.
+- The command layer takes locks with `unwrap()` and holds the workbook
+  lock across file writes and Excel export.
+- Most commands act on the active sheet; index-taking methods exist in
+  `Workbook` now, and the commands could take a sheet argument.
+- The frontend re-implements number and currency formatting and the unit
+  lists, has no tests, no ESLint configuration (the script and packages
+  are declared) and no accessibility attributes on the grid. `zustand` and
+  `@tauri-apps/plugin-shell` are declared but unused, and seven API
+  wrappers have no caller.
+- A cycle through names on different sheets is not detected up front;
+  recalculation stops at its pass limit.
+- Workbook `Sheet!A1` references are not in the grammar; names are the
+  only way to read another sheet.
+
