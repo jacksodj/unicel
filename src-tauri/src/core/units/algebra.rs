@@ -645,29 +645,60 @@ pub fn build_unit_from_symbols(
 /// Transform unit by multiplying all dimension exponents by a factor
 /// Used for SQRT (factor=0.5) and POWER (factor=exponent)
 pub fn transform_unit_exponents(unit: &Unit, factor: f64) -> Unit {
-    // Extract dimensions
+    static STANDARD: std::sync::OnceLock<UnitLibrary> = std::sync::OnceLock::new();
+    raise_unit(unit, factor, STANDARD.get_or_init(UnitLibrary::new))
+}
+
+/// Raise a unit to a power, keeping the symbols it is written in:
+/// `ft` squared is `ft^2`, not `m^2`. Exponents are rounded to integers.
+pub fn raise_unit(unit: &Unit, factor: f64, library: &UnitLibrary) -> Unit {
+    let scale = |symbols: HashMap<String, i32>| -> HashMap<String, i32> {
+        symbols
+            .into_iter()
+            .map(|(symbol, power)| (symbol, ((power as f64) * factor).round() as i32))
+            .collect()
+    };
+    let (numerator, denominator) = extract_unit_symbols(unit);
+
+    // A unit whose text is not made of library symbols (a hand-built `m²`,
+    // say) cannot be raised symbol by symbol; work from its dimensions.
+    let known = |symbols: &HashMap<String, i32>| symbols.keys().all(|s| library.get(s).is_some());
+    if !known(&numerator) || !known(&denominator) {
+        return raise_dimensions(unit, factor);
+    }
+
+    // A negative power moves a symbol to the other side of the fraction.
+    let mut up: HashMap<String, i32> = HashMap::new();
+    let mut down: HashMap<String, i32> = HashMap::new();
+    for (symbol, power) in scale(numerator) {
+        match power {
+            p if p > 0 => *up.entry(symbol).or_insert(0) += p,
+            p if p < 0 => *down.entry(symbol).or_insert(0) -= p,
+            _ => {}
+        }
+    }
+    for (symbol, power) in scale(denominator) {
+        match power {
+            p if p > 0 => *down.entry(symbol).or_insert(0) += p,
+            p if p < 0 => *up.entry(symbol).or_insert(0) -= p,
+            _ => {}
+        }
+    }
+
+    build_unit_from_symbols(up, down, library)
+}
+
+/// Raise a unit to a power through its dimensions, naming the result with
+/// each dimension's standard symbol.
+fn raise_dimensions(unit: &Unit, factor: f64) -> Unit {
+    let scale = |dimensions: HashMap<BaseDimension, i32>| -> HashMap<BaseDimension, i32> {
+        dimensions
+            .into_iter()
+            .map(|(base, power)| (base, ((power as f64) * factor).round() as i32))
+            .collect()
+    };
     let (numerator, denominator) = extract_dimensions(unit);
-
-    // Transform all exponents in numerator
-    let transformed_numerator: HashMap<BaseDimension, i32> = numerator
-        .into_iter()
-        .map(|(base, power)| {
-            let new_power = ((power as f64) * factor).round() as i32;
-            (base, new_power)
-        })
-        .collect();
-
-    // Transform all exponents in denominator
-    let transformed_denominator: HashMap<BaseDimension, i32> = denominator
-        .into_iter()
-        .map(|(base, power)| {
-            let new_power = ((power as f64) * factor).round() as i32;
-            (base, new_power)
-        })
-        .collect();
-
-    // Build the new unit
-    build_unit_from_dimensions(transformed_numerator, transformed_denominator)
+    build_unit_from_dimensions(scale(numerator), scale(denominator))
 }
 
 // Build a unit from dimension maps

@@ -156,3 +156,42 @@ fn printing_a_formula_gives_text_that_parses_to_the_same_tree() {
         assert_eq!(tree, reparsed, "round trip changed {}", formula);
     }
 }
+
+#[test]
+fn a_unit_literal_does_not_swallow_a_following_call_or_name() {
+    // Dotted function names and a space before the parenthesis.
+    assert_eq!(number("=2m*STDEV(1,2,3)"), 2.0);
+    assert_eq!(number("=2m*SUM (1,2)"), 6.0);
+    assert_eq!(number("=SUM (1,2)"), 3.0);
+    // A compound unit literal still reads as one unit.
+    let speed = eval("=50mi/hr").unwrap();
+    assert_eq!(speed.unit.canonical(), "mi/hr");
+    // The unit stops before a dotted call: this is a product with a
+    // function, whatever that function turns out to be.
+    let dotted = parse_formula("=2m*STDEV.S(1,2,3)").expect("parses");
+    assert!(dotted.to_string().contains("STDEV.S("), "{dotted}");
+}
+
+#[test]
+fn raising_a_quantity_to_a_power_keeps_its_unit_symbols() {
+    let squared = eval("=(2ft)^2").unwrap();
+    assert_eq!(squared.as_number(), Some(4.0));
+    assert_eq!(squared.unit.canonical(), "ft^2");
+
+    let same = eval("=(2ft)^1").unwrap();
+    assert_eq!(same.unit.canonical(), "ft");
+
+    let speed = eval("=(3mi/hr)^2").unwrap();
+    assert_eq!(speed.as_number(), Some(9.0));
+    assert_eq!(speed.unit.canonical(), "mi^2/hr^2");
+
+    let inverse = eval("=(2ft)^-1").unwrap();
+    assert_eq!(inverse.as_number(), Some(0.5));
+    assert_eq!(inverse.unit.canonical(), "1/ft");
+
+    let root = eval("=SQRT(4ft*4ft)").unwrap();
+    assert_eq!(root.as_number(), Some(4.0));
+    assert_eq!(root.unit.canonical(), "ft");
+
+    assert!(eval("=(2m)^0").unwrap().unit.is_dimensionless());
+}

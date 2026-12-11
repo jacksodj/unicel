@@ -34,10 +34,9 @@
 //! computed from the dimensionless value afterwards.
 
 use super::value::{EvalError, EvalResult, EvalValue};
-use crate::core::units::algebra::transform_unit_exponents;
 use crate::core::units::algebra::{
     build_unit_from_symbols, cancel_and_convert_units, convert_compound_unit, extract_unit_symbols,
-    is_percentage_unit,
+    is_percentage_unit, raise_unit,
 };
 use crate::core::units::{Unit, UnitLibrary};
 use std::cell::RefCell;
@@ -322,7 +321,7 @@ impl<'a> Arithmetic<'a> {
         let unit = if exponent_value == 0.0 {
             Unit::dimensionless()
         } else {
-            transform_unit_exponents(&base.unit, exponent_value)
+            raise_unit(&base.unit, exponent_value, self.library)
         };
         Ok(EvalResult::new(base_value.powf(exponent_value), unit))
     }

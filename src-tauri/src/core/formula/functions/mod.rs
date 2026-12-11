@@ -305,6 +305,15 @@ impl<'e> CallScope<'e> {
                 EvalError::InvalidOperation("Range has an unexpected shape".to_string())
             });
         }
+        // A single cell reference is read as it is stored, so a failed or
+        // blank cell reaches the function as content rather than as an error.
+        if let Expr::CellRef { col, row } = expr {
+            let content = match self.context().cell(&CellAddr::new(col.clone(), *row))? {
+                CellContent::Missing => CellContent::Empty,
+                other => other,
+            };
+            return Ok(Grid::single(content));
+        }
         if self.is_blank(expr)? {
             return Ok(Grid::single(CellContent::Empty));
         }

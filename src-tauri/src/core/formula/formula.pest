@@ -63,9 +63,12 @@ currency_with_number = { "$" ~ number }
 number_with_unit = { number ~ unit }
 
 // Unit literal: unit terms joined by "/" or "*", each with an optional
-// integer exponent. A joined term must not be followed by a digit or "(":
-// that keeps "100m/A1" a division by a cell and "2m*SUM(...)" a product.
-unit = @{ unit_term ~ (("/" | "*") ~ unit_term ~ !(ASCII_DIGIT | "("))* }
+// integer exponent. A joined term must not run on into an identifier or a
+// call: that keeps "100m/A1" a division by a cell, "2m*tax_rate" a product
+// with a name, and "2m*SUM(...)", "2m*STDEV.S(...)" and "2m*SUM (...)"
+// products with a function result.
+unit = @{ unit_term ~ (("/" | "*") ~ unit_term ~ !unit_run_on)* }
+unit_run_on = _{ ASCII_ALPHANUMERIC | "." | "_" | (" "* ~ "(") }
 unit_term = @{ simple_unit ~ ("^" ~ "-"? ~ ASCII_DIGIT+)? }
 simple_unit = @{ (ASCII_ALPHA | "$")+ }
 
