@@ -54,7 +54,7 @@ Unicel is a **unit-aware spreadsheet** application that treats units as first-cl
 
 ```bash
 # Clone the repository
-git clone https://github.com/anthropics/unicel.git
+git clone https://github.com/jacksodj/unicel.git
 cd unicel
 
 # Install dependencies
@@ -749,7 +749,7 @@ Shows detailed logs for:
 ### Getting Help
 
 - **Documentation**: `docs/` directory
-- **Issues**: https://github.com/anthropics/unicel/issues
+- **Issues**: https://github.com/jacksodj/unicel/issues
 - **Examples**: `examples/` directory
 - **Tests**: `src-tauri/tests/` for usage examples
 

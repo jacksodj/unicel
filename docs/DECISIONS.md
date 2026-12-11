@@ -345,6 +345,21 @@ shrinks, as in Excel (`SUM(A1:A3)` with row 3 deleted is `SUM(A1:A2)`).
 Only a range that lay entirely in the deleted row or column becomes
 `#REF!`.
 
+### D31. Build hygiene
+
+**Decided.**
+- Removed six dependencies that nothing used: `rusqlite` (which compiled a
+  bundled SQLite), `reqwest`, `tokio`, `uuid`, `indexmap` and `anyhow`.
+  The lockfile lost about 400 lines. *To reverse:* restore the lines in
+  the two `Cargo.toml` files.
+- The Cargo workspace version was 0.4.2 while `package.json` and
+  `tauri.conf.json` said 0.5.1, so saved files and the MCP server reported
+  the older number. All three are 0.5.1, and
+  `tests/version_consistency.rs` fails if they drift. A release must bump
+  the workspace `Cargo.toml` too.
+- The repository URL in `Cargo.toml` and the clone and issue links in the
+  user guide and demo script point at `jacksodj/unicel`.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -467,11 +482,21 @@ edits recalculate the sheet, and deleted references are real errors
 ### O10. Housekeeping
 
 **Open.**
-- `reqwest` and `rusqlite` are declared dependencies that nothing uses;
-  the newer toolchain warns about them. Removing them shortens builds.
 - `main` has no branch protection, so GitHub cannot auto-merge when
   checks pass; merges are done by hand after the checks are green.
 - `main` carries one empty duplicate commit (`e804c01`) from a merge
   request that was retried after an ambiguous response.
 - The Excel export has been verified by LibreOffice recalculation, not by
   opening it in Microsoft Excel.
+- CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
+  `--all-targets`, so tests and examples are not linted there. They are
+  clean today (checked locally on the toolchain CI uses). Adding the flag
+  is a one-line change this session is not permitted to push, because it
+  edits a workflow file.
+- `package-lock.json` is git-ignored, so the `npm audit` step in the PR
+  checks finds nothing to scan and frontend builds are not reproducible.
+  Committing the lockfile turns the audit on; it may then report existing
+  advisories that need dependency upgrades.
+- `docs/USER_GUIDE.md` ends with "© 2025 Anthropic. All rights reserved."
+  while the project is licensed MIT OR Apache-2.0 under "Unicel
+  Contributors". The line is the owner's to correct.

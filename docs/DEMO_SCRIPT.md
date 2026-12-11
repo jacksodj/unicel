@@ -274,7 +274,7 @@
 
 ### On-Screen Text
 ```
-🔗 github.com/anthropics/unicel
+🔗 github.com/jacksodj/unicel
 📖 Docs: docs/USER_GUIDE.md
 🚀 Try the examples:
    - construction_estimator.usheet
