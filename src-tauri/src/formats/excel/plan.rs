@@ -15,7 +15,7 @@ use super::plain::{self, PlainError, PlainWorkbook};
 use super::translate::{self, numbers_agree, TranslateContext, Translation};
 use crate::core::address::{column_to_number, number_to_column, CellAddr};
 use crate::core::cell::{Cell, CellValue};
-use crate::core::formula::{parse_formula, EvalResult, EvalValue, FunctionRegistry};
+use crate::core::formula::{parse_formula, EvalResult, EvalValue, Expr, FunctionRegistry};
 use crate::core::units::UnitLibrary;
 use crate::core::workbook::Workbook;
 use std::cell::RefCell;
@@ -61,6 +61,25 @@ impl PlannedCell {
     /// The Excel formula, if the cell is written as one.
     pub fn excel_formula(&self) -> Option<&str> {
         self.translation.as_ref().and_then(Translation::formula)
+    }
+
+    /// Whether the formula calls a volatile function (`NOW`, `RAND`, ...).
+    /// Its Excel formula is written as it stands: there is no fixed value
+    /// to check it against, and Excel will show its own current value.
+    pub fn is_volatile(&self) -> bool {
+        let Some(Ok(expr)) = self.formula.as_deref().map(parse_formula) else {
+            return false;
+        };
+        let registry = FunctionRegistry::standard();
+        let mut volatile = false;
+        expr.walk(&mut |node| {
+            if let Expr::Function { name, .. } = node {
+                volatile |= registry
+                    .get(name)
+                    .is_some_and(|function| function.spec().is_volatile());
+            }
+        });
+        volatile
     }
 
     /// Why a formula cell is written as a value.
@@ -225,6 +244,7 @@ pub fn plan_export(workbook: &Workbook) -> ExportPlan {
             continue;
         };
         for cell in planned.cells.iter_mut() {
+            let volatile = cell.is_volatile();
             let Some(formula) = &cell.formula else {
                 continue;
             };
@@ -247,6 +267,8 @@ pub fn plan_export(workbook: &Workbook) -> ExportPlan {
                 },
             };
             let translation = match translation {
+                // Nothing fixed to compare a clock or a random number with.
+                Translation::Formula(f) if volatile => Translation::Formula(f),
                 Translation::Formula(f) => {
                     let outcome = plain_eval(&f);
                     match fidelity(&cell.value, &outcome) {

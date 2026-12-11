@@ -20,7 +20,7 @@ src-tauri/                  Rust crate `unicel` (lib `unicel_lib` + the app bina
   src/core/conversion/      Display conversion (storage unit vs display unit)
   src/core/table/, workbook/      Sheets (storage, dependency graph, recalculation) and workbook model
   src/core/settings.rs      Workbook settings (unit preferences)
-  src/formats/              json.rs (.usheet load/save), excel.rs (one-way export)
+  src/formats/              json.rs (.usheet load/save), excel/ (one-way export: translate, plan, write)
   src/commands/             Tauri commands the frontend calls
   src/mcp/                  MCP server, tools and types
   src/standalone/mcp-server.rs    Standalone MCP server binary (not declared in Cargo.toml; see below)

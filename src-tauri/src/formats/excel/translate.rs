@@ -21,6 +21,7 @@ use super::conversions::{ConversionTable, FactorKind};
 use super::plain::PlainError;
 use crate::core::address::{column_to_number, number_to_column, CellAddr, CellRange};
 use crate::core::cell::CellValue;
+use crate::core::formula::Category;
 use crate::core::formula::{
     Arithmetic, EvalError, EvalResult, ExcelExport, Expr, FunctionRegistry,
 };
@@ -616,6 +617,31 @@ impl Translator<'_, '_> {
     /// checked against the engine at the actual values and at perturbed
     /// ones, and the first that always agrees is used.
     fn native(&self, unicel_name: &str, excel_name: &str, args: &[Expr]) -> Translated {
+        let category = self
+            .ctx
+            .registry
+            .get(unicel_name)
+            .map(|function| function.spec().category);
+        // Unicel's TRUE is the number 1. Outside the logical functions
+        // Excel treats a TRUE argument differently (or refuses it where a
+        // range is expected), so such a call is written as its value.
+        let is_logical_value = |arg: &Expr| {
+            matches!(
+                arg,
+                Expr::Boolean(_)
+                    | Expr::GreaterThan(..)
+                    | Expr::LessThan(..)
+                    | Expr::GreaterOrEqual(..)
+                    | Expr::LessOrEqual(..)
+                    | Expr::Equal(..)
+                    | Expr::NotEqual(..)
+            )
+        };
+        if category != Some(Category::Logical) && args.iter().any(is_logical_value) {
+            return Err(format!(
+                "{excel_name} is given a TRUE/FALSE value, which Excel does not read as 1 or 0 here"
+            ));
+        }
         let translated = args
             .iter()
             .map(|a| self.expr(a))
@@ -679,7 +705,9 @@ impl Translator<'_, '_> {
         if self.agrees_with_engine(names, args, &scalars, &translated, &raw) {
             return Ok(call);
         }
-        if convertible && has_conversion {
+        // A lookup searches its range arguments as they are stored; a
+        // converted copy is not a range Excel can search.
+        if convertible && has_conversion && category != Some(Category::Lookup) {
             let snapshot = self.ctx.conversions.borrow().clone();
             let convert = |i: usize, x: XExpr| match &conversions[i] {
                 Some((from, m, o)) => self.apply_conversion(x, from, &target, *m, *o),
@@ -892,7 +920,7 @@ fn is_boolean_function(upper: &str) -> bool {
     matches!(
         upper,
         "AND" | "OR" | "NOT" | "XOR" | "TRUE" | "FALSE" | "EXACT"
-    ) || (upper.starts_with("IS") && !upper.starts_with("ISO"))
+    ) || (upper.starts_with("IS") && upper != "ISOWEEKNUM")
 }
 
 /// Whether two evaluation results are the same value, within the export's

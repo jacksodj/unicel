@@ -319,8 +319,13 @@ fn days_carries_the_day_unit_and_converts() {
         quantity("=DAYS(DATE(2021, 2, 1), DATE(2021, 3, 15))"),
         (-42.0, "day".to_string())
     );
-    // Whole days: the time of day is ignored.
-    assert_eq!(quantity("=DAYS(45293.9, 45292.1)").0, 1.0);
+    // Numbers are subtracted as they are, so the time of day counts;
+    // a date given as text is a whole date.
+    assert!((quantity("=DAYS(45293.9, 45292.1)").0 - 1.8).abs() < 1e-9);
+    assert_eq!(
+        quantity("=DAYS(\"2024-01-02 18:00:00\", \"2024-01-01\")").0,
+        1.0
+    );
 
     let (hours, unit) = quantity("=CONVERT(DAYS(DATE(2024, 3, 1), DATE(2024, 2, 28)), 1hr)");
     assert_eq!(unit, "hr");

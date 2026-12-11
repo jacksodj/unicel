@@ -15,7 +15,7 @@ MCP server        ──tool calls──────▶  mcp/           thin ada
                                         ▼
                                        core/          the engine (no I/O, no Tauri)
                                         ▲
-formats/  json.rs (.usheet), excel.rs (export)  ── read and write the core model
+formats/  json.rs (.usheet), excel/ (export)   ── read and write the core model
 ```
 
 Dependencies point inward: `commands`, `mcp` and `formats` depend on `core`;
@@ -115,6 +115,32 @@ dimension. Tests and the dimensional checks use it as the reference model.
 5. Extend `formula.pest` only if the function needs new syntax.
 
 The evaluator and the sheet do not change.
+
+## Excel export
+
+`formats/excel/` turns a workbook into an `.xlsx` that recalculates to
+Unicel's numbers. It is three steps with one job each:
+
+| File | Role |
+| --- | --- |
+| `translate.rs` | Formula tree to Excel formula text. Pure. Units come from the engine: each sub-expression is evaluated to learn its unit, and a conversion factor is emitted wherever `Arithmetic` would convert. Functions are written according to `FunctionSpec.excel`. The answer is a formula or "value only" with a reason. |
+| `plan.rs` | `plan_export(&Workbook) -> ExportPlan`: every cell's position, value, unit and (optional) Excel formula, plus conversion factors and names. Pure, and public so tests can inspect it. |
+| `plain.rs` | Evaluates an Excel formula over the plan the way Excel sees it: plain numbers, no units. |
+| `conversions.rs` | The named factors on the Conversions sheet. |
+| `writer.rs` | `ExportPlan` to `.xlsx`. The only part that touches the file. |
+
+**Fidelity invariant.** Every formula cell is exported either as a value
+with a stated reason, or as an Excel formula that, evaluated over plain
+numbers, equals Unicel's value. The planner checks each formula it is about
+to write and demotes any that disagree, so a translator defect cannot ship
+a wrong formula. Formulas that call a volatile function (`NOW`, `RAND`)
+are written without the check, since there is no fixed value to compare.
+
+Tests: `tests/excel_fidelity.rs` asserts the invariant for hand-built
+workbooks, the example workbooks and every registered function, and that
+the important cases really are formulas. `tests/excel_libreoffice.rs`
+exports, lets LibreOffice recalculate with cached results off, and compares
+every formula cell; it skips with a notice where `soffice` is not installed.
 
 ## Known gaps
 

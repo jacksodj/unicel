@@ -407,13 +407,20 @@ fn duration(scope: &CallScope<'_>, amount: i64, unit: &str) -> EvalResult {
 }
 
 fn days(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let end = date_arg(scope, &args[0])?;
-    let start = date_arg(scope, &args[1])?;
-    Ok(duration(
-        scope,
-        end.signed_duration_since(start).num_days(),
-        "day",
-    ))
+    // As in Excel: numbers are subtracted as they are, so a time of day
+    // counts (`DAYS(3, 2.5)` is half a day); a date given as text is a
+    // whole date.
+    let moment = |expr: &Expr| -> Result<f64, EvalError> {
+        let is_text = scope.eval(expr)?.is_text();
+        let serial = serial_arg(scope, expr)?;
+        serial_to_date(serial)?;
+        Ok(if is_text { serial.floor() } else { serial })
+    };
+    let end = moment(&args[0])?;
+    let start = moment(&args[1])?;
+    let mut span = duration(scope, 0, "day");
+    span.value = EvalValue::Number(end - start);
+    Ok(span)
 }
 
 fn datedif(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {

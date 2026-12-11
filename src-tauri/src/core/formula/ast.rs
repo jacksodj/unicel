@@ -340,11 +340,9 @@ impl Expr {
     }
 }
 
-/// Formats the expression as formula text (without the leading `=`).
-///
-/// The output parses back to an equal tree: binary operations are fully
-/// parenthesised, strings escape `"` as `""`, and the logical nodes are
-/// written as the `AND`, `OR` and `NOT` functions.
+// Formula text (without the leading `=`) that parses back to an equal
+// tree: strings escape `"` as `""`, and the logical nodes are written as
+// the `AND`, `OR` and `NOT` functions.
 impl Expr {
     /// Binding strength of the node's operator, following the grammar:
     /// comparison < `&` < `+ -` < `* /` < `^` < unary minus < everything else.

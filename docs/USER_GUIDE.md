@@ -512,15 +512,27 @@ Files are saved as JSON with the following structure:
 
 ### Exporting
 
-#### Excel Export (Planned)
+#### Excel Export
 ```
 File → Export → Excel (.xlsx)
 ```
 
-Exports to Excel format with:
-- Main data sheet
-- Metadata sheet (units, formulas)
-- One-way export (cannot import back)
+The export is one-way (Unicel does not read `.xlsx` back) and is built so
+that Excel recalculates to the numbers Unicel shows:
+
+- Each Unicel column becomes two Excel columns: the value, then its unit.
+  Unicel's `B3` is Excel's `C3`.
+- Formulas stay formulas wherever Excel can compute the same result.
+  Where Unicel converts units (`=A1 + A2` with metres and centimetres,
+  `CONVERT`, units that cancel across scales), the Excel formula multiplies
+  by a named factor kept on the **Conversions** sheet, so you can see and
+  change it.
+- A formula Excel cannot reproduce (a range that mixes units, a
+  Unicel-only function such as `UNIT`) is exported as its calculated
+  value, shown in orange. The **Unit Metadata** sheet says why for each
+  such cell.
+- Named ranges become Excel names. Warnings on cells are listed on the
+  metadata sheet.
 
 ---
 

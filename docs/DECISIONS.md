@@ -243,6 +243,61 @@ They found nine defects, all fixed with a named regression test:
 Also fixed while integrating: a currency left after cancellation
 (`100$/day * 3day`) lost its currency dimension and would not add to `$5`.
 
+## Excel export
+
+### D24. The export is rebuilt around a fidelity invariant
+
+**Decided.** The exporter was a single 1,800-line file that rewrote formula
+text with string matching. It is now `formats/excel/` (translate, plan,
+write; see `docs/ARCHITECTURE.md`). Layout, sheet names, the Conversions
+sheet and `export_to_excel` are unchanged. What changed for users:
+- Unit literals are written as numbers (`5m` was not valid Excel).
+- Unicel-only functions (`GT`, `PERCENT`, `CEIL`, ...) are rewritten as
+  operators or Excel functions, or exported as values; none can produce
+  `#NAME?`.
+- Brackets follow precedence (`=10-(2+3)` used to export as `10-2+3`).
+- Adding, subtracting and comparing compatible units in different scales
+  now carries the conversion factor; so does cancellation across scales.
+- `CONVERT` is translated from the formula tree, temperature included.
+- Named ranges become Excel names.
+- Text joining exports as `&` (it used to be `CONCATENATE`).
+- A formula Excel cannot reproduce is exported as its value, in orange,
+  with the reason on the metadata sheet.
+
+*Judgement calls, for review:*
+- Booleans are exported as `(x)*1` so they show as 1 or 0, as Unicel does.
+- A cell where Unicel shows an error keeps its formula only for `#DIV/0!`
+  and `#N/A`; other errors export as values, because Excel often computes
+  a number where Unicel refuses (text in arithmetic, for example).
+- A TRUE/FALSE argument to a non-logical function, and a lookup whose
+  range would need converting, are exported as values.
+- `ROUNDUP`, `ROUNDDOWN` and other calls whose arguments are in different
+  units are exported as formulas only when the planner can prove the
+  result; otherwise as values.
+
+**Results.** The four example workbooks export 101 of 101 formulas as
+formulas. A workbook written to exercise every case exports 88 formulas and
+9 values. Across all 158 functions with deliberately awkward arguments,
+1,713 of 3,080 calls export as formulas. LibreOffice 24.2, recalculating
+with cached results off, agrees on every formula in the first two sets
+(189 cells) and on all but 21 of the 1,713; those 21 are listed with their
+reasons in `tests/excel_libreoffice.rs` (random numbers, `XLOOKUP` missing
+from LibreOffice, two-digit years, fractional `TIME` arguments, the order
+of tied modes, and rounding noise near 1e-9 in `PPMT`).
+
+*Not verified:* the export has not been opened in Microsoft Excel itself.
+`DATEDIF`, `IRR` and `RATE` are translated but the generic test arguments
+never give them valid input, so they are covered only by their own tests.
+
+### D25. Engine corrections that the export comparison exposed
+
+**Decided.**
+- `COUNT` counted text arguments; it now counts numbers only.
+- `DAYS` dropped the time of day; numbers are now subtracted as they are
+  (`DAYS(3, 2.5)` is half a day), and a date given as text is a whole
+  date, as in Excel.
+- `ISODD` was not treated as a TRUE/FALSE function by the exporter.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each

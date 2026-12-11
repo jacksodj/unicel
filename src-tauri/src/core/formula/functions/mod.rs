@@ -136,6 +136,15 @@ pub struct FunctionSpec {
     pub excel: ExcelExport,
 }
 
+impl FunctionSpec {
+    /// Whether the function returns a different value each time it is
+    /// evaluated (the clock and random numbers). Such a result cannot be
+    /// compared with a later evaluation.
+    pub fn is_volatile(&self) -> bool {
+        matches!(self.name, "NOW" | "TODAY" | "RAND" | "RANDBETWEEN")
+    }
+}
+
 /// A formula function.
 ///
 /// # Contract

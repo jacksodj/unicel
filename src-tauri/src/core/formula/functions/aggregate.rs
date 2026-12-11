@@ -113,7 +113,14 @@ fn average(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
 }
 
 fn count(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    Ok(EvalResult::scalar(scope.values(args)?.len() as f64))
+    // Only numbers count: text, blanks and errors do not, whether they sit
+    // in a range or in a single referenced cell.
+    let numbers = scope
+        .contents(args)?
+        .iter()
+        .filter(|content| matches!(content, CellContent::Number(..)))
+        .count();
+    Ok(EvalResult::scalar(numbers as f64))
 }
 
 fn min(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {

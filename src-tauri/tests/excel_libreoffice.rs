@@ -359,13 +359,40 @@ fn libreoffice_agrees_on_the_example_workbooks() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// Every registered function with generic arguments. Reported, not
-/// asserted: LibreOffice is not Excel (it reads two-digit years and serial
-/// dates below 61 differently, and its financial functions round
-/// differently near zero), and the functions are being written in parallel,
-/// so differences here are findings to review, listed in the output.
+/// Differences between LibreOffice and Unicel that are understood and are
+/// not export defects. Anything else fails the test.
+const KNOWN_LIBREOFFICE_DIFFERENCES: &[(&str, &str)] = &[
+    ("RAND", "volatile: every evaluation is a new random number"),
+    (
+        "RANDBETWEEN",
+        "volatile: every evaluation is a new random number",
+    ),
+    (
+        "XLOOKUP",
+        "LibreOffice 24.2 has no XLOOKUP and shows #NAME?; Excel has it",
+    ),
+    (
+        "DATE",
+        "LibreOffice reads a year below 100 as 19xx/20xx; Excel and Unicel add it to 1900",
+    ),
+    (
+        "TIME",
+        "Excel and Unicel truncate fractional parts; LibreOffice carries them over",
+    ),
+    (
+        "MODE",
+        "with several modes Excel and Unicel return the first met; LibreOffice differs",
+    ),
+    (
+        "PPMT",
+        "results around 1e-9 at an absurd interest rate differ by rounding noise",
+    ),
+];
+
+/// Every registered function with generic arguments, recalculated by
+/// LibreOffice. A difference must be one of the understood ones above.
 #[test]
-fn libreoffice_report_on_every_registered_function() {
+fn libreoffice_agrees_on_every_registered_function() {
     let Some(soffice) = soffice() else {
         println!("NOTICE: soffice is not on PATH; skipping the LibreOffice check");
         return;
@@ -377,4 +404,13 @@ fn libreoffice_report_on_every_registered_function() {
         mismatches.len()
     );
     assert!(compared > 0);
+    let unexplained: Vec<&String> = mismatches
+        .iter()
+        .filter(|m| {
+            !KNOWN_LIBREOFFICE_DIFFERENCES
+                .iter()
+                .any(|(name, _)| m.contains(&format!("Some(\"={name}(")))
+        })
+        .collect();
+    assert!(unexplained.is_empty(), "{unexplained:#?}");
 }

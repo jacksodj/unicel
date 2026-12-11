@@ -154,6 +154,8 @@ pub fn assert_fidelity(plan: &ExportPlan) -> Tally {
                 assert!(!reason.is_empty(), "{} has no reason", c.address);
                 tally.values += 1;
             }
+            // A clock or random-number formula has no fixed value to match.
+            Translation::Formula(_) if c.is_volatile() => tally.formulas += 1,
             Translation::Formula(f) => {
                 let outcome = evaluate_excel_formula(plan, sheet, f);
                 assert!(
