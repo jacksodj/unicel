@@ -1,7 +1,8 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import { execSync } from 'child_process';
+import { readFileSync } from 'fs';
 
 // Get git commit hash at build time
 const getGitCommit = (): string => {
@@ -15,7 +16,8 @@ const getGitCommit = (): string => {
 // Get package version
 const getVersion = (): string => {
   try {
-    return require('./package.json').version;
+    const pkg = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
+    return pkg.version;
   } catch {
     return 'unknown';
   }
@@ -27,8 +29,8 @@ export default defineConfig({
 
   // Define build-time constants
   define: {
-    '__APP_VERSION__': JSON.stringify(getVersion()),
-    '__GIT_COMMIT__': JSON.stringify(getGitCommit()),
+    __APP_VERSION__: JSON.stringify(getVersion()),
+    __GIT_COMMIT__: JSON.stringify(getGitCommit()),
   },
 
   // Prevent vite from obscuring rust errors
@@ -59,5 +61,12 @@ export default defineConfig({
     minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
     // Produce sourcemaps for debug builds
     sourcemap: !!process.env.TAURI_DEBUG,
+  },
+
+  // Frontend tests (vitest): components render in jsdom with Tauri's invoke mocked
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test/setup.ts'],
+    include: ['src/**/*.test.{ts,tsx}'],
   },
 });

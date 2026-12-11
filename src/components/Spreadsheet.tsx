@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Grid from './Grid';
 import Ribbon from './Ribbon';
 import StatusBar from './StatusBar';
@@ -8,8 +8,13 @@ import UnitPreferencesDialog from './UnitPreferencesDialog';
 import ExamplePickerDialog from './ExamplePickerDialog';
 import NamedRangesDialog from './NamedRangesDialog';
 import { DeleteConfirmDialog } from './DeleteConfirmDialog';
-import { Cell, CellAddress, getCellAddress } from '../types/workbook';
-import { tauriApi, convertCellData } from '../api/tauri';
+import LoadWarningsDialog from './LoadWarningsDialog';
+import type { Cell, CellAddress, DisplayMode } from '../types/workbook';
+import { getCellAddress } from '../lib/address';
+import { cellEditText, inheritUnit } from '../lib/formatCell';
+import { tauriApi, LoadWarning } from '../api/tauri';
+import { toCell } from '../api/cells';
+import { errorMessage } from '../api/errors';
 
 interface ToastMessage {
   id: string;
@@ -65,8 +70,10 @@ export default function Spreadsheet() {
   const [selectedCell, setSelectedCell] = useState<CellAddress | null>(null);
   const [editingCell, setEditingCell] = useState<CellAddress | null>(null);
   const [formulaBarValue, setFormulaBarValue] = useState('');
-  const [displayMode, setDisplayMode] = useState<'AsEntered' | 'Metric' | 'Imperial'>('AsEntered');
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('AsEntered');
+  // Mirrors the backend's dirty flag (WorkbookInfo.is_dirty); only ever set from it.
   const [isDirty, setIsDirty] = useState(false);
+  const [loadWarnings, setLoadWarnings] = useState<LoadWarning[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('Loading...');
@@ -87,21 +94,19 @@ export default function Spreadsheet() {
     identifier: string | number;
   } | null>(null);
 
-  // Initialize workbook on mount
-  useEffect(() => {
-    const initWorkbook = async () => {
-      try {
-        await tauriApi.createWorkbook('Untitled');
-        await loadCellsFromBackend();
-        addToast('Workbook initialized', 'success');
-      } catch (error) {
-        addToast(`Failed to initialize: ${error}`, 'error');
-      }
-    };
-    initWorkbook();
-  }, []);
+  const addToast = useCallback(
+    (message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+      const id = Date.now().toString();
+      setToasts((prev) => [...prev, { id, message, type }]);
+    },
+    []
+  );
 
-  const loadCellsFromBackend = async () => {
+  const removeToast = (id: string) => {
+    setToasts((prev) => prev.filter((toast) => toast.id !== id));
+  };
+
+  const loadCellsFromBackend = useCallback(async () => {
     try {
       const [cellsData, workbookInfo] = await Promise.all([
         tauriApi.getSheetCells(),
@@ -110,16 +115,43 @@ export default function Spreadsheet() {
 
       const newCells = new Map<string, Cell>();
       for (const [address, cellData] of cellsData) {
-        newCells.set(address, convertCellData(cellData));
+        newCells.set(address, toCell(cellData));
       }
 
       setCells(newCells);
       setSheetNames(workbookInfo.sheet_names);
       setActiveSheetIndex(workbookInfo.active_sheet_index);
+      setIsDirty(workbookInfo.is_dirty);
     } catch (error) {
-      addToast(`Failed to load cells: ${error}`, 'error');
+      addToast(`Failed to load cells: ${errorMessage(error)}`, 'error');
     }
-  };
+  }, [addToast]);
+
+  const dismissLoadWarnings = useCallback(() => setLoadWarnings([]), []);
+
+  /** Re-read the backend's unsaved-changes flag after a change that does not reload cells. */
+  const refreshDirtyFlag = useCallback(async () => {
+    try {
+      const info = await tauriApi.getWorkbookInfo();
+      setIsDirty(info.is_dirty);
+    } catch (error) {
+      console.error('Failed to read workbook state:', errorMessage(error));
+    }
+  }, []);
+
+  // Initialize workbook on mount
+  useEffect(() => {
+    const initWorkbook = async () => {
+      try {
+        await tauriApi.createWorkbook('Untitled');
+        await loadCellsFromBackend();
+        addToast('Workbook initialized', 'success');
+      } catch (error) {
+        addToast(`Failed to initialize: ${errorMessage(error)}`, 'error');
+      }
+    };
+    initWorkbook();
+  }, [addToast, loadCellsFromBackend]);
 
   const handleCellSelect = async (address: CellAddress) => {
     setSelectedCell(address);
@@ -129,29 +161,14 @@ export default function Spreadsheet() {
 
     // Update formula bar
     const cellAddr = getCellAddress(address.col, address.row);
-    const cell = cells.get(cellAddr);
-    if (cell?.formula) {
-      setFormulaBarValue(cell.formula);
-    } else if (cell?.value.type === 'text') {
-      setFormulaBarValue(cell.value.text || '');
-    } else if (cell?.value.type === 'number' && cell.value.value !== undefined) {
-      const unit = cell.storageUnit;
-      // Special handling for percentages: convert 0.15 -> "15%"
-      if (unit === '%') {
-        setFormulaBarValue(`${cell.value.value * 100}%`);
-      } else {
-        setFormulaBarValue(unit ? `${cell.value.value} ${unit}` : `${cell.value.value}`);
-      }
-    } else {
-      setFormulaBarValue('');
-    }
+    setFormulaBarValue(cellEditText(cells.get(cellAddr)));
 
     // Fetch named range for this cell
     try {
       const namedRange = await tauriApi.getNamedRangeForCell(activeSheetIndex, cellAddr);
       setCellNamedRange(namedRange);
     } catch (error) {
-      console.error('Error fetching named range:', error);
+      console.error('Error fetching named range:', errorMessage(error));
       setCellNamedRange(null);
     }
   };
@@ -162,23 +179,8 @@ export default function Spreadsheet() {
     const cellAddr = getCellAddress(address.col, address.row);
 
     try {
-      // Process the value to append previous unit if applicable
-      let processedValue = value;
-
-      // Only append unit if:
-      // 1. Value is not empty
-      // 2. Value is not a formula (doesn't start with =)
-      // 3. Value appears to be a bare number (no unit already present)
-      // 4. We have a previous unit to append
-      if (value && !value.startsWith('=') && previousUnit) {
-        const trimmedValue = value.trim();
-        // Check if it's a bare number (optionally with decimal point and/or negative sign)
-        const isBareNumber = /^-?\d+\.?\d*$/.test(trimmedValue);
-
-        if (isBareNumber) {
-          processedValue = `${trimmedValue} ${previousUnit}`;
-        }
-      }
+      // A bare number typed over a cell with a unit keeps that unit
+      const processedValue = inheritUnit(value, previousUnit);
 
       // Set the cell (backend will recalculate all dependent cells)
       await tauriApi.setCell(cellAddr, processedValue);
@@ -186,12 +188,11 @@ export default function Spreadsheet() {
       // Reload all cells from backend to get recalculated values
       await loadCellsFromBackend();
 
-      setIsDirty(true);
       setEditingCell(null);
       setSelectedCell(address);
       setPreviousUnit(null); // Clear previous unit after edit
     } catch (error) {
-      addToast(`Failed to set cell: ${error}`, 'error');
+      addToast(`Failed to set cell: ${errorMessage(error)}`, 'error');
       setEditingCell(null);
       setPreviousUnit(null); // Clear previous unit on error too
     }
@@ -202,22 +203,9 @@ export default function Spreadsheet() {
     const cellAddr = getCellAddress(address.col, address.row);
     const cell = cells.get(cellAddr);
 
-    let initialValue = '';
     // Store the previous unit for later use
     setPreviousUnit(cell?.storageUnit || null);
-
-    if (cell?.formula) {
-      initialValue = cell.formula;
-    } else if (cell?.value.type === 'text') {
-      initialValue = cell.value.text || '';
-    } else if (cell?.value.type === 'number' && cell.value.value !== undefined) {
-      const unit = cell.storageUnit;
-      if (unit === '%') {
-        initialValue = `${cell.value.value * 100}%`;
-      } else {
-        initialValue = unit ? `${cell.value.value} ${unit}` : `${cell.value.value}`;
-      }
-    }
+    const initialValue = cellEditText(cell);
 
     setFormulaBarValue(initialValue);
     setEditingCell(address);
@@ -229,23 +217,14 @@ export default function Spreadsheet() {
     }
   };
 
-  const addToast = (message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
-    const id = Date.now().toString();
-    setToasts((prev) => [...prev, { id, message, type }]);
-  };
-
-  const removeToast = (id: string) => {
-    setToasts((prev) => prev.filter((toast) => toast.id !== id));
-  };
-
-  const handleDisplayModeChange = async (mode: 'AsEntered' | 'Metric' | 'Imperial') => {
+  const handleDisplayModeChange = async (mode: DisplayMode) => {
     try {
       setDisplayMode(mode);
       await tauriApi.setDisplayMode(mode);
       await loadCellsFromBackend(); // Reload cells with new display mode
       addToast(`Display mode changed to ${mode}`, 'success');
     } catch (error) {
-      addToast(`Failed to change display mode: ${error}`, 'error');
+      addToast(`Failed to change display mode: ${errorMessage(error)}`, 'error');
     }
   };
 
@@ -260,57 +239,77 @@ export default function Spreadsheet() {
       await tauriApi.createWorkbook('Untitled');
       setCells(new Map());
       setSelectedCell(null);
-      setIsDirty(false);
+      await refreshDirtyFlag();
       setWorkbookName('Untitled');
       setSheetNames(['Sheet1']);
       setActiveSheetIndex(0);
       addToast('New workbook created', 'success');
     } catch (error) {
-      addToast(`Failed to create workbook: ${error}`, 'error');
+      addToast(`Failed to create workbook: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleOpen = async () => {
+  /**
+   * Load a workbook file, reload the grid, and show what the load could not
+   * read (if anything).
+   */
+  const openWorkbookAt = async (
+    path: string,
+    labels: { loading: string; success: string; withWarnings: string; failure: string }
+  ) => {
     try {
-      const filePath = await tauriApi.openFileDialog();
-      if (!filePath) return;
-
-      setLoadingMessage('Opening workbook...');
-      setIsLoading(true);
-      await tauriApi.loadWorkbook(filePath);
-      await loadCellsFromBackend();
-
-      const info = await tauriApi.getWorkbookInfo();
-      setWorkbookName(info.name);
-      setIsDirty(false);
-
-      addToast('Workbook loaded successfully', 'success');
-    } catch (error) {
-      addToast(`Failed to open workbook: ${error}`, 'error');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleOpenRecent = async (path: string) => {
-    try {
-      setLoadingMessage('Opening workbook...');
+      setLoadingMessage(labels.loading);
       setIsLoading(true);
       await tauriApi.loadWorkbook(path);
       await loadCellsFromBackend();
 
       const info = await tauriApi.getWorkbookInfo();
       setWorkbookName(info.name);
-      setIsDirty(false);
+      setIsDirty(info.is_dirty);
 
-      addToast('Workbook loaded successfully', 'success');
+      let warnings: LoadWarning[] = [];
+      try {
+        warnings = await tauriApi.getLoadWarnings();
+      } catch (error) {
+        console.error('Failed to read load warnings:', errorMessage(error));
+      }
+      setLoadWarnings(warnings);
+      if (warnings.length > 0) {
+        const count = `${warnings.length} warning${warnings.length === 1 ? '' : 's'}`;
+        addToast(`${labels.withWarnings} with ${count}`, 'warning');
+      } else {
+        addToast(labels.success, 'success');
+      }
     } catch (error) {
-      addToast(`Failed to open workbook: ${error}`, 'error');
+      addToast(`${labels.failure}: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const workbookLabels = {
+    loading: 'Opening workbook...',
+    success: 'Workbook loaded successfully',
+    withWarnings: 'Workbook loaded',
+    failure: 'Failed to open workbook',
+  };
+
+  const handleOpen = async () => {
+    let filePath: string | null;
+    try {
+      filePath = await tauriApi.openFileDialog();
+    } catch (error) {
+      addToast(`Failed to open workbook: ${errorMessage(error)}`, 'error');
+      return;
+    }
+    if (!filePath) return;
+    await openWorkbookAt(filePath, workbookLabels);
+  };
+
+  const handleOpenRecent = async (path: string) => {
+    await openWorkbookAt(path, workbookLabels);
   };
 
   const handleSave = async () => {
@@ -322,14 +321,14 @@ export default function Spreadsheet() {
       const currentFile = await tauriApi.getCurrentFile();
       if (currentFile) {
         await tauriApi.saveWorkbook(currentFile);
-        setIsDirty(false);
+        await refreshDirtyFlag();
         addToast('Workbook saved successfully', 'success');
       } else {
         // No current file, do Save As
         await handleSaveAs();
       }
     } catch (error) {
-      addToast(`Failed to save workbook: ${error}`, 'error');
+      addToast(`Failed to save workbook: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -343,11 +342,11 @@ export default function Spreadsheet() {
       setLoadingMessage('Saving workbook...');
       setIsLoading(true);
       await tauriApi.saveWorkbook(filePath);
-      setIsDirty(false);
+      await refreshDirtyFlag();
 
       addToast('Workbook saved successfully', 'success');
     } catch (error) {
-      addToast(`Failed to save workbook: ${error}`, 'error');
+      addToast(`Failed to save workbook: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -379,7 +378,7 @@ export default function Spreadsheet() {
       await tauriApi.exportDebugToClipboard();
       addToast('Debug info copied to clipboard', 'success');
     } catch (error) {
-      addToast(`Failed to export debug info: ${error}`, 'error');
+      addToast(`Failed to export debug info: ${errorMessage(error)}`, 'error');
     }
   };
 
@@ -405,7 +404,7 @@ export default function Spreadsheet() {
       await tauriApi.exportToExcel(filePath);
       addToast('Workbook exported to Excel successfully', 'success');
     } catch (error) {
-      addToast(`Failed to export to Excel: ${error}`, 'error');
+      addToast(`Failed to export to Excel: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -425,27 +424,24 @@ export default function Spreadsheet() {
 
   const handleCloseNamedRanges = () => {
     setShowNamedRanges(false);
+    // The dialog may have created or deleted names
+    refreshDirtyFlag();
   };
 
   const handleSelectExample = async (filename: string) => {
+    let examplePath: string;
     try {
-      const examplePath = await tauriApi.getExampleWorkbookPath(filename);
-
-      setLoadingMessage('Opening example...');
-      setIsLoading(true);
-      await tauriApi.loadWorkbook(examplePath);
-      await loadCellsFromBackend();
-
-      const info = await tauriApi.getWorkbookInfo();
-      setWorkbookName(info.name);
-      setIsDirty(false);
-
-      addToast('Example loaded successfully', 'success');
+      examplePath = await tauriApi.getExampleWorkbookPath(filename);
     } catch (error) {
-      addToast(`Failed to open example: ${error}`, 'error');
-    } finally {
-      setIsLoading(false);
+      addToast(`Failed to open example: ${errorMessage(error)}`, 'error');
+      return;
     }
+    await openWorkbookAt(examplePath, {
+      loading: 'Opening example...',
+      success: 'Example loaded successfully',
+      withWarnings: 'Example loaded',
+      failure: 'Failed to open example',
+    });
   };
 
   const handleSheetChange = async (index: number) => {
@@ -454,7 +450,7 @@ export default function Spreadsheet() {
       await loadCellsFromBackend();
       setSelectedCell(null); // Clear selection when switching sheets
     } catch (error) {
-      addToast(`Failed to switch sheet: ${error}`, 'error');
+      addToast(`Failed to switch sheet: ${errorMessage(error)}`, 'error');
     }
   };
 
@@ -464,10 +460,9 @@ export default function Spreadsheet() {
       await loadCellsFromBackend(); // Reload to get updated sheet names
       await tauriApi.setActiveSheet(newIndex); // Switch to new sheet
       await loadCellsFromBackend(); // Reload cells for new sheet
-      setIsDirty(true);
       addToast('New sheet created', 'success');
     } catch (error) {
-      addToast(`Failed to add sheet: ${error}`, 'error');
+      addToast(`Failed to add sheet: ${errorMessage(error)}`, 'error');
     }
   };
 
@@ -486,10 +481,9 @@ export default function Spreadsheet() {
       await tauriApi.renameSheet(renamingSheetIndex, renameValue.trim());
       await loadCellsFromBackend(); // Reload to get updated sheet names
       setRenamingSheetIndex(null);
-      setIsDirty(true);
       addToast('Sheet renamed successfully', 'success');
     } catch (error) {
-      addToast(`Failed to rename sheet: ${error}`, 'error');
+      addToast(`Failed to rename sheet: ${errorMessage(error)}`, 'error');
       setRenamingSheetIndex(null);
     }
   };
@@ -525,25 +519,23 @@ export default function Spreadsheet() {
           await tauriApi.deleteNamedRange(cellNamedRange);
           setCellNamedRange(null);
           addToast('Named range deleted', 'success');
-          setIsDirty(true);
         }
       } else {
-        // Create or update named range
-        // First delete old one if it exists
         if (cellNamedRange) {
-          await tauriApi.deleteNamedRange(cellNamedRange);
+          // Rename in one step, so a rejected name leaves the old one in place
+          await tauriApi.renameNamedRange(cellNamedRange, trimmedValue);
+        } else {
+          await tauriApi.createNamedRange(trimmedValue, activeSheetIndex, cellAddr);
         }
-        // Then create new one
-        await tauriApi.createNamedRange(trimmedValue, activeSheetIndex, cellAddr);
         setCellNamedRange(trimmedValue);
         addToast('Named range saved', 'success');
-        setIsDirty(true);
       }
       setEditingNamedRange(false);
     } catch (error) {
-      addToast(`Failed to save named range: ${error}`, 'error');
+      addToast(`Failed to save named range: ${errorMessage(error)}`, 'error');
       setEditingNamedRange(false);
     }
+    await refreshDirtyFlag();
   };
 
   const handleCancelNamedRangeEdit = () => {
@@ -573,10 +565,9 @@ export default function Spreadsheet() {
 
       await tauriApi.deleteSheet(index);
       await loadCellsFromBackend(); // Reload to get updated sheet names and active sheet
-      setIsDirty(true);
       addToast('Sheet deleted successfully', 'success');
     } catch (error) {
-      addToast(`Failed to delete sheet: ${error}`, 'error');
+      addToast(`Failed to delete sheet: ${errorMessage(error)}`, 'error');
     }
   };
 
@@ -587,10 +578,9 @@ export default function Spreadsheet() {
       setIsLoading(true);
       await tauriApi.insertColumnBefore(col);
       await loadCellsFromBackend();
-      setIsDirty(true);
       addToast(`Column inserted before ${col}`, 'success');
     } catch (error) {
-      addToast(`Failed to insert column: ${error}`, 'error');
+      addToast(`Failed to insert column: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -602,10 +592,9 @@ export default function Spreadsheet() {
       setIsLoading(true);
       await tauriApi.insertColumnAfter(col);
       await loadCellsFromBackend();
-      setIsDirty(true);
       addToast(`Column inserted after ${col}`, 'success');
     } catch (error) {
-      addToast(`Failed to insert column: ${error}`, 'error');
+      addToast(`Failed to insert column: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -617,10 +606,9 @@ export default function Spreadsheet() {
       setIsLoading(true);
       await tauriApi.insertRowBefore(row);
       await loadCellsFromBackend();
-      setIsDirty(true);
       addToast(`Row inserted before ${row}`, 'success');
     } catch (error) {
-      addToast(`Failed to insert row: ${error}`, 'error');
+      addToast(`Failed to insert row: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -632,10 +620,9 @@ export default function Spreadsheet() {
       setIsLoading(true);
       await tauriApi.insertRowAfter(row);
       await loadCellsFromBackend();
-      setIsDirty(true);
       addToast(`Row inserted after ${row}`, 'success');
     } catch (error) {
-      addToast(`Failed to insert row: ${error}`, 'error');
+      addToast(`Failed to insert row: ${errorMessage(error)}`, 'error');
     } finally {
       setIsLoading(false);
     }
@@ -653,9 +640,7 @@ export default function Spreadsheet() {
     if (!deleteConfirm) return;
 
     try {
-      setLoadingMessage(
-        `Deleting ${deleteConfirm.type === 'column' ? 'column' : 'row'}...`
-      );
+      setLoadingMessage(`Deleting ${deleteConfirm.type === 'column' ? 'column' : 'row'}...`);
       setIsLoading(true);
 
       if (deleteConfirm.type === 'column') {
@@ -667,10 +652,9 @@ export default function Spreadsheet() {
       }
 
       await loadCellsFromBackend();
-      setIsDirty(true);
       setDeleteConfirm(null);
     } catch (error) {
-      addToast(`Failed to delete: ${error}`, 'error');
+      addToast(`Failed to delete: ${errorMessage(error)}`, 'error');
       setDeleteConfirm(null);
     } finally {
       setIsLoading(false);
@@ -681,9 +665,11 @@ export default function Spreadsheet() {
     setDeleteConfirm(null);
   };
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts. The listener is registered once and always calls the
+  // latest handler, so it sees current state without re-subscribing.
+  const shortcutHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    shortcutHandlerRef.current = (e: KeyboardEvent) => {
       // Check for Ctrl/Cmd key combinations
       const isMod = e.metaKey || e.ctrlKey;
 
@@ -713,15 +699,21 @@ export default function Spreadsheet() {
         handleCellEdit(selectedCell, '');
       }
     };
+  });
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => shortcutHandlerRef.current(e);
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isDirty, selectedCell, editingCell, sheetNames.length, activeSheetIndex]);
+  }, []);
 
   return (
     <>
       {isLoading && <LoadingOverlay message={loadingMessage} />}
       <ToastContainer toasts={toasts} onRemove={removeToast} />
+      {loadWarnings.length > 0 && (
+        <LoadWarningsDialog warnings={loadWarnings} onClose={dismissLoadWarnings} />
+      )}
       {deleteConfirm && (
         <DeleteConfirmDialog
           type={deleteConfirm.type}
@@ -774,8 +766,8 @@ export default function Spreadsheet() {
         {/* Formula bar */}
         <div className="border-b border-gray-300 p-2 bg-gray-50">
           <div className="flex items-center gap-2">
-            {selectedCell && (
-              editingNamedRange ? (
+            {selectedCell &&
+              (editingNamedRange ? (
                 <input
                   type="text"
                   className="px-2 py-1 border border-blue-500 rounded text-sm focus:outline-none min-w-[80px]"
@@ -804,8 +796,7 @@ export default function Spreadsheet() {
                 >
                   {cellNamedRange || getCellAddress(selectedCell.col, selectedCell.row)}
                 </span>
-              )
-            )}
+              ))}
             <input
               type="text"
               className="flex-1 px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -869,6 +860,7 @@ export default function Spreadsheet() {
                         handleDeleteSheet(index, name);
                       }}
                       title="Delete sheet"
+                      aria-label={`Delete sheet ${name}`}
                     >
                       ×
                     </span>
@@ -881,6 +873,7 @@ export default function Spreadsheet() {
             className="px-3 py-1 text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded text-sm font-bold transition-colors"
             onClick={handleAddSheet}
             title="Add new sheet"
+            aria-label="Add new sheet"
           >
             +
           </button>
@@ -904,6 +897,7 @@ export default function Spreadsheet() {
             onInsertRowAfter={handleInsertRowAfter}
             onDeleteColumn={handleDeleteColumn}
             onDeleteRow={handleDeleteRow}
+            onLayoutChange={refreshDirtyFlag}
           />
         </div>
 

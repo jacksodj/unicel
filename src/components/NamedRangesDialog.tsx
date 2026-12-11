@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { tauriApi, NamedRangeInfo } from '../api/tauri';
+import { errorMessage } from '../api/errors';
 
 interface NamedRangesDialogProps {
   isOpen: boolean;
@@ -18,26 +19,27 @@ export default function NamedRangesDialog({
   const [newAddress, setNewAddress] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const titleId = useId();
 
-  useEffect(() => {
-    if (isOpen) {
-      loadNamedRanges();
-    }
-  }, [isOpen]);
-
-  const loadNamedRanges = async () => {
+  const loadNamedRanges = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const ranges = await tauriApi.listNamedRanges();
       setNamedRanges(ranges);
     } catch (err) {
-      console.error('Failed to load named ranges:', err);
+      console.error('Failed to load named ranges:', errorMessage(err));
       setError('Failed to load named ranges');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      loadNamedRanges();
+    }
+  }, [isOpen, loadNamedRanges]);
 
   const handleCreate = async () => {
     if (!newName.trim() || !newAddress.trim()) {
@@ -70,9 +72,9 @@ export default function NamedRangesDialog({
       setNewName('');
       setNewAddress('');
       await loadNamedRanges();
-    } catch (err: any) {
-      console.error('Failed to create named range:', err);
-      setError(err.toString());
+    } catch (err) {
+      console.error('Failed to create named range:', errorMessage(err));
+      setError(errorMessage(err));
     } finally {
       setCreating(false);
     }
@@ -87,9 +89,9 @@ export default function NamedRangesDialog({
       setError(null);
       await tauriApi.deleteNamedRange(name);
       await loadNamedRanges();
-    } catch (err: any) {
-      console.error('Failed to delete named range:', err);
-      setError(err.toString());
+    } catch (err) {
+      console.error('Failed to delete named range:', errorMessage(err));
+      setError(errorMessage(err));
     }
   };
 
@@ -104,7 +106,13 @@ export default function NamedRangesDialog({
   if (loading) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-        <div className="bg-white rounded-lg p-8">
+        <div
+          className="bg-white rounded-lg p-8"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Named Ranges"
+          aria-busy="true"
+        >
           <div className="text-center">Loading named ranges...</div>
         </div>
       </div>
@@ -113,10 +121,17 @@ export default function NamedRangesDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+      <div
+        className="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         {/* Header */}
         <div className="bg-blue-600 text-white px-6 py-4">
-          <h2 className="text-xl font-semibold">Named Ranges</h2>
+          <h2 id={titleId} className="text-xl font-semibold">
+            Named Ranges
+          </h2>
           <p className="text-sm text-blue-100 mt-1">
             Create names for cells to use in formulas (e.g., =revenue * tax_rate)
           </p>
@@ -127,7 +142,9 @@ export default function NamedRangesDialog({
           {/* Info box about inline syntax */}
           <div className="mb-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
             <div className="flex gap-2">
-              <span className="text-blue-600">💡</span>
+              <span className="text-blue-600" aria-hidden="true">
+                💡
+              </span>
               <div className="text-sm text-blue-900">
                 <p className="font-medium mb-1">Tip: Inline Label Syntax</p>
                 <p className="mb-2">
@@ -149,7 +166,10 @@ export default function NamedRangesDialog({
 
           {/* Error message */}
           {error && (
-            <div className="mb-4 bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800">
+            <div
+              role="alert"
+              className="mb-4 bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800"
+            >
               {error}
             </div>
           )}
@@ -159,8 +179,14 @@ export default function NamedRangesDialog({
             <h3 className="text-sm font-semibold text-gray-700 mb-3">Create New Named Range</h3>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
+                <label
+                  htmlFor={`${titleId}-name`}
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Name
+                </label>
                 <input
+                  id={`${titleId}-name`}
                   type="text"
                   className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder="e.g., revenue, tax_rate"
@@ -173,8 +199,14 @@ export default function NamedRangesDialog({
                 </p>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Cell Address</label>
+                <label
+                  htmlFor={`${titleId}-address`}
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Cell Address
+                </label>
                 <input
+                  id={`${titleId}-address`}
                   type="text"
                   className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder="e.g., A1, B12"
@@ -237,6 +269,7 @@ export default function NamedRangesDialog({
                         <td className="px-4 py-3 text-right">
                           <button
                             className="text-red-600 hover:text-red-800 text-sm"
+                            aria-label={`Delete named range ${range.name}`}
                             onClick={() => handleDelete(range.name)}
                           >
                             Delete

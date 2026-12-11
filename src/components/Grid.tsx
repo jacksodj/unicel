@@ -1,12 +1,9 @@
-import { useState, useRef, useEffect } from 'react';
-import {
-  Cell,
-  CellAddress,
-  getCellAddress,
-  colNumberToLetter,
-  colLetterToNumber,
-} from '../types/workbook';
+import { useState, useRef, useEffect, useId } from 'react';
+import type { Cell, CellAddress } from '../types/workbook';
+import { getCellAddress, colNumberToLetter, colLetterToNumber } from '../lib/address';
+import { formatCellValue } from '../lib/formatCell';
 import { tauriApi } from '../api/tauri';
+import { errorMessage } from '../api/errors';
 import { ColumnContextMenu, RowContextMenu, ContextMenuPosition } from './GridContextMenu';
 
 interface GridProps {
@@ -27,6 +24,8 @@ interface GridProps {
   onInsertRowAfter?: (row: number) => void;
   onDeleteColumn?: (col: string) => void;
   onDeleteRow?: (row: number) => void;
+  /** Called after a column width or row height has been saved to the backend. */
+  onLayoutChange?: () => void;
 }
 
 interface ResizeState {
@@ -54,6 +53,7 @@ export default function Grid({
   onInsertRowAfter,
   onDeleteColumn,
   onDeleteRow,
+  onLayoutChange,
 }: GridProps) {
   const [isFormulaMode, setIsFormulaMode] = useState(false);
   const [pickerCell, setPickerCell] = useState<CellAddress | null>(null);
@@ -74,6 +74,7 @@ export default function Grid({
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const gridContainerRef = useRef<HTMLDivElement>(null);
+  const descriptionIdPrefix = useId();
 
   // Use local state that syncs with prop to ensure immediate visual updates
   const [localSelectedCell, setLocalSelectedCell] = useState<CellAddress | null>(
@@ -99,7 +100,7 @@ export default function Grid({
         setColumnWidths(widths);
         setRowHeights(heights);
       } catch (error) {
-        console.error('Error loading dimensions:', error);
+        console.error('Error loading dimensions:', errorMessage(error));
       }
     };
     loadDimensions();
@@ -120,7 +121,10 @@ export default function Grid({
         }
       }, 0);
     }
-  }, [editingCell]); // Only depend on editingCell, not editValue
+    // Runs when editing starts or moves, not on every keystroke: editValue is
+    // read only to remember the value the edit started from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingCell]);
 
   // Track if the cell has been modified
   useEffect(() => {
@@ -154,6 +158,24 @@ export default function Grid({
       });
     }
   }, [selectedCell]);
+
+  // Roving focus: while keyboard focus is in the grid (or was lost when the
+  // cell editor closed), keep it on the selected cell so the grid stays
+  // reachable with Tab and screen readers follow the selection.
+  useEffect(() => {
+    const container = gridContainerRef.current;
+    if (!container || editingCell || !localSelectedCell) return;
+    const active = document.activeElement;
+    const focusInGrid = active !== null && container.contains(active);
+    const focusLost = active === null || active === document.body;
+    if (!focusInGrid && !focusLost) return;
+    const cellElement = container.querySelector<HTMLElement>(
+      `[data-cell="${localSelectedCell.col}${localSelectedCell.row}"]`
+    );
+    if (cellElement && cellElement !== active) {
+      cellElement.focus({ preventScroll: true });
+    }
+  }, [localSelectedCell, editingCell]);
 
   // Handle arrow key navigation in normal mode (not editing)
   useEffect(() => {
@@ -256,49 +278,6 @@ export default function Grid({
     }
   };
 
-  const formatCellValue = (cell: Cell): string => {
-    if (cell.value.type === 'empty') {
-      return '';
-    }
-    if (cell.value.type === 'error') {
-      return `#ERROR: ${cell.value.error}`;
-    }
-    if (cell.value.type === 'text' && cell.value.text !== undefined) {
-      return cell.value.text;
-    }
-    if (cell.value.type === 'number' && cell.value.value !== undefined) {
-      const unit = cell.displayUnit || cell.storageUnit;
-
-      // Special handling for percentages: convert 0.15 -> "15%"
-      if (unit === '%') {
-        return `${(cell.value.value * 100).toFixed(2)}%`;
-      }
-
-      // Check if this is a currency unit
-      const currencyUnits = ['USD', 'EUR', 'GBP', '$', '€', '£'];
-      const isCurrency = currencyUnits.includes(unit);
-
-      // Format number based on unit type
-      let formattedNumber: string;
-      if (isCurrency) {
-        // Format currency with thousands separators and 2 decimal places
-        formattedNumber = cell.value.value.toLocaleString('en-US', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        });
-      } else {
-        // For non-currency, use default formatting
-        formattedNumber = cell.value.value.toString();
-      }
-
-      if (unit) {
-        return `${formattedNumber} ${unit}`;
-      }
-      return formattedNumber;
-    }
-    return '';
-  };
-
   const isCellSelected = (col: string, row: number): boolean => {
     // Use local state for immediate visual feedback
     return localSelectedCell?.col === col && localSelectedCell?.row === row;
@@ -321,7 +300,7 @@ export default function Grid({
       }
     } catch (error) {
       // If there's an error, fall back to using the cell address
-      console.error('Error checking for named range:', error);
+      console.error('Error checking for named range:', errorMessage(error));
       if (onEditValueChange) {
         onEditValueChange(editValue + cellRef);
       }
@@ -462,7 +441,7 @@ export default function Grid({
         })
         .catch((error) => {
           // If there's an error, fall back to using the cell address
-          console.error('Error checking for named range:', error);
+          console.error('Error checking for named range:', errorMessage(error));
           if (onEditValueChange) {
             onEditValueChange(editValue + cellRef + e.key);
           }
@@ -587,17 +566,18 @@ export default function Grid({
         try {
           await tauriApi.setColumnWidth(resizeState.target as string, width);
         } catch (error) {
-          console.error('Error saving column width:', error);
+          console.error('Error saving column width:', errorMessage(error));
         }
       } else {
         const height = rowHeights[resizeState.target as number] || 25;
         try {
           await tauriApi.setRowHeight(resizeState.target as number, height);
         } catch (error) {
-          console.error('Error saving row height:', error);
+          console.error('Error saving row height:', errorMessage(error));
         }
       }
       setResizeState(null);
+      onLayoutChange?.();
     };
 
     document.addEventListener('mousemove', handleMouseMove);
@@ -607,21 +587,51 @@ export default function Grid({
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [resizeState, columnWidths, rowHeights]);
+  }, [resizeState, columnWidths, rowHeights, onLayoutChange]);
+
+  // The cell that takes part in the Tab order (roving tabIndex): the
+  // selected cell, or A1 when nothing is selected.
+  const tabStop = localSelectedCell ?? { col: 'A', row: 1 };
+
+  // Accessible descriptions for cells with an error or a unit warning. They
+  // live outside the table so they do not become part of a cell's name.
+  const cellDescriptions: Array<{ id: string; text: string }> = [];
+  const describe = (address: string, cell: Cell | undefined): string | undefined => {
+    if (!cell) return undefined;
+    const parts: string[] = [];
+    if (cell.value.type === 'error') parts.push(`Error: ${cell.value.message}`);
+    if (cell.warning) parts.push(`Warning: ${cell.warning}`);
+    if (parts.length === 0) return undefined;
+    const id = `${descriptionIdPrefix}-desc-${address}`;
+    cellDescriptions.push({ id, text: parts.join('. ') });
+    return id;
+  };
 
   return (
     <div ref={gridContainerRef} className="overflow-auto h-full w-full border border-gray-300">
-      <table className="border-collapse">
-        <thead className="sticky top-0 bg-gray-100 z-10">
-          <tr>
+      <table
+        className="border-collapse"
+        role="grid"
+        aria-label="Spreadsheet"
+        aria-rowcount={rowCount + 1}
+        aria-colcount={colCount + 1}
+      >
+        <thead className="sticky top-0 bg-gray-100 z-10" role="rowgroup">
+          <tr role="row" aria-rowindex={1}>
             {/* Corner cell */}
-            <th className="border border-gray-300 bg-gray-200 w-12 h-8 text-xs font-semibold text-gray-600"></th>
+            <th
+              role="columnheader"
+              aria-colindex={1}
+              className="border border-gray-300 bg-gray-200 w-12 h-8 text-xs font-semibold text-gray-600"
+            ></th>
             {/* Column headers */}
-            {columns.map((col) => {
+            {columns.map((col, colIndex) => {
               const width = columnWidths[col] || 100;
               return (
                 <th
                   key={col}
+                  role="columnheader"
+                  aria-colindex={colIndex + 2}
                   style={{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }}
                   className={`relative border border-gray-300 h-8 text-xs font-semibold text-gray-700 cursor-pointer transition-colors ${
                     hoveredColumn === col ? 'bg-blue-200' : 'bg-gray-100 hover:bg-blue-100'
@@ -633,6 +643,7 @@ export default function Grid({
                   {col}
                   {/* Column resize handle */}
                   <div
+                    aria-hidden="true"
                     className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-blue-500 hover:w-1.5 transition-all"
                     onMouseDown={(e) => handleColumnResizeStart(col, e)}
                     onClick={(e) => e.stopPropagation()}
@@ -642,13 +653,15 @@ export default function Grid({
             })}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((row) => {
             const height = rowHeights[row] || 25;
             return (
-              <tr key={row} style={{ height: `${height}px` }}>
+              <tr key={row} role="row" aria-rowindex={row + 1} style={{ height: `${height}px` }}>
                 {/* Row header */}
                 <td
+                  role="rowheader"
+                  aria-colindex={1}
                   className={`relative border border-gray-300 w-12 text-xs font-semibold text-gray-700 text-center sticky left-0 cursor-pointer transition-colors ${
                     hoveredRow === row ? 'bg-blue-200' : 'bg-gray-100 hover:bg-blue-100'
                   }`}
@@ -660,37 +673,59 @@ export default function Grid({
                   {row}
                   {/* Row resize handle */}
                   <div
+                    aria-hidden="true"
                     className="absolute bottom-0 left-0 right-0 h-1 cursor-row-resize hover:bg-blue-500 hover:h-1.5 transition-all"
                     onMouseDown={(e) => handleRowResizeStart(row, e)}
                     onClick={(e) => e.stopPropagation()}
                   />
                 </td>
-              {/* Cells */}
-              {columns.map((col) => {
-                const address = getCellAddress(col, row);
-                const cell = cells.get(address);
-                const isSelected = isCellSelected(col, row);
-                const isEditing = isCellEditing(col, row);
-                const isPicker = pickerCell?.col === col && pickerCell?.row === row;
-                const hasWarning = Boolean(cell?.warning && cell.warning.length > 0);
+                {/* Cells */}
+                {columns.map((col, colIndex) => {
+                  const address = getCellAddress(col, row);
+                  const cell = cells.get(address);
+                  const isSelected = isCellSelected(col, row);
+                  const isEditing = isCellEditing(col, row);
+                  const isPicker = pickerCell?.col === col && pickerCell?.row === row;
+                  const hasWarning = Boolean(cell?.warning && cell.warning.length > 0);
 
-                const hasFormula = Boolean(cell?.formula && cell.formula.length > 0);
-                const isNumeric = cell?.value.type === 'number';
+                  const hasFormula = Boolean(cell?.formula && cell.formula.length > 0);
+                  const isNumeric = cell?.value.type === 'number';
 
-                // Highlight logic:
-                // 1. Picker cell gets green highlight when active (isPicker)
-                // 2. Editing cell gets blue highlight when being edited (isEditing)
-                // 3. Selected cell gets blue highlight when not editing (isSelected && !editingCell)
-                const shouldHighlight = isPicker || isEditing || (isSelected && !editingCell);
+                  // Highlight logic:
+                  // 1. Picker cell gets green highlight when active (isPicker)
+                  // 2. Editing cell gets blue highlight when being edited (isEditing)
+                  // 3. Selected cell gets blue highlight when not editing (isSelected && !editingCell)
+                  const shouldHighlight = isPicker || isEditing || (isSelected && !editingCell);
 
-                const width = columnWidths[col] || 100;
+                  const width = columnWidths[col] || 100;
+                  const descriptionId = describe(address, cell);
+                  const isTabStop = tabStop.col === col && tabStop.row === row;
 
-                return (
-                  <td
-                    key={address}
-                    data-cell={`${col}${row}`}
-                    style={{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px`, height: `${height}px` }}
-                    className={`
+                  return (
+                    <td
+                      key={address}
+                      data-cell={`${col}${row}`}
+                      role="gridcell"
+                      aria-rowindex={row + 1}
+                      aria-colindex={colIndex + 2}
+                      aria-selected={isSelected}
+                      aria-invalid={descriptionId ? true : undefined}
+                      aria-describedby={descriptionId}
+                      tabIndex={isTabStop && !isEditing ? 0 : -1}
+                      onFocus={() => {
+                        // Tabbing into the grid with nothing selected selects the cell it lands on.
+                        if (!localSelectedCell && !editingCell && onCellSelect) {
+                          setLocalSelectedCell({ col, row });
+                          onCellSelect({ col, row });
+                        }
+                      }}
+                      style={{
+                        width: `${width}px`,
+                        minWidth: `${width}px`,
+                        maxWidth: `${width}px`,
+                        height: `${height}px`,
+                      }}
+                      className={`
                       border border-gray-300 px-0 text-sm relative
                       ${!isEditing && 'cursor-pointer hover:bg-blue-50 transition-colors'}
                       ${shouldHighlight ? 'bg-blue-100 ring-2 ring-blue-500 ring-inset' : ''}
@@ -698,56 +733,67 @@ export default function Grid({
                       ${hasWarning ? 'bg-orange-50 border-orange-300' : ''}
                       ${hasFormula && !hasWarning && !shouldHighlight ? 'bg-blue-50/60' : ''}
                     `}
-                    onClick={() => !isEditing && handleCellClick(col, row)}
-                    onDoubleClick={() => !isEditing && onCellDoubleClick?.({ col, row })}
-                    title={cell?.warning || cell?.formula || undefined}
-                  >
-                    {isEditing ? (
-                      <input
-                        ref={inputRef}
-                        type="text"
-                        className="w-full h-full px-2 border-none focus:outline-none bg-white"
-                        value={editValue}
-                        onChange={(e) => handleInputChange(e.target.value)}
-                        onKeyDown={(e) => handleKeyDown(e, col, row)}
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="off"
-                        spellCheck={false}
-                      />
-                    ) : (
-                      <div
-                        className={`px-2 flex items-center h-full ${isNumeric ? 'justify-end' : ''}`}
-                      >
-                        {hasFormula && !hasWarning && (
-                          <span
-                            className="text-blue-500 text-[11px] mr-1 opacity-55"
-                            title={cell?.formula || ''}
-                          >
-                            ƒ
+                      onClick={() => !isEditing && handleCellClick(col, row)}
+                      onDoubleClick={() => !isEditing && onCellDoubleClick?.({ col, row })}
+                      title={cell?.warning || cell?.formula || undefined}
+                    >
+                      {isEditing ? (
+                        <input
+                          ref={inputRef}
+                          aria-label={`Edit cell ${address}`}
+                          type="text"
+                          className="w-full h-full px-2 border-none focus:outline-none bg-white"
+                          value={editValue}
+                          onChange={(e) => handleInputChange(e.target.value)}
+                          onKeyDown={(e) => handleKeyDown(e, col, row)}
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                        />
+                      ) : (
+                        <div
+                          className={`px-2 flex items-center h-full ${isNumeric ? 'justify-end' : ''}`}
+                        >
+                          {hasFormula && !hasWarning && (
+                            <span
+                              aria-hidden="true"
+                              className="text-blue-500 text-[11px] mr-1 opacity-55"
+                              title={cell?.formula || ''}
+                            >
+                              ƒ
+                            </span>
+                          )}
+                          <span className={`flex-1 ${isNumeric ? 'text-right' : ''}`}>
+                            {cell ? formatCellValue(cell) : ''}
                           </span>
-                        )}
-                        <span className={`flex-1 ${isNumeric ? 'text-right' : ''}`}>
-                          {cell ? formatCellValue(cell) : ''}
-                        </span>
-                        {hasWarning && (
-                          <span
-                            className="text-orange-500 text-xs ml-1"
-                            title={cell?.warning || ''}
-                          >
-                            ⚠️
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                );
-              })}
-            </tr>
+                          {hasWarning && (
+                            <span
+                              aria-hidden="true"
+                              className="text-orange-500 text-xs ml-1"
+                              title={cell?.warning || ''}
+                            >
+                              ⚠️
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
             );
           })}
         </tbody>
       </table>
+
+      <div hidden>
+        {cellDescriptions.map(({ id, text }) => (
+          <span key={id} id={id}>
+            {text}
+          </span>
+        ))}
+      </div>
 
       {/* Context menus */}
       {columnContextMenu && onInsertColumnBefore && onInsertColumnAfter && onDeleteColumn && (

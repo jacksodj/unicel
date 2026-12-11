@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import { tauriApi } from '../api/tauri';
+import { errorMessage } from '../api/errors';
+import type { DisplayMode } from '../types/workbook';
 
 interface RibbonProps {
-  displayMode: 'AsEntered' | 'Metric' | 'Imperial';
-  onDisplayModeChange: (mode: 'AsEntered' | 'Metric' | 'Imperial') => void;
+  displayMode: DisplayMode;
+  onDisplayModeChange: (mode: DisplayMode) => void;
   onNew: () => void;
   onOpen: () => void;
   onOpenRecent?: (path: string) => void;
@@ -44,10 +46,11 @@ export default function Ribbon({
   // Fetch recent files when file menu opens
   useEffect(() => {
     if (showFileMenu) {
-      tauriApi.getRecentFiles()
+      tauriApi
+        .getRecentFiles()
         .then(setRecentFiles)
-        .catch(error => {
-          console.error('Failed to fetch recent files:', error);
+        .catch((error) => {
+          console.error('Failed to fetch recent files:', errorMessage(error));
           setRecentFiles([]);
         });
     }
@@ -68,9 +71,13 @@ export default function Ribbon({
           <button
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-semibold text-sm flex items-center gap-2"
             onClick={() => setShowFileMenu(!showFileMenu)}
+            aria-haspopup="menu"
+            aria-expanded={showFileMenu}
           >
             File
-            <span className="text-xs">▼</span>
+            <span className="text-xs" aria-hidden="true">
+              ▼
+            </span>
           </button>
 
           {showFileMenu && (
@@ -78,8 +85,13 @@ export default function Ribbon({
               {/* Backdrop to close menu */}
               <div className="fixed inset-0 z-10" onClick={() => setShowFileMenu(false)} />
               {/* Menu */}
-              <div className="absolute top-full left-0 mt-1 bg-white border border-gray-300 rounded shadow-lg z-20 min-w-[200px]">
+              <div
+                role="menu"
+                aria-label="File"
+                className="absolute top-full left-0 mt-1 bg-white border border-gray-300 rounded shadow-lg z-20 min-w-[200px]"
+              >
                 <button
+                  role="menuitem"
                   className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm flex items-center gap-2"
                   onClick={() => {
                     onNew();
@@ -91,6 +103,7 @@ export default function Ribbon({
                   <span className="ml-auto text-xs text-gray-500">Ctrl+N</span>
                 </button>
                 <button
+                  role="menuitem"
                   className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm flex items-center gap-2"
                   onClick={() => {
                     onOpen();
@@ -103,6 +116,7 @@ export default function Ribbon({
                 </button>
                 <div className="border-t border-gray-200" />
                 <button
+                  role="menuitem"
                   className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm flex items-center gap-2"
                   onClick={() => {
                     onSave();
@@ -115,6 +129,7 @@ export default function Ribbon({
                   {isDirty && <span className="ml-1 text-orange-500">●</span>}
                 </button>
                 <button
+                  role="menuitem"
                   className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm flex items-center gap-2"
                   onClick={() => {
                     onSaveAs();
@@ -128,6 +143,7 @@ export default function Ribbon({
                 <div className="border-t border-gray-200" />
                 {onExportExcel && (
                   <button
+                    role="menuitem"
                     className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm flex items-center gap-2"
                     onClick={() => {
                       onExportExcel();
@@ -140,6 +156,7 @@ export default function Ribbon({
                 )}
                 {onOpenExampleDialog && (
                   <button
+                    role="menuitem"
                     className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm flex items-center gap-2"
                     onClick={() => {
                       onOpenExampleDialog();
@@ -161,6 +178,7 @@ export default function Ribbon({
                       recentFiles.map((path) => (
                         <button
                           key={path}
+                          role="menuitem"
                           className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm flex items-center gap-2"
                           onClick={() => {
                             onOpenRecent(path);
@@ -173,9 +191,7 @@ export default function Ribbon({
                         </button>
                       ))
                     ) : (
-                      <div className="px-4 py-2 text-sm text-gray-400 italic">
-                        No recent files
-                      </div>
+                      <div className="px-4 py-2 text-sm text-gray-400 italic">No recent files</div>
                     )}
                   </>
                 )}
@@ -204,8 +220,10 @@ export default function Ribbon({
                 `}
                 onClick={() => onDisplayModeChange(option.value)}
                 title={option.label}
+                aria-label={option.label}
+                aria-pressed={displayMode === option.value}
               >
-                <span>{option.icon}</span>
+                <span aria-hidden="true">{option.icon}</span>
                 <span className="hidden sm:inline">{option.label}</span>
               </button>
             ))}
@@ -239,6 +257,7 @@ export default function Ribbon({
           className="px-3 py-1 bg-white border border-gray-300 hover:bg-gray-50 rounded text-sm flex items-center gap-2"
           onClick={onOpenPreferences}
           title="Unit Preferences"
+          aria-label="Unit Preferences"
         >
           ⚙️ <span className="hidden md:inline">Unit Settings</span>
         </button>
@@ -251,6 +270,7 @@ export default function Ribbon({
               className="px-3 py-1 bg-white border border-gray-300 hover:bg-gray-50 rounded text-sm flex items-center gap-2"
               onClick={onOpenNamedRanges}
               title="Manage Named Ranges"
+              aria-label="Manage Named Ranges"
             >
               🏷️ <span className="hidden md:inline">Named Ranges</span>
             </button>
@@ -265,6 +285,7 @@ export default function Ribbon({
               className="px-3 py-1 bg-white border border-gray-300 hover:bg-gray-50 rounded text-sm flex items-center gap-2"
               onClick={onDebugExport}
               title="Copy debug info to clipboard"
+              aria-label="Copy debug info to clipboard"
             >
               📋 <span className="hidden md:inline">Debug Export</span>
             </button>

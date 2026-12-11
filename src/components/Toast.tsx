@@ -31,6 +31,9 @@ export default function Toast({ message, type = 'info', onClose, duration = 3000
 
   return (
     <div
+      role={type === 'error' ? 'alert' : 'status'}
+      aria-live={type === 'error' ? 'assertive' : 'polite'}
+      aria-atomic="true"
       className={`
         fixed bottom-4 right-4 z-50
         px-4 py-3 rounded-lg shadow-lg border-2 text-white
@@ -39,10 +42,13 @@ export default function Toast({ message, type = 'info', onClose, duration = 3000
         ${typeStyles[type]}
       `}
     >
-      <span className="text-2xl">{icons[type]}</span>
+      <span className="text-2xl" aria-hidden="true">
+        {icons[type]}
+      </span>
       <span className="flex-1 text-sm">{message}</span>
       <button
         onClick={onClose}
+        aria-label="Dismiss notification"
         className="text-white hover:text-gray-200 text-lg font-bold leading-none"
       >
         ×

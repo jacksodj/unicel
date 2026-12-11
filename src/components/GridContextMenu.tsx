@@ -63,6 +63,7 @@ export function ColumnContextMenu({
   return (
     <div
       ref={menuRef}
+      role="menu"
       className="fixed bg-white border border-gray-300 rounded shadow-lg py-1 z-50 min-w-[180px]"
       style={{
         left: `${position.x}px`,
@@ -70,19 +71,22 @@ export function ColumnContextMenu({
       }}
     >
       <button
+        role="menuitem"
         className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors"
         onClick={() => handleAction(() => onInsertBefore(column))}
       >
         Insert Column Before
       </button>
       <button
+        role="menuitem"
         className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors"
         onClick={() => handleAction(() => onInsertAfter(column))}
       >
         Insert Column After
       </button>
-      <div className="border-t border-gray-200 my-1"></div>
+      <div className="border-t border-gray-200 my-1" role="separator"></div>
       <button
+        role="menuitem"
         className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50 transition-colors"
         onClick={() => handleAction(() => onDelete(column))}
       >
@@ -132,6 +136,7 @@ export function RowContextMenu({
   return (
     <div
       ref={menuRef}
+      role="menu"
       className="fixed bg-white border border-gray-300 rounded shadow-lg py-1 z-50 min-w-[180px]"
       style={{
         left: `${position.x}px`,
@@ -139,19 +144,22 @@ export function RowContextMenu({
       }}
     >
       <button
+        role="menuitem"
         className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors"
         onClick={() => handleAction(() => onInsertBefore(row))}
       >
         Insert Row Above
       </button>
       <button
+        role="menuitem"
         className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors"
         onClick={() => handleAction(() => onInsertAfter(row))}
       >
         Insert Row Below
       </button>
-      <div className="border-t border-gray-200 my-1"></div>
+      <div className="border-t border-gray-200 my-1" role="separator"></div>
       <button
+        role="menuitem"
         className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50 transition-colors"
         onClick={() => handleAction(() => onDelete(row))}
       >

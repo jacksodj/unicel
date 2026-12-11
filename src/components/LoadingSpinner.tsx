@@ -11,8 +11,13 @@ export default function LoadingSpinner({ size = 'md', message }: LoadingSpinnerP
   };
 
   return (
-    <div className="flex flex-col items-center justify-center gap-2">
+    <div
+      className="flex flex-col items-center justify-center gap-2"
+      role="status"
+      aria-live="polite"
+    >
       <div
+        aria-hidden="true"
         className={`
           ${sizeClasses[size]}
           border-blue-500 border-t-transparent
