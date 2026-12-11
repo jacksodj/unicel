@@ -170,6 +170,36 @@ warned cell, which see an ordinary dimensionless number.
 *Changed test:* `test_add_incompatible_units`. *New:*
 `tests/incompatible_units.rs`.
 
+### D22. One unit parser; cell input and display conversion live in core
+
+**Decided.** `commands/workbook.rs` went from 1,680 to 963 lines. Unit
+parsing is in `core::units::parser` (strict for formulas, `CONVERT` and MCP;
+lenient for typed cells, where an unknown symbol becomes a custom unit),
+typed-cell parsing in `core::cell_input`, display conversion in
+`core::conversion`. Tauri command names, signatures and DTOs are unchanged.
+
+The duplicate implementations disagreed in places. The more capable reading
+was kept in each case; these are the visible changes, for review:
+- Formulas, `CONVERT` and MCP now accept exponents and multi-term units
+  (`m^2`, `ft^-1`, `kg*m/s^2`, `USD/GB/month`, `1/ft^2`) and long unit names
+  (`centimeters`, `Fahrenheit`). `=5m^2` evaluates.
+- Everything after the first `/` is denominator: `USD/GB/month` is
+  USD per (GB x month).
+- A typed `15 $ / ft` is stored as `$/ft` (it used to keep the spaces and
+  get meaningless custom dimensions). Typed `kg*m/s^2`, `USD/GB/month` and
+  `1/ft^2` get real dimensions instead of custom ones.
+- Typed bit and token units (`b`, `bits`, `Kbits`, `tok`, `Mtok`) are
+  digital-storage units rather than custom units.
+- Display conversion now works for `kg*m/s^2`, `USD/GB/month`, `ft^2*s`,
+  `GB/$`, `$/GB*hr` and `m/s*s`, which used to show the stored value.
+- With non-default unit preferences, a unit with an exponent before the
+  `/` (`ft^2/s`) now converts every term, so metric time = hr shows
+  `km^2/hr` where it showed `km^2/s`. Default preferences are unchanged.
+
+*Left for later:* `formats/json.rs` still has its own unit-text parser
+(O8); the CGS/MKS defaults sit in the command layer; `UnitLibrary` cannot
+list its units, so MCP keeps a hard-coded list.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -241,9 +271,7 @@ Unicel departs from Excel on purpose, or where a judgement was made.
 
 ### O2. Command layer holds domain rules
 
-**Open (planned).** `commands/workbook.rs` contains display conversion, unit
-parsing and cell-input parsing that duplicate or belong in `core`. Planned as
-its own change so the engine refactor stays reviewable.
+**Resolved.** See D22.
 
 ### O3. A boolean value type
 
@@ -274,3 +302,14 @@ should carry the error kind.
 **Open.** A number joined to text uses the shortest round-trip form
 (`0.30000000000000004`) where Excel shows 15 significant digits, and a
 percentage reads `0.15 %` rather than `15%`.
+
+### O8. Loose ends in the unit layer
+
+**Open (to fix).**
+- `formats/json.rs` parses unit text with its own table; it should call
+  `parse_unit_lenient`.
+- `UnitLibrary::convert` searches conversion paths in hash-map order, so
+  multi-hop results can differ in the last digits between runs
+  (`mi` to `km` as 1.60934 or 1.609344).
+- `algebra::convert_compound_unit` (used by formula arithmetic) is weaker
+  than `conversion::convert_value` and should delegate to it.

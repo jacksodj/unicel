@@ -195,3 +195,27 @@ fn raising_a_quantity_to_a_power_keeps_its_unit_symbols() {
 
     assert!(eval("=(2m)^0").unwrap().unit.is_dimensionless());
 }
+
+#[test]
+fn unit_literals_with_exponents_and_several_terms_evaluate() {
+    let area = eval("=5m^2").unwrap();
+    assert_eq!(area.as_number(), Some(5.0));
+    assert_eq!(area.unit.canonical(), "m^2");
+
+    let sum = eval("=5m^2 + 1m^2").unwrap();
+    assert_eq!(sum.as_number(), Some(6.0));
+    assert_eq!(sum.warning, None);
+
+    let acceleration = eval("=9.8m/s^2").unwrap();
+    assert_eq!(acceleration.as_number(), Some(9.8));
+    assert_eq!(acceleration.unit.canonical(), "m/s^2");
+
+    // An area divided by a length is a length.
+    let side = eval("=10m^2 / 2m").unwrap();
+    assert_eq!(side.as_number(), Some(5.0));
+    assert_eq!(side.unit.canonical(), "m");
+
+    let root = eval("=SQRT(9ft^2)").unwrap();
+    assert_eq!(root.as_number(), Some(3.0));
+    assert_eq!(root.unit.canonical(), "ft");
+}

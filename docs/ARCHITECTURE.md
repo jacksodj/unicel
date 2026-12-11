@@ -118,8 +118,7 @@ The evaluator and the sheet do not change.
 
 ## Known gaps
 
-Tracked in `docs/DECISIONS.md` under "Open questions": the command layer
-still holds display-conversion and input-parsing rules that belong in `core`.
+Tracked in `docs/DECISIONS.md` under "Open questions".
 
 ## Incompatible units fail soft
 
