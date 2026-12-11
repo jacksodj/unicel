@@ -3,6 +3,7 @@
 //! Booleans are the dimensionless numbers 1 (true) and 0 (false); any
 //! non-zero number counts as true.
 
+use super::information::is_not_available;
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
 use crate::core::formula::value::{EvalError, EvalResult};
@@ -27,13 +28,93 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
     registry.builtin(
         spec(
             "IF",
-            Arity::Exact(3),
-            "IF(condition, value_if_true, value_if_false)",
-            "Returns one of two values depending on a condition.",
+            Arity::Between(2, 3),
+            "IF(condition, value_if_true, [value_if_false])",
+            "Returns one of two values depending on a condition; only the chosen branch is \
+             evaluated. Without value_if_false, a false condition returns 0.",
             "Unit of whichever branch is returned.",
             ExcelExport::Native,
         ),
         if_fn,
+    );
+    registry.builtin(
+        spec(
+            "IFS",
+            Arity::AtLeast(2),
+            "IFS(condition1, value1, [condition2, value2], ...)",
+            "Returns the value paired with the first true condition; #N/A when none is true.",
+            "Unit of the value that is returned.",
+            ExcelExport::Native,
+        ),
+        ifs,
+    );
+    registry.builtin(
+        spec(
+            "SWITCH",
+            Arity::AtLeast(3),
+            "SWITCH(expression, value1, result1, [value2, result2], ..., [default])",
+            "Returns the result paired with the first value equal to the expression, or the \
+             default; #N/A when nothing matches and there is no default.",
+            "Unit of the result that is returned. Values are compared after unit conversion \
+             (100cm matches 1m); a value of another dimension or type does not match.",
+            ExcelExport::Native,
+        ),
+        switch,
+    );
+    registry.builtin(
+        spec(
+            "XOR",
+            Arity::AtLeast(1),
+            "XOR(condition1, [condition2], ...)",
+            "True when an odd number of conditions are true.",
+            BOOLEAN,
+            ExcelExport::Native,
+        ),
+        xor,
+    );
+    registry.builtin(
+        spec(
+            "IFERROR",
+            Arity::Exact(2),
+            "IFERROR(value, value_if_error)",
+            "Returns value, or value_if_error when value is any error.",
+            "Unit of whichever argument is returned.",
+            ExcelExport::Native,
+        ),
+        |scope, args| if_failed(scope, args, |_| true),
+    );
+    registry.builtin(
+        spec(
+            "IFNA",
+            Arity::Exact(2),
+            "IFNA(value, value_if_na)",
+            "Returns value, or value_if_na when value is the #N/A error; other errors pass through.",
+            "Unit of whichever argument is returned.",
+            ExcelExport::Native,
+        ),
+        |scope, args| if_failed(scope, args, is_not_available),
+    );
+    registry.builtin(
+        spec(
+            "TRUE",
+            Arity::Exact(0),
+            "TRUE()",
+            "The logical value true.",
+            "Dimensionless (1).",
+            ExcelExport::Native,
+        ),
+        |_, _| Ok(EvalResult::boolean(true)),
+    );
+    registry.builtin(
+        spec(
+            "FALSE",
+            Arity::Exact(0),
+            "FALSE()",
+            "The logical value false.",
+            "Dimensionless (0).",
+            ExcelExport::Native,
+        ),
+        |_, _| Ok(EvalResult::boolean(false)),
     );
     registry.builtin(
         spec(
@@ -148,8 +229,71 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
 fn if_fn(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     if scope.eval(&args[0])?.is_truthy("IF")? {
         scope.eval(&args[1])
+    } else if let Some(otherwise) = args.get(2) {
+        scope.eval(otherwise)
     } else {
-        scope.eval(&args[2])
+        Ok(EvalResult::boolean(false))
+    }
+}
+
+fn ifs(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
+    if !args.len().is_multiple_of(2) {
+        return Err(EvalError::InvalidOperation(
+            "IFS requires condition and value pairs (an even number of arguments)".to_string(),
+        ));
+    }
+    for pair in args.chunks_exact(2) {
+        if scope.eval(&pair[0])?.is_truthy("IFS")? {
+            return scope.eval(&pair[1]);
+        }
+    }
+    Err(EvalError::NotAvailable(
+        "IFS found no true condition".to_string(),
+    ))
+}
+
+fn switch(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
+    let subject = scope.eval(&args[0])?;
+    let cases = args[1..].chunks_exact(2);
+    let default = cases.remainder().first();
+    for case in cases {
+        let candidate = scope.eval(&case[0])?;
+        // A candidate that cannot be compared (another type or dimension)
+        // simply does not match.
+        if let Ok(Some(Ordering::Equal)) = scope.arithmetic().compare(&subject, &candidate) {
+            return scope.eval(&case[1]);
+        }
+    }
+    match default {
+        Some(default) => scope.eval(default),
+        None => Err(EvalError::NotAvailable(
+            "SWITCH found no matching value".to_string(),
+        )),
+    }
+}
+
+fn xor(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
+    let mut result = false;
+    for value in scope.values(args)? {
+        result ^= value.is_truthy("XOR")?;
+    }
+    Ok(EvalResult::boolean(result))
+}
+
+/// `IFERROR` and `IFNA`: the first argument, or the second (evaluated only
+/// then) when the first fails with an error `catches` accepts. A reference
+/// to a blank cell is not an error: it counts as 0, as in Excel.
+fn if_failed(
+    scope: &CallScope<'_>,
+    args: &[Expr],
+    catches: fn(&EvalError) -> bool,
+) -> Result<EvalResult, EvalError> {
+    if matches!(scope.is_blank(&args[0]), Ok(true)) {
+        return Ok(EvalResult::scalar(0.0));
+    }
+    match scope.eval(&args[0]) {
+        Err(error) if catches(&error) => scope.eval(&args[1]),
+        outcome => outcome,
     }
 }
 
