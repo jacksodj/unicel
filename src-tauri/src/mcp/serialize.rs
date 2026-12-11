@@ -152,11 +152,7 @@ pub fn unit_catalog(library: &UnitLibrary) -> Value {
 /// The wire name of a display preference: `AsEntered`, `Metric` or
 /// `Imperial`.
 pub fn display_preference_name(preference: DisplayPreference) -> &'static str {
-    match preference {
-        DisplayPreference::AsEntered => "AsEntered",
-        DisplayPreference::Metric => "Metric",
-        DisplayPreference::Imperial => "Imperial",
-    }
+    preference.name()
 }
 
 /// The stable wire form of a dimension.

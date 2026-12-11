@@ -108,9 +108,10 @@ export default function Spreadsheet() {
 
   const loadCellsFromBackend = useCallback(async () => {
     try {
-      const [cellsData, workbookInfo] = await Promise.all([
+      const [cellsData, workbookInfo, mode] = await Promise.all([
         tauriApi.getSheetCells(),
         tauriApi.getWorkbookInfo(),
+        tauriApi.getDisplayMode(),
       ]);
 
       const newCells = new Map<string, Cell>();
@@ -122,6 +123,8 @@ export default function Spreadsheet() {
       setSheetNames(workbookInfo.sheet_names);
       setActiveSheetIndex(workbookInfo.active_sheet_index);
       setIsDirty(workbookInfo.is_dirty);
+      // The display mode is saved with the workbook; follow the open file.
+      setDisplayMode(mode);
     } catch (error) {
       addToast(`Failed to load cells: ${errorMessage(error)}`, 'error');
     }

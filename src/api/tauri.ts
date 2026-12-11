@@ -87,6 +87,11 @@ export const tauriApi = {
     return invoke('get_recent_files');
   },
 
+  /** The display mode stored with the open workbook. */
+  async getDisplayMode(): Promise<DisplayMode> {
+    return invoke('get_display_mode');
+  },
+
   async setDisplayMode(mode: DisplayMode): Promise<void> {
     return invoke('set_display_mode', { mode });
   },

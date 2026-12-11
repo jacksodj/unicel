@@ -17,6 +17,7 @@ class FakeBackend {
   cells = new Map<string, CellData>();
   names = new Map<string, string>(); // name -> cell address (sheet 0)
   loadWarnings: LoadWarning[] = [];
+  displayMode = 'AsEntered';
   setCellError: unknown = null;
   calls: Array<[string, Record<string, unknown> | undefined]> = [];
 
@@ -67,6 +68,8 @@ class FakeBackend {
           ],
         ]);
         return null;
+      case 'get_display_mode':
+        return this.displayMode;
       case 'get_load_warnings':
         return this.loadWarnings;
       case 'save_workbook':
@@ -213,6 +216,21 @@ describe('unsaved-changes indicator', () => {
       await screen.findByText('Failed to set cell: Unknown unit: furlongz')
     ).toBeInTheDocument();
     expect(title()).toHaveTextContent(/^Unicel - Untitled$/);
+  });
+});
+
+describe('display mode', () => {
+  it('follows the mode saved with the workbook that was opened', async () => {
+    await renderApp();
+    expect(screen.getByRole('button', { name: /as entered/i, pressed: true })).toBeInTheDocument();
+
+    backend.displayMode = 'Metric';
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /metric/i, pressed: true })).toBeInTheDocument()
+    );
   });
 });
 
