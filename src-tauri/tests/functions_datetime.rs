@@ -541,3 +541,33 @@ fn the_default_clock_gives_a_current_serial() {
     let now = number("=NOW()");
     assert!(now >= today && now < today + 2.0, "got {now}");
 }
+
+#[test]
+fn the_fictitious_day_keeps_its_place_in_date_arithmetic() {
+    // February 1900 ends on Excel's serial 60.
+    assert_eq!(number("=EOMONTH(DATE(1900, 1, 1), 1)"), 60.0);
+    assert_eq!(number("=DAY(EOMONTH(DATE(1900, 1, 1), 1))"), 29.0);
+    assert_eq!(number("=EOMONTH(DATE(1900, 1, 15), 0)"), 31.0);
+    // Shifting by no months leaves a serial where it is.
+    assert_eq!(number("=EDATE(60, 0)"), 60.0);
+    assert_eq!(number("=EDATE(59, 0)"), 59.0);
+    // 31 January plus a month is the last day of February 1900.
+    assert_eq!(number("=EDATE(31, 1)"), 60.0);
+    // Serials 59 and 60 are a day apart, and order is by serial.
+    assert_eq!(quantity("=DATEDIF(59, 60, \"D\")").0, 1.0);
+    assert_eq!(quantity("=DATEDIF(59, 61, \"D\")").0, 2.0);
+    assert_invalid("=DATEDIF(60, 59, \"D\")");
+    // Ordinary months are unaffected.
+    assert_eq!(
+        number("=EOMONTH(DATE(2024, 1, 31), 1)"),
+        number("=DATE(2024, 2, 29)")
+    );
+    assert_eq!(
+        number("=EDATE(DATE(2024, 1, 31), 1)"),
+        number("=DATE(2024, 2, 29)")
+    );
+    assert_eq!(
+        number("=EDATE(DATE(2023, 3, 31), -1)"),
+        number("=DATE(2023, 2, 28)")
+    );
+}

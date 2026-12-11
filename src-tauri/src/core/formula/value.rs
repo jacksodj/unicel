@@ -49,6 +49,24 @@ impl EvalError {
         }
     }
 
+    /// The error a formula gets when it reads a cell that is in error.
+    ///
+    /// `text` is the cell's error as its context reports it
+    /// ([`CellContent::Error`](super::context::CellContent)): when it
+    /// begins with an Excel error code, the result has that same code, so
+    /// `#N/A`, `#DIV/0!`, `#REF!` and `#NAME?` travel through formulas as
+    /// they do in Excel. Anything else is `#VALUE!`.
+    pub fn from_cell_error(text: &str) -> EvalError {
+        let code = text.split([':', ' ']).next().unwrap_or_default();
+        match code {
+            "#N/A" => EvalError::NotAvailable(text.to_string()),
+            "#DIV/0!" => EvalError::DivisionByZero,
+            "#REF!" => EvalError::CellNotFound(text.to_string()),
+            "#NAME?" => EvalError::NamedRefNotFound(text.to_string()),
+            _ => EvalError::InvalidOperation(text.to_string()),
+        }
+    }
+
     /// Whether this is the "not available" error that `IFNA`/`ISNA` test for.
     pub fn is_not_available(&self) -> bool {
         matches!(self, EvalError::NotAvailable(_))

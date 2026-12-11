@@ -18,14 +18,6 @@ impl EvalContext for Cells {
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {
         Err(EvalError::NamedRefNotFound(name.to_string()))
     }
-
-    /// A failed cell is stored here as its Excel error code.
-    fn error_code(&self, addr: &CellAddr) -> Option<String> {
-        match self.0.get(addr) {
-            Some(CellContent::Error(code)) => Some(code.clone()),
-            _ => None,
-        }
-    }
 }
 
 /// Build cells from `(address, content)` pairs. Content is a formula literal

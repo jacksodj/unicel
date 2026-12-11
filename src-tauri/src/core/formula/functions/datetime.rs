@@ -349,6 +349,44 @@ fn add_months(date: NaiveDate, months: i64) -> Option<NaiveDate> {
     }
 }
 
+/// Serial of the first day of a month (`month0` counts from January = 0 and
+/// may be negative or exceed 11), before any range check.
+fn first_of_month_serial(year: i64, month0: i64) -> Option<i64> {
+    let first = month_start(year, month0)?;
+    let days = first.signed_duration_since(epoch()).num_days();
+    Some(if days <= LEAP_1900 { days - 1 } else { days })
+}
+
+/// Days in a month of Excel's calendar, in which February 1900 has 29.
+fn days_in_month(year: i64, month0: i64) -> Option<i64> {
+    let first = month_start(year, month0)?;
+    let next = month_start(year, month0 + 1)?;
+    let real = next.signed_duration_since(first).num_days();
+    Some(if (first.year(), first.month()) == (1900, 2) {
+        real + 1
+    } else {
+        real
+    })
+}
+
+/// A whole serial checked against the supported range.
+fn checked_serial(serial: i64, what: impl std::fmt::Display) -> Result<EvalResult, EvalError> {
+    if (1..=MAX_SERIAL).contains(&serial) {
+        Ok(EvalResult::scalar(serial as f64))
+    } else {
+        Err(out_of_range(what))
+    }
+}
+
+/// Year, month (from 0) and day of a date argument, in Excel's calendar.
+fn ymd_arg(scope: &CallScope<'_>, expr: &Expr) -> Result<(i64, i64, i64), EvalError> {
+    let serial = serial_arg(scope, expr)?;
+    serial_to_date(serial)?;
+    let (year, month, day) =
+        serial_to_ymd(serial.floor() as i64).ok_or_else(|| out_of_range(serial))?;
+    Ok((i64::from(year), i64::from(month) - 1, i64::from(day)))
+}
+
 fn date(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     let mut year = truncated(scope, &args[0], "year")?;
     let month = truncated(scope, &args[1], "month")?;
@@ -367,9 +405,7 @@ fn date(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     // The first of the month as a serial, then the day counted on in
     // serials, so a day that overflows across Excel's fictitious
     // 1900-02-29 lands where Excel puts it (`DATE(1900, 2, 29)` is 60).
-    let first = month_start(year, month - 1).ok_or_else(invalid)?;
-    let days = first.signed_duration_since(epoch()).num_days();
-    let first_serial = if days <= LEAP_1900 { days - 1 } else { days };
+    let first_serial = first_of_month_serial(year, month - 1).ok_or_else(invalid)?;
     let serial = first_serial.checked_add(day - 1).ok_or_else(invalid)?;
     if (1..=MAX_SERIAL).contains(&serial) {
         Ok(EvalResult::scalar(serial as f64))
@@ -416,24 +452,22 @@ fn weekday(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
 }
 
 fn edate(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let start = date_arg(scope, &args[0])?;
+    let (year, month0, day) = ymd_arg(scope, &args[0])?;
     let months = truncated(scope, &args[1], "months")?;
-    let moved = add_months(start, months)
-        .ok_or_else(|| out_of_range(format!("{} months from {}", months, start)))?;
-    Ok(EvalResult::scalar(date_to_serial(moved)?))
+    let what = || format!("{} months from serial date", months);
+    // Same day of the month, pulled back to the month's last day.
+    let last = days_in_month(year, month0 + months).ok_or_else(|| out_of_range(what()))?;
+    let first = first_of_month_serial(year, month0 + months).ok_or_else(|| out_of_range(what()))?;
+    checked_serial(first + day.min(last) - 1, what())
 }
 
 fn eomonth(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let start = date_arg(scope, &args[0])?;
+    let (year, month0, _) = ymd_arg(scope, &args[0])?;
     let months = truncated(scope, &args[1], "months")?;
-    // The day before the first of the following month.
-    let last = month_start(
-        i64::from(start.year()),
-        i64::from(start.month0()) + months + 1,
-    )
-    .and_then(|first| first.pred_opt())
-    .ok_or_else(|| out_of_range(format!("{} months from {}", months, start)))?;
-    Ok(EvalResult::scalar(date_to_serial(last)?))
+    let what = || format!("{} months from serial date", months);
+    let last = days_in_month(year, month0 + months).ok_or_else(|| out_of_range(what()))?;
+    let first = first_of_month_serial(year, month0 + months).ok_or_else(|| out_of_range(what()))?;
+    checked_serial(first + last - 1, what())
 }
 
 /// A duration in the named time unit, or a bare number if the library does
@@ -480,7 +514,11 @@ fn datedif(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
         })?
         .trim()
         .to_uppercase();
-    if start > end {
+    // Order and whole-day differences come from the serials, so Excel's
+    // fictitious 1900-02-29 (serial 60) counts as a day of its own.
+    let start_serial = serial_arg(scope, &args[0])?.floor() as i64;
+    let end_serial = serial_arg(scope, &args[1])?.floor() as i64;
+    if start_serial > end_serial {
         return Err(num_error(format!(
             "DATEDIF start date ({}) is after the end date ({})",
             start, end
@@ -503,7 +541,7 @@ fn datedif(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
     Ok(match unit.as_str() {
         "Y" => duration(scope, months / 12, "year"),
         "M" => duration(scope, months, "month"),
-        "D" => duration(scope, end.signed_duration_since(start).num_days(), "day"),
+        "D" => duration(scope, end_serial - start_serial, "day"),
         "YM" => duration(scope, months % 12, "month"),
         "MD" => duration(scope, days_after(months)?, "day"),
         "YD" => duration(scope, days_after(months - months % 12)?, "day"),

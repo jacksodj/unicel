@@ -773,15 +773,15 @@ impl EvalContext for SheetContext<'_> {
                     .unwrap_or_else(Unit::dimensionless),
             ),
             Some(CellValue::Text(text)) => CellContent::Text(text.clone()),
-            Some(CellValue::Error(e)) => CellContent::Error(e.clone()),
+            // Lead with the error's Excel code, so formulas that read
+            // this cell (directly or through a range) fail the same way.
+            Some(CellValue::Error(e)) => {
+                CellContent::Error(match self.sheet.get(addr).and_then(Cell::error_code) {
+                    Some(code) => format!("{}: {}", code, e),
+                    None => e.clone(),
+                })
+            }
         })
-    }
-
-    fn error_code(&self, addr: &CellAddr) -> Option<String> {
-        self.sheet
-            .get(addr)
-            .and_then(Cell::error_code)
-            .map(str::to_string)
     }
 
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {

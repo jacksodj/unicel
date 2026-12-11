@@ -451,7 +451,14 @@ impl Translator<'_, '_> {
         if value.unit.is_dimensionless() {
             Ok(x)
         } else if value.unit.canonical() == "%" {
-            // Unicel writes the fraction 0.15 as "15%".
+            // Unicel writes the fraction 0.15 as "15%"; the number joined
+            // to the text is the scaled one, so that is the one to check.
+            if !excel_text_matches(n * 100.0) {
+                return Err(format!(
+                    "Excel would write the percentage {} differently when joining it to text",
+                    n * 100.0
+                ));
+            }
             Ok(XExpr::binary(
                 BinOp::Concat,
                 XExpr::binary(BinOp::Mul, x, XExpr::Number(100.0)),
