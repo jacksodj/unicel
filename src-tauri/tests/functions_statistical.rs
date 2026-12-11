@@ -432,8 +432,9 @@ fn a_slope_has_the_unit_the_division_operator_gives() {
         ("A", &["100 cm", "200 cm", "300 cm"]),
         ("B", &["1 m", "2 m", "3 m"]),
     ]);
-    // 100 cm of y for each metre of x: the same as writing 100cm / 1m.
+    // 100 cm of y for each metre of x: the same as writing 100cm / 1m,
+    // which cancels across scales to the plain number 1.
     let slope = quantity(&context, "=SLOPE(A1:A3, B1:B3)");
-    assert_close(slope.0, 100.0);
+    assert_close(slope.0, 1.0);
     assert_eq!(slope, quantity(&context, "=100cm / 1m"));
 }

@@ -608,36 +608,34 @@ pub fn build_unit_from_symbols(
         format!("{}/{}", num_str, den_parts.join("*"))
     };
 
+    // A symbol the library does not define may still have a known dimension
+    // (`$` is a currency); anything else is its own custom dimension. No
+    // symbol is dropped, so the dimension always matches the unit text.
+    let dimension_of = |symbol: &str| {
+        super::symbol_dimension(symbol, library)
+            .unwrap_or_else(|| BaseDimension::Custom(symbol.to_string()))
+    };
+
     // If single simple unit, return as simple
     if denominator.is_empty() && numerator.len() == 1 {
         let (symbol, power) = numerator.iter().next().unwrap();
         if *power == 1 {
-            // Look up dimension from library
-            if let Some(unit) = library.get(symbol) {
-                return unit.clone();
-            }
+            return match library.get(symbol) {
+                Some(unit) => unit.clone(),
+                None => Unit::simple(symbol.clone(), dimension_of(symbol)),
+            };
         }
     }
 
     // Build compound unit with dimensions
-    let mut num_dims = Vec::new();
-    let mut den_dims = Vec::new();
-
-    for (symbol, power) in numerator {
-        if let Some(unit) = library.get(&symbol) {
-            if let Some(base_dim) = unit.dimension().as_simple() {
-                num_dims.push((base_dim.clone(), power));
-            }
-        }
-    }
-
-    for (symbol, power) in denominator {
-        if let Some(unit) = library.get(&symbol) {
-            if let Some(base_dim) = unit.dimension().as_simple() {
-                den_dims.push((base_dim.clone(), power));
-            }
-        }
-    }
+    let mut num_dims: Vec<(BaseDimension, i32)> = numerator
+        .iter()
+        .map(|(symbol, power)| (dimension_of(symbol), *power))
+        .collect();
+    let mut den_dims: Vec<(BaseDimension, i32)> = denominator
+        .iter()
+        .map(|(symbol, power)| (dimension_of(symbol), *power))
+        .collect();
 
     // HashMap order is random; sort so equal units compare (and serialise)
     // equal every time.

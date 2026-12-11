@@ -200,6 +200,49 @@ was kept in each case; these are the visible changes, for review:
 (O8); the CGS/MKS defaults sit in the command layer; `UnitLibrary` cannot
 list its units, so MCP keeps a hard-coded list.
 
+## Automated reasoning checks
+
+### D23. Property-based checks, and the bugs they found
+
+**Decided.** Five proptest suites under `src-tauri/tests/prop_*.rs` check the
+core logic against independent oracles and algebraic laws (about two seconds
+in total; `PROPTEST_CASES=N` runs them deeper):
+- *Units:* a hand-kept exponent map checks the dimension of every multiply,
+  divide and power; conversion round trips, path consistency and ordering.
+- *Arithmetic:* the left-unit rule, commutativity, inverses, associativity,
+  the fail-soft rule (D19) and when a formula must or must not warn.
+- *Parser:* print-then-parse returns the same tree and the same value; no
+  input can panic the parser or evaluator; Excel precedence holds.
+- *Sheet:* calculation order respects dependencies; incremental
+  recalculation equals a full rebuild; cycles are rejected without side
+  effects; inserting then deleting a row or column restores the sheet.
+- *Functions:* every registered function, with arguments of every kind and
+  counts inside and outside its arity, returns a value or an error and never
+  panics; a wrong argument count is always an error.
+
+They found nine defects, all fixed with a named regression test:
+1. `1 s / 1 min` stayed as `s/min` instead of cancelling; so did
+   `1km / 300m`. Units of one dimension now cancel across scales.
+2. `(5 ft)^2` gave `25 m^2`; a power now keeps the unit's symbols.
+3. `1 B*m + 1 B*cm` was reported incompatible.
+4. Compound units came out in hash order, so equal units could compare
+   unequal and serialise differently.
+5. **Conversion data was inconsistent** (behaviour change): month was 30.42
+   days by one path and 2,628,000 s by another; GBP to EUR was 1.18 directly
+   but 1.27/1.08 through USD. Now month = 365/12 days, quarter = 365/4 days,
+   and GBP to EUR is derived from the USD rates.
+6. An `OR` node with a text operand errored while the `OR(...)` it prints
+   as did not; logical nodes now evaluate through the registered functions.
+7. A formula rejected as circular still replaced the cell's dependencies,
+   so the cell stopped updating.
+8. Inserting or deleting any row or column blanked the value, unit and
+   warning of every formula cell.
+9. `delete_row`/`delete_column` shifted cells in hash order, so a moved
+   cell could overwrite one not yet moved: data loss.
+
+Also fixed while integrating: a currency left after cancellation
+(`100$/day * 3day`) lost its currency dimension and would not add to `$5`.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -313,3 +356,18 @@ percentage reads `0.15 %` rather than `15%`.
   (`mi` to `km` as 1.60934 or 1.609344).
 - `algebra::convert_compound_unit` (used by formula arithmetic) is weaker
   than `conversion::convert_value` and should delegate to it.
+
+### O9. Found by the property checks, not yet fixed
+
+**Open (to fix).**
+- Token units (`Tok`, `MTok`) share the digital-storage dimension with
+  bytes but have no conversion to them, so `1 Tok + 1 B` is reported as
+  compatible and then fails soft. Tokens should be their own dimension.
+- Structural edits do not recalculate: a formula that referred to a
+  deleted row keeps its old value, and a range that grew over an inserted
+  row shows a stale `COUNTBLANK`. The commands should recalculate after
+  the edit.
+- A reference to a deleted cell is rewritten as the text `"#REF!"`, so
+  `=A1+<deleted>` concatenates instead of giving a reference error.
+- A range is expanded cell by cell (and gets one dependency edge per
+  cell), so a very large range such as `A1:ZZZ9999` is slow.

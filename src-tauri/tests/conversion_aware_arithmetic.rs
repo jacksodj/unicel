@@ -220,3 +220,30 @@ fn test_hour_times_gb_per_hour() {
         canonical
     );
 }
+
+#[test]
+fn a_cancelled_currency_rate_is_still_a_currency() {
+    use unicel_lib::core::formula::{parse_formula, Evaluator};
+    let library = UnitLibrary::new();
+    let eval = |formula: &str| {
+        Evaluator::new(&library)
+            .eval(&parse_formula(formula).unwrap())
+            .unwrap()
+    };
+
+    // The time units cancel and what is left is money, which adds to money.
+    let total = eval("=100$/day * 3day + 5$");
+    assert_eq!(total.as_number(), Some(305.0));
+    assert_eq!(total.unit.canonical(), "$");
+    assert_eq!(total.warning, None);
+
+    // Cancelling across scales converts: 120 months are 10 years.
+    let yearly = eval("=100$/year * 120month");
+    assert!((yearly.as_number().unwrap() - 1000.0).abs() < 1e-6);
+    assert_eq!(yearly.unit.canonical(), "$");
+
+    // Different scales of one dimension cancel to a plain number.
+    let ratio = eval("=1km / 300m");
+    assert!((ratio.as_number().unwrap() - 10.0 / 3.0).abs() < 1e-9);
+    assert!(ratio.unit.is_dimensionless());
+}
