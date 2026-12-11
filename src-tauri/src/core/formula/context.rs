@@ -5,7 +5,7 @@
 //! and tools can implement it over a plain map; [`NoContext`] serves formulas
 //! that contain literals only.
 
-use super::value::{EvalError, EvalResult};
+use super::value::{EvalError, EvalResult, EvalValue};
 use crate::core::address::{CellAddr, CellRange};
 use crate::core::units::Unit;
 
@@ -37,6 +37,88 @@ impl CellContent {
     pub fn is_blank(&self) -> bool {
         matches!(self, CellContent::Missing | CellContent::Empty)
     }
+
+    /// The cell as an evaluated value, when it holds a number or text.
+    pub fn as_value(&self) -> Option<EvalResult> {
+        match self {
+            CellContent::Number(n, unit) => Some(EvalResult::new(*n, unit.clone())),
+            CellContent::Text(text) => Some(EvalResult::text(text.clone())),
+            _ => None,
+        }
+    }
+}
+
+impl From<EvalResult> for CellContent {
+    fn from(result: EvalResult) -> Self {
+        match result.value {
+            EvalValue::Number(n) => CellContent::Number(n, result.unit),
+            EvalValue::Text(text) => CellContent::Text(text),
+        }
+    }
+}
+
+/// A rectangle of cell contents, stored row by row. Lookup functions work on
+/// grids; a single value is a 1 x 1 grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grid {
+    width: usize,
+    height: usize,
+    cells: Vec<CellContent>,
+}
+
+impl Grid {
+    /// Build a grid from row-major cells. `cells.len()` must be
+    /// `width * height`; otherwise the grid is rejected.
+    pub fn new(width: usize, height: usize, cells: Vec<CellContent>) -> Option<Self> {
+        (width > 0 && cells.len() == width * height).then_some(Self {
+            width,
+            height,
+            cells,
+        })
+    }
+
+    /// A 1 x 1 grid holding one value.
+    pub fn single(content: CellContent) -> Self {
+        Self {
+            width: 1,
+            height: 1,
+            cells: vec![content],
+        }
+    }
+
+    /// Number of columns.
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Number of rows.
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// Content at a 0-based row and column.
+    pub fn get(&self, row: usize, col: usize) -> Option<&CellContent> {
+        (row < self.height && col < self.width).then(|| &self.cells[row * self.width + col])
+    }
+
+    /// All cells in row-major order.
+    pub fn cells(&self) -> &[CellContent] {
+        &self.cells
+    }
+
+    /// One row, left to right.
+    pub fn row(&self, row: usize) -> Vec<&CellContent> {
+        (0..self.width)
+            .filter_map(|col| self.get(row, col))
+            .collect()
+    }
+
+    /// One column, top to bottom.
+    pub fn column(&self, col: usize) -> Vec<&CellContent> {
+        (0..self.height)
+            .filter_map(|row| self.get(row, col))
+            .collect()
+    }
 }
 
 /// Source of cell and name values for an evaluation.
@@ -53,6 +135,13 @@ pub trait EvalContext {
 
     /// Value of a named reference.
     fn named(&self, name: &str) -> Result<EvalResult, EvalError>;
+
+    /// The current local date and time, for `TODAY()` and `NOW()`.
+    ///
+    /// The default reads the system clock. Tests override it to pin time.
+    fn now(&self) -> chrono::NaiveDateTime {
+        chrono::Local::now().naive_local()
+    }
 
     /// Content of every cell in a rectangle, in row-major order.
     ///

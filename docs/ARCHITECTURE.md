@@ -15,7 +15,7 @@ MCP server        ──tool calls──────▶  mcp/           thin ada
                                         ▼
                                        core/          the engine (no I/O, no Tauri)
                                         ▲
-formats/  json.rs (.usheet), excel.rs (export)  ── read and write the core model
+formats/  json.rs (.usheet), excel/ (export)   ── read and write the core model
 ```
 
 Dependencies point inward: `commands`, `mcp` and `formats` depend on `core`;
@@ -35,7 +35,7 @@ address  (used by table, formula and formats)
 | Module | Owns |
 | --- | --- |
 | `address` | `CellAddr`, `CellRange`, column letter ↔ number conversion. The only place that parses A1 addresses. |
-| `units` | `Unit`, `Dimension`, `UnitLibrary` (units and conversion factors), `parse_unit`. |
+| `units` | `Unit`, `Dimension`, `UnitLibrary` (units and conversion factors). `units::parser` is the one unit parser: `parse_unit` (strict, for formulas and MCP), `parse_unit_lenient` (cell input; unknown symbols become custom units), `UnitTerms` (the shared tokenizer), `symbol_dimension`. |
 | `units::algebra` | Pure unit algebra: multiply, divide, cancel across scales, raise to a power, compound conversion. |
 | `cell` | `Cell` and `CellValue`: a value, its storage unit, optional display unit, formula text and warning. |
 | `formula::ast`, `formula::parser` | Formula text → `Expr` tree (pest grammar in `formula.pest`). |
@@ -48,7 +48,9 @@ address  (used by table, formula and formats)
 | `table::dependency` | `DependencyGraph`: which cells a formula reads, cycle detection, recalculation order. |
 | `table::sheet` | `Sheet`: cell storage, dependency maintenance, recalculation, row/column structure edits. |
 | `workbook` | `Workbook`: sheets, named ranges, settings. |
-| `settings`, `conversion`, `cell_input` | Unit preferences, display conversion, parsing what the user typed. |
+| `settings` | `UnitPreferences`: preferred units per dimension, rate period, currency. |
+| `conversion` | Display conversion: `display_unit`, `convert_value`, `display_value` (stored value → shown value and unit, storage untouched), `format_unit`. |
+| `cell_input` | Parsing what the user typed: `parse_cell_input` (inline `label:` definitions), `parse_cell_entry` (empty, formula, number with unit, percentage, currency amount, or text). |
 
 ## Contracts
 
@@ -114,9 +116,44 @@ dimension. Tests and the dimensional checks use it as the reference model.
 
 The evaluator and the sheet do not change.
 
+## Excel export
+
+`formats/excel/` turns a workbook into an `.xlsx` that recalculates to
+Unicel's numbers. It is three steps with one job each:
+
+| File | Role |
+| --- | --- |
+| `translate.rs` | Formula tree to Excel formula text. Pure. Units come from the engine: each sub-expression is evaluated to learn its unit, and a conversion factor is emitted wherever `Arithmetic` would convert. Functions are written according to `FunctionSpec.excel`. The answer is a formula or "value only" with a reason. |
+| `plan.rs` | `plan_export(&Workbook) -> ExportPlan`: every cell's position, value, unit and (optional) Excel formula, plus conversion factors and names. Pure, and public so tests can inspect it. |
+| `plain.rs` | Evaluates an Excel formula over the plan the way Excel sees it: plain numbers, no units. |
+| `conversions.rs` | The named factors on the Conversions sheet. |
+| `writer.rs` | `ExportPlan` to `.xlsx`. The only part that touches the file. |
+
+**Fidelity invariant.** Every formula cell is exported either as a value
+with a stated reason, or as an Excel formula that, evaluated over plain
+numbers, equals Unicel's value. The planner checks each formula it is about
+to write and demotes any that disagree, so a translator defect cannot ship
+a wrong formula. Formulas that call a volatile function (`NOW`, `RAND`)
+are written without the check, since there is no fixed value to compare.
+
+Tests: `tests/excel_fidelity.rs` asserts the invariant for hand-built
+workbooks, the example workbooks and every registered function, and that
+the important cases really are formulas. `tests/excel_libreoffice.rs`
+exports, lets LibreOffice recalculate with cached results off, and compares
+every formula cell; it skips with a notice where `soffice` is not installed.
+
 ## Known gaps
 
-Tracked in `docs/DECISIONS.md` under "Open questions": the command layer
-still holds display-conversion and input-parsing rules that belong in `core`,
-and incompatible additions are errors rather than the soft warnings the design
-spec describes.
+Tracked in `docs/DECISIONS.md` under "Open questions".
+
+## Incompatible units fail soft
+
+Adding, subtracting or aggregating values whose units cannot be reconciled
+(`5m + 10s`, `SUM` over metres and seconds, `5m + 3`) is not an error. The
+operation runs on the raw numbers, the result is dimensionless, and a warning
+is raised. `Arithmetic` records the warning in a sink owned by the
+`Evaluator`; the outermost `eval` attaches everything collected to
+`EvalResult.warning`, and `Sheet::recalculate` stores it on the cell
+(`Cell::warning`), which the grid shows as the warning marker and tooltip.
+Comparisons and explicit conversions between different dimensions remain
+errors, because they have no number to fall back on.

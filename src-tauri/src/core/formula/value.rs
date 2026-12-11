@@ -29,6 +29,30 @@ pub enum EvalError {
 
     #[error("Invalid operation: {0}")]
     InvalidOperation(String),
+
+    /// A lookup found nothing, or `NA()` was called (Excel's `#N/A`).
+    #[error("Value not available: {0}")]
+    NotAvailable(String),
+}
+
+impl EvalError {
+    /// The Excel error code this error corresponds to.
+    pub fn excel_code(&self) -> &'static str {
+        match self {
+            EvalError::DivisionByZero => "#DIV/0!",
+            EvalError::CellNotFound(_) => "#REF!",
+            EvalError::NamedRefNotFound(_) | EvalError::FunctionNotImplemented(_) => "#NAME?",
+            EvalError::NotAvailable(_) => "#N/A",
+            EvalError::IncompatibleUnits { .. }
+            | EvalError::UnknownUnit(_)
+            | EvalError::InvalidOperation(_) => "#VALUE!",
+        }
+    }
+
+    /// Whether this is the "not available" error that `IFNA`/`ISNA` test for.
+    pub fn is_not_available(&self) -> bool {
+        matches!(self, EvalError::NotAvailable(_))
+    }
 }
 
 /// Result of evaluating an expression
@@ -107,6 +131,16 @@ impl EvalResult {
     /// Whether the value counts as true in a logical test (non-zero number).
     pub fn is_truthy(&self, operation: &str) -> Result<bool, EvalError> {
         Ok(self.require_number(operation)? != 0.0)
+    }
+
+    /// The value as display text: text as is, a bare number for a
+    /// dimensionless value, and `number unit` otherwise.
+    pub fn to_display_text(&self) -> String {
+        match &self.value {
+            EvalValue::Text(s) => s.clone(),
+            EvalValue::Number(n) if self.unit.is_dimensionless() => n.to_string(),
+            EvalValue::Number(n) => format!("{} {}", n, self.unit),
+        }
     }
 
     /// Build the dimensionless number that represents a boolean (1 or 0).

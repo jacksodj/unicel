@@ -1,9 +1,17 @@
-// Cell input parser for handling inline label definitions
-//
-// Supports two syntaxes:
-// - `label: value` - defines a named range with a literal value (e.g., "tax_rate: 0.15")
-// - `label:= formula` - defines a named range with a formula (e.g., "total:= A1+A2")
+//! Parsing what the user typed into a cell.
+//!
+//! Two steps, both pure:
+//!
+//! 1. [`parse_cell_input`] splits off an inline label definition:
+//!    `label: value` names the cell and gives it a literal value
+//!    (`tax_rate: 0.15`), `label:= formula` names it and gives it a formula
+//!    (`total:= A1+A2`).
+//! 2. [`parse_cell_entry`] decides what the remaining text is: empty, a
+//!    formula, a number with an optional unit, a percentage, a currency
+//!    amount, or text.
 
+use crate::core::cell::Cell;
+use crate::core::units::{parse_unit_lenient, BaseDimension, Unit, UnitLibrary};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -114,6 +122,108 @@ fn is_valid_label(label: &str) -> bool {
 
     // Rest must be alphanumeric or underscore
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// What a cell's typed text means, once any label has been split off.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellEntry {
+    /// Nothing but whitespace.
+    Empty,
+    /// Text starting with `=`, kept as typed.
+    Formula(String),
+    /// A number and its unit (dimensionless when none was typed).
+    Number { value: f64, unit: Unit },
+    /// Anything else, trimmed.
+    Text(String),
+}
+
+impl CellEntry {
+    /// The cell this entry describes.
+    pub fn into_cell(self) -> Cell {
+        match self {
+            CellEntry::Empty => Cell::empty(),
+            CellEntry::Formula(formula) => Cell::with_formula(formula),
+            CellEntry::Number { value, unit } => Cell::new(value, unit),
+            CellEntry::Text(text) => Cell::with_text(text),
+        }
+    }
+}
+
+/// Currency codes accepted before the amount (`USD 100`).
+const CURRENCY_PREFIXES: [&str; 3] = ["USD", "EUR", "GBP"];
+
+/// Decide what typed text is.
+///
+/// - `=...` is a formula (the `=` must be the first character).
+/// - Empty or whitespace-only text is empty.
+/// - `15%` or `15 %` is the number 0.15 in the unit `%`.
+/// - `$15` is 15 `$`; `USD 100`, `EUR 50.5` and `GBP 3` are amounts in that
+///   currency (the code, one space, then the number).
+/// - A number, then optionally whitespace and a unit (`100`, `-2.5`, `1e3`,
+///   `100 m`, `15 $/ft`, `5 kg*m/s^2`). The unit is read with
+///   [`parse_unit_lenient`], so unknown symbols become custom units
+///   (`5 apples`).
+/// - Anything else is text, including a number written against its unit
+///   (`100m`) and numbers with thousands separators (`1,000`).
+pub fn parse_cell_entry(input: &str, library: &UnitLibrary) -> CellEntry {
+    if input.starts_with('=') {
+        return CellEntry::Formula(input.to_string());
+    }
+
+    let input = input.trim();
+    if input.is_empty() {
+        return CellEntry::Empty;
+    }
+
+    if let Some(value) = parse_percentage(input) {
+        return CellEntry::Number {
+            value,
+            unit: Unit::simple("%", BaseDimension::Custom("%".to_string())),
+        };
+    }
+
+    if let Some((currency, value)) = parse_currency_first(input) {
+        return CellEntry::Number {
+            value,
+            unit: parse_unit_lenient(currency, library),
+        };
+    }
+
+    let mut parts = input.split_whitespace();
+    let Some(first) = parts.next() else {
+        return CellEntry::Empty;
+    };
+    match first.parse::<f64>() {
+        Ok(value) => {
+            let unit_text = parts.collect::<Vec<_>>().join(" ");
+            let unit = if unit_text.is_empty() {
+                Unit::dimensionless()
+            } else {
+                parse_unit_lenient(&unit_text, library)
+            };
+            CellEntry::Number { value, unit }
+        }
+        Err(_) => CellEntry::Text(input.to_string()),
+    }
+}
+
+/// `15%` or `15 %` as the fraction 0.15.
+fn parse_percentage(input: &str) -> Option<f64> {
+    let number = input.strip_suffix('%')?.trim();
+    number.parse::<f64>().ok().map(|value| value / 100.0)
+}
+
+/// Currency-first amounts: `$15`, `USD 100`, `EUR 50.5`, `GBP 3`.
+fn parse_currency_first(input: &str) -> Option<(&str, f64)> {
+    if let Some(number) = input.strip_prefix('$') {
+        if let Ok(value) = number.parse::<f64>() {
+            return Some(("$", value));
+        }
+    }
+    CURRENCY_PREFIXES.iter().find_map(|code| {
+        let number = input.strip_prefix(code)?.strip_prefix(' ')?;
+        number.parse::<f64>().ok().map(|value| (*code, value))
+    })
 }
 
 #[cfg(test)]
@@ -252,5 +362,132 @@ mod tests {
             }
             _ => panic!("Expected Labeled"),
         }
+    }
+
+    // ---- parse_cell_entry ----
+
+    fn entry(text: &str) -> CellEntry {
+        parse_cell_entry(text, &UnitLibrary::new())
+    }
+
+    fn number(text: &str) -> (f64, Unit) {
+        match entry(text) {
+            CellEntry::Number { value, unit } => (value, unit),
+            other => panic!("expected a number for {:?}, got {:?}", text, other),
+        }
+    }
+
+    #[test]
+    fn entry_empty() {
+        assert_eq!(entry(""), CellEntry::Empty);
+        assert_eq!(entry("   "), CellEntry::Empty);
+    }
+
+    #[test]
+    fn entry_formula_needs_a_leading_equals() {
+        assert_eq!(entry("=A1+1"), CellEntry::Formula("=A1+1".to_string()));
+        // `=` after whitespace is not a formula here; `parse_cell_input` trims
+        // before this step, so a cell typed " =A1" still becomes a formula.
+        assert_eq!(entry(" =A1"), CellEntry::Text("=A1".to_string()));
+    }
+
+    #[test]
+    fn entry_plain_numbers() {
+        assert_eq!(number("100"), (100.0, Unit::dimensionless()));
+        assert_eq!(number("-5"), (-5.0, Unit::dimensionless()));
+        assert_eq!(number("+5"), (5.0, Unit::dimensionless()));
+        assert_eq!(number("3.5"), (3.5, Unit::dimensionless()));
+        assert_eq!(number("1e3"), (1000.0, Unit::dimensionless()));
+    }
+
+    #[test]
+    fn entry_percentages_are_fractions() {
+        let percent = Unit::simple("%", BaseDimension::Custom("%".to_string()));
+        assert_eq!(number("15%"), (0.15, percent.clone()));
+        assert_eq!(number("15 %"), (0.15, percent.clone()));
+        assert_eq!(number("-2.5%"), (-0.025, percent));
+        assert_eq!(entry("abc%"), CellEntry::Text("abc%".to_string()));
+    }
+
+    #[test]
+    fn entry_currency_prefixes() {
+        let (value, unit) = number("$15");
+        assert_eq!(value, 15.0);
+        assert_eq!(unit, Unit::simple("$", BaseDimension::Currency));
+        assert_eq!(number("$-5").0, -5.0);
+        let (value, unit) = number("USD 100");
+        assert_eq!((value, unit.canonical()), (100.0, "USD"));
+        assert_eq!(number("EUR 50.5").0, 50.5);
+        assert_eq!(number("GBP 3").1.canonical(), "GBP");
+        // Not currency amounts: a sign before `$`, no space after the code,
+        // or a unit after the amount.
+        assert_eq!(entry("-$5"), CellEntry::Text("-$5".to_string()));
+        assert_eq!(entry("USD100"), CellEntry::Text("USD100".to_string()));
+        assert_eq!(entry("$15/ft"), CellEntry::Text("$15/ft".to_string()));
+    }
+
+    #[test]
+    fn entry_number_space_unit() {
+        let (value, unit) = number("100 m");
+        assert_eq!((value, unit.canonical()), (100.0, "m"));
+        assert_eq!(number("100   m").1.canonical(), "m");
+        assert_eq!(
+            number("15 USD").1,
+            Unit::simple("USD", BaseDimension::Currency)
+        );
+        assert_eq!(number("60 miles").1.canonical(), "miles");
+        let (_, rate) = number("15 $/ft");
+        assert_eq!(rate.canonical(), "$/ft");
+        assert!(rate.is_compatible(&Unit::compound(
+            "x",
+            vec![(BaseDimension::Currency, 1)],
+            vec![(BaseDimension::Length, 1)]
+        )));
+    }
+
+    #[test]
+    fn entry_units_use_the_unified_parser() {
+        let library = UnitLibrary::new();
+        for text in ["m^2", "kg*m/s^2", "USD/GB/month", "1/ft^2", "mi/hr^2"] {
+            let (_, unit) = number(&format!("5 {}", text));
+            assert_eq!(
+                unit,
+                crate::core::units::parse_unit(text, &library).unwrap()
+            );
+        }
+        // Whitespace inside a unit is normalised.
+        assert_eq!(number("15 $ / ft").1.canonical(), "$/ft");
+    }
+
+    #[test]
+    fn entry_unknown_units_are_custom() {
+        let (_, unit) = number("5 apples");
+        assert_eq!(
+            unit,
+            Unit::simple("apples", BaseDimension::Custom("apples".to_string()))
+        );
+        assert_eq!(number("5 apples per day").1.canonical(), "apples per day");
+    }
+
+    #[test]
+    fn entry_text() {
+        assert_eq!(entry("abc"), CellEntry::Text("abc".to_string()));
+        assert_eq!(entry("  abc  "), CellEntry::Text("abc".to_string()));
+        // Starts with a digit but is not a number.
+        assert_eq!(entry("12abc"), CellEntry::Text("12abc".to_string()));
+        assert_eq!(entry("12:30"), CellEntry::Text("12:30".to_string()));
+        // A number written against its unit is text, as are thousands separators.
+        assert_eq!(entry("100m"), CellEntry::Text("100m".to_string()));
+        assert_eq!(entry("1,000"), CellEntry::Text("1,000".to_string()));
+    }
+
+    #[test]
+    fn entry_into_cell() {
+        assert!(entry("").into_cell().is_empty());
+        assert_eq!(entry("=A1").into_cell().formula(), Some("=A1"));
+        let cell = entry("5 m").into_cell();
+        assert_eq!(cell.as_number(), Some(5.0));
+        assert_eq!(cell.storage_unit().canonical(), "m");
+        assert_eq!(entry("hi").into_cell().as_text(), Some("hi"));
     }
 }

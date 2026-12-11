@@ -1,5 +1,7 @@
-use unicel_lib::commands::workbook::{parse_cell_input, set_cell_impl, AppState, CellValueData};
+use unicel_lib::commands::workbook::{set_cell_impl, AppState, CellValueData};
+use unicel_lib::core::cell_input::parse_cell_entry;
 use unicel_lib::core::table::CellAddr;
+use unicel_lib::core::units::UnitLibrary;
 
 #[test]
 fn test_percentage_multiplication_bug() {
@@ -16,7 +18,7 @@ fn test_percentage_multiplication_bug() {
     unicel_lib::commands::workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
 
     // Set B2 = 250000 $/yr
-    let b2_cell = parse_cell_input("250000 $/yr").unwrap();
+    let b2_cell = parse_cell_entry("250000 $/yr", &UnitLibrary::new()).into_cell();
     println!(
         "B2 cell: value={:?}, unit canonical={:?}",
         b2_cell.value(),
@@ -30,7 +32,7 @@ fn test_percentage_multiplication_bug() {
     }
 
     // Set C7 = 10%
-    let c7_cell = parse_cell_input("10%").unwrap();
+    let c7_cell = parse_cell_entry("10%", &UnitLibrary::new()).into_cell();
     println!(
         "C7 cell: value={:?}, unit canonical={:?}, unit original={:?}, is_dimensionless={:?}",
         c7_cell.value(),

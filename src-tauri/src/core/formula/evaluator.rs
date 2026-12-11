@@ -4,12 +4,13 @@
 //! formula and evaluating a cell in a sheet is only the [`EvalContext`] that
 //! supplies cell values, and (optionally) the [`FunctionRegistry`] in use.
 
-use super::arithmetic::Arithmetic;
+use super::arithmetic::{Arithmetic, WarningSink};
 use super::ast::Expr;
 use super::context::{CellContent, EvalContext, NoContext};
 use super::functions::FunctionRegistry;
 use crate::core::address::CellAddr;
 use crate::core::units::{parse_unit, UnitLibrary};
+use std::cell::Cell;
 use std::cmp::Ordering;
 
 pub use super::value::{EvalError, EvalResult, EvalValue};
@@ -27,6 +28,10 @@ pub struct Evaluator<'a> {
     library: &'a UnitLibrary,
     context: &'a dyn EvalContext,
     functions: &'a FunctionRegistry,
+    /// Warnings raised by fail-soft operations during the current evaluation.
+    warnings: WarningSink,
+    /// Nesting depth of `eval`, so warnings are attached once, at the top.
+    depth: Cell<usize>,
 }
 
 impl<'a> Evaluator<'a> {
@@ -41,6 +46,8 @@ impl<'a> Evaluator<'a> {
             library,
             context,
             functions: FunctionRegistry::standard(),
+            warnings: WarningSink::default(),
+            depth: Cell::new(0),
         }
     }
 
@@ -60,13 +67,36 @@ impl<'a> Evaluator<'a> {
         self.context
     }
 
-    /// Unit-aware arithmetic bound to this evaluator's library.
-    pub fn arithmetic(&self) -> Arithmetic<'a> {
-        Arithmetic::new(self.library)
+    /// Unit-aware arithmetic bound to this evaluator's library. Warnings it
+    /// raises are attached to the result of the outermost [`Evaluator::eval`].
+    pub fn arithmetic(&self) -> Arithmetic<'_> {
+        Arithmetic::with_warnings(self.library, &self.warnings)
     }
 
     /// Evaluate an expression to a single value.
+    ///
+    /// Fail-soft operations anywhere in the expression (see
+    /// [`Arithmetic`]) surface as [`EvalResult::warning`] on the value
+    /// returned by the outermost call.
     pub fn eval(&self, expr: &Expr) -> Result<EvalResult, EvalError> {
+        let depth = self.depth.get();
+        self.depth.set(depth + 1);
+        let result = self.eval_node(expr);
+        self.depth.set(depth);
+        if depth > 0 {
+            return result;
+        }
+
+        let warnings = std::mem::take(&mut *self.warnings.borrow_mut());
+        result.map(|mut value| {
+            if !warnings.is_empty() {
+                value.warning = Some(warnings.join(" "));
+            }
+            value
+        })
+    }
+
+    fn eval_node(&self, expr: &Expr) -> Result<EvalResult, EvalError> {
         let arithmetic = self.arithmetic();
         match expr {
             Expr::Number(n) => Ok(EvalResult::scalar(*n)),
@@ -93,6 +123,8 @@ impl<'a> Evaluator<'a> {
             Expr::Subtract(l, r) => arithmetic.subtract(&self.eval(l)?, &self.eval(r)?),
             Expr::Multiply(l, r) => arithmetic.multiply(&self.eval(l)?, &self.eval(r)?),
             Expr::Divide(l, r) => arithmetic.divide(&self.eval(l)?, &self.eval(r)?),
+            Expr::Power(l, r) => arithmetic.power(&self.eval(l)?, &self.eval(r)?),
+            Expr::Concat(l, r) => Ok(arithmetic.concat(&self.eval(l)?, &self.eval(r)?)),
             Expr::Negate(e) => arithmetic.negate(&self.eval(e)?),
 
             Expr::GreaterThan(l, r) => self.compare(l, r, |o| o == Some(Ordering::Greater)),
@@ -106,13 +138,15 @@ impl<'a> Evaluator<'a> {
             Expr::Equal(l, r) => self.compare(l, r, |o| o == Some(Ordering::Equal)),
             Expr::NotEqual(l, r) => self.compare(l, r, |o| o != Some(Ordering::Equal)),
 
-            Expr::And(l, r) => Ok(EvalResult::boolean(
-                self.eval(l)?.is_truthy("AND")? & self.eval(r)?.is_truthy("AND")?,
-            )),
-            Expr::Or(l, r) => Ok(EvalResult::boolean(
-                self.eval(l)?.is_truthy("OR")? | self.eval(r)?.is_truthy("OR")?,
-            )),
-            Expr::Not(e) => Ok(EvalResult::boolean(!self.eval(e)?.is_truthy("NOT")?)),
+            // The logical nodes mean exactly what the functions they print as
+            // mean (`AND(l, r)`, ...), so a printed formula keeps its value.
+            Expr::And(l, r) => self
+                .functions
+                .call(self, "AND", &[(**l).clone(), (**r).clone()]),
+            Expr::Or(l, r) => self
+                .functions
+                .call(self, "OR", &[(**l).clone(), (**r).clone()]),
+            Expr::Not(e) => self.functions.call(self, "NOT", &[(**e).clone()]),
 
             Expr::Function { name, args } => self.functions.call(self, name, args),
         }

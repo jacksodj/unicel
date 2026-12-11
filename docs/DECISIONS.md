@@ -87,18 +87,342 @@ tests and library), with no behaviour change.
 build generates this one. Tracking it keeps Linux working trees clean.
 *To reverse:* `git rm --cached` it and add it to `.gitignore`.
 
+## Formula language
+
+### D12. Operators follow Excel's precedence
+
+**Decided.** The grammar gained comparison (`= <> < <= > >=`), concatenation
+(`&`), power (`^`) and postfix percent (`50%`), with Excel's precedence:
+comparison, then `&`, then `+ -`, then `* /`, then `^`, then unary minus.
+As in Excel, `^` is left-associative (`2^3^2` is 64) and unary minus binds
+tighter than `^` (`-2^2` is 4).
+
+### D13. `5m^2` is five square metres
+
+**Decided.** An integer exponent directly after a unit belongs to the unit,
+so `5m^2` is the literal `5 m^2`, not `(5 m)^2 = 25 m^2`. Write `(5m)^2` to
+square the quantity. This matches how a typed cell value `5 m^2` reads.
+
+### D14. Unit literals stop before a reference or a call
+
+**Decided (bug fix).** `=100m/A1` used to fail to parse because the unit
+swallowed `/A`. A unit term joined by `/` or `*` must not be followed by a
+digit or `(`, so `100m/A1` is a division and `2m*SUM(A1:A2)` a product.
+
+### D15. Booleans are the numbers 1 and 0
+
+**Decided for now.** `TRUE`, `FALSE` and comparisons evaluate to
+dimensionless 1 or 0, as the existing `GT`/`AND`/`IF` functions already did.
+A cell holding `=A1>B1` shows `1`, where Excel shows `TRUE`. A separate
+boolean value type would touch the file format and the frontend; see O3.
+
+### D16. Printed formulas parse back to the same tree
+
+**Decided (bug fix).** Inserting or deleting rows and columns rewrites
+formulas by printing the AST. The printer emitted `==`, `!=` and infix
+`AND`/`OR`, none of which the grammar accepts. It now prints `=`, `<>` and
+the `AND(...)`, `OR(...)`, `NOT(...)` functions, and escapes quotes in
+strings. A round-trip test covers it.
+
+### D17. The Excel baseline is 150 functions
+
+**Decided.** `core/formula/functions/baseline.rs` lists the Excel functions
+treated as core: math and trigonometry, aggregates and conditional
+aggregates, descriptive statistics, logical, information, text, lookup,
+time-value-of-money, and date/time. `docs/FUNCTIONS.md` is generated from the
+registry and shows progress against it. Left out on purpose: dynamic-array
+functions (`FILTER`, `SORT`, `UNIQUE`), database functions, engineering and
+cube functions, and anything that needs cross-sheet references.
+
+### D18. Dates are Excel serial day numbers
+
+**Decided for now.** Date functions take and return serial day numbers
+(1900 date system), as Excel does internally. There is no date value type or
+date display format yet, so `=TODAY()` shows a number unless wrapped in
+`TEXT(..., "yyyy-mm-dd")`. Durations that date functions return (`DAYS`,
+`DATEDIF`) carry time units. See O4.
+
+## Unit rules
+
+### D19. Incompatible units fail soft (owner correction)
+
+**Decided by the owner.** I had left the engine returning an
+`IncompatibleUnits` error for `5m + 10s` and logged it as an open question.
+The user guide and the design spec are explicit: Unicel shows a warning,
+still performs the operation, and the result is dimensionless. The engine now
+does that:
+
+- `+` and `-` on incompatible units (including a unit and a plain number)
+  calculate on the raw numbers, return a dimensionless result and a warning.
+- Aggregates that need a common unit (`SUM`, `AVERAGE`, `MIN`, `MAX`,
+  `MEDIAN`, `STDEV`, `VAR` and the new ones built on `align_all`) follow the
+  same rule over a mixed set.
+- The warning is attached to the formula's final result even when the
+  mismatch is nested (`=(5m + 10s) * 2`), stored on the cell, and cleared
+  when the inputs are fixed.
+
+*Judgement calls inside this, for review:* (a) comparisons across dimensions
+(`5m > 10s`) and conversions (`CONVERT`, a `CEILING` significance in another
+dimension) are still errors, since there is no raw-number answer that means
+anything; (b) a warning is not inherited by other cells that reference the
+warned cell, which see an ordinary dimensionless number.
+
+*Changed test:* `test_add_incompatible_units`. *New:*
+`tests/incompatible_units.rs`.
+
+### D22. One unit parser; cell input and display conversion live in core
+
+**Decided.** `commands/workbook.rs` went from 1,680 to 963 lines. Unit
+parsing is in `core::units::parser` (strict for formulas, `CONVERT` and MCP;
+lenient for typed cells, where an unknown symbol becomes a custom unit),
+typed-cell parsing in `core::cell_input`, display conversion in
+`core::conversion`. Tauri command names, signatures and DTOs are unchanged.
+
+The duplicate implementations disagreed in places. The more capable reading
+was kept in each case; these are the visible changes, for review:
+- Formulas, `CONVERT` and MCP now accept exponents and multi-term units
+  (`m^2`, `ft^-1`, `kg*m/s^2`, `USD/GB/month`, `1/ft^2`) and long unit names
+  (`centimeters`, `Fahrenheit`). `=5m^2` evaluates.
+- Everything after the first `/` is denominator: `USD/GB/month` is
+  USD per (GB x month).
+- A typed `15 $ / ft` is stored as `$/ft` (it used to keep the spaces and
+  get meaningless custom dimensions). Typed `kg*m/s^2`, `USD/GB/month` and
+  `1/ft^2` get real dimensions instead of custom ones.
+- Typed bit and token units (`b`, `bits`, `Kbits`, `tok`, `Mtok`) are
+  digital-storage units rather than custom units.
+- Display conversion now works for `kg*m/s^2`, `USD/GB/month`, `ft^2*s`,
+  `GB/$`, `$/GB*hr` and `m/s*s`, which used to show the stored value.
+- With non-default unit preferences, a unit with an exponent before the
+  `/` (`ft^2/s`) now converts every term, so metric time = hr shows
+  `km^2/hr` where it showed `km^2/s`. Default preferences are unchanged.
+
+*Left for later:* `formats/json.rs` still has its own unit-text parser
+(O8); the CGS/MKS defaults sit in the command layer; `UnitLibrary` cannot
+list its units, so MCP keeps a hard-coded list.
+
+## Automated reasoning checks
+
+### D23. Property-based checks, and the bugs they found
+
+**Decided.** Five proptest suites under `src-tauri/tests/prop_*.rs` check the
+core logic against independent oracles and algebraic laws (about two seconds
+in total; `PROPTEST_CASES=N` runs them deeper):
+- *Units:* a hand-kept exponent map checks the dimension of every multiply,
+  divide and power; conversion round trips, path consistency and ordering.
+- *Arithmetic:* the left-unit rule, commutativity, inverses, associativity,
+  the fail-soft rule (D19) and when a formula must or must not warn.
+- *Parser:* print-then-parse returns the same tree and the same value; no
+  input can panic the parser or evaluator; Excel precedence holds.
+- *Sheet:* calculation order respects dependencies; incremental
+  recalculation equals a full rebuild; cycles are rejected without side
+  effects; inserting then deleting a row or column restores the sheet.
+- *Functions:* every registered function, with arguments of every kind and
+  counts inside and outside its arity, returns a value or an error and never
+  panics; a wrong argument count is always an error.
+
+They found nine defects, all fixed with a named regression test:
+1. `1 s / 1 min` stayed as `s/min` instead of cancelling; so did
+   `1km / 300m`. Units of one dimension now cancel across scales.
+2. `(5 ft)^2` gave `25 m^2`; a power now keeps the unit's symbols.
+3. `1 B*m + 1 B*cm` was reported incompatible.
+4. Compound units came out in hash order, so equal units could compare
+   unequal and serialise differently.
+5. **Conversion data was inconsistent** (behaviour change): month was 30.42
+   days by one path and 2,628,000 s by another; GBP to EUR was 1.18 directly
+   but 1.27/1.08 through USD. Now month = 365/12 days, quarter = 365/4 days,
+   and GBP to EUR is derived from the USD rates.
+6. An `OR` node with a text operand errored while the `OR(...)` it prints
+   as did not; logical nodes now evaluate through the registered functions.
+7. A formula rejected as circular still replaced the cell's dependencies,
+   so the cell stopped updating.
+8. Inserting or deleting any row or column blanked the value, unit and
+   warning of every formula cell.
+9. `delete_row`/`delete_column` shifted cells in hash order, so a moved
+   cell could overwrite one not yet moved: data loss.
+
+Also fixed while integrating: a currency left after cancellation
+(`100$/day * 3day`) lost its currency dimension and would not add to `$5`.
+
+## Excel export
+
+### D24. The export is rebuilt around a fidelity invariant
+
+**Decided.** The exporter was a single 1,800-line file that rewrote formula
+text with string matching. It is now `formats/excel/` (translate, plan,
+write; see `docs/ARCHITECTURE.md`). Layout, sheet names, the Conversions
+sheet and `export_to_excel` are unchanged. What changed for users:
+- Unit literals are written as numbers (`5m` was not valid Excel).
+- Unicel-only functions (`GT`, `PERCENT`, `CEIL`, ...) are rewritten as
+  operators or Excel functions, or exported as values; none can produce
+  `#NAME?`.
+- Brackets follow precedence (`=10-(2+3)` used to export as `10-2+3`).
+- Adding, subtracting and comparing compatible units in different scales
+  now carries the conversion factor; so does cancellation across scales.
+- `CONVERT` is translated from the formula tree, temperature included.
+- Named ranges become Excel names.
+- Text joining exports as `&` (it used to be `CONCATENATE`).
+- A formula Excel cannot reproduce is exported as its value, in orange,
+  with the reason on the metadata sheet.
+
+*Judgement calls, for review:*
+- Booleans are exported as `(x)*1` so they show as 1 or 0, as Unicel does.
+- A cell where Unicel shows an error keeps its formula only for `#DIV/0!`
+  and `#N/A`; other errors export as values, because Excel often computes
+  a number where Unicel refuses (text in arithmetic, for example).
+- A TRUE/FALSE argument to a non-logical function, and a lookup whose
+  range would need converting, are exported as values.
+- `ROUNDUP`, `ROUNDDOWN` and other calls whose arguments are in different
+  units are exported as formulas only when the planner can prove the
+  result; otherwise as values.
+
+**Results.** The four example workbooks export 101 of 101 formulas as
+formulas. A workbook written to exercise every case exports 88 formulas and
+9 values. Across all 158 functions with deliberately awkward arguments,
+1,713 of 3,080 calls export as formulas. LibreOffice 24.2, recalculating
+with cached results off, agrees on every formula in the first two sets
+(189 cells) and on all but 21 of the 1,713; those 21 are listed with their
+reasons in `tests/excel_libreoffice.rs` (random numbers, `XLOOKUP` missing
+from LibreOffice, two-digit years, fractional `TIME` arguments, the order
+of tied modes, and rounding noise near 1e-9 in `PPMT`).
+
+*Not verified:* the export has not been opened in Microsoft Excel itself.
+`DATEDIF`, `IRR` and `RATE` are translated but the generic test arguments
+never give them valid input, so they are covered only by their own tests.
+
+### D25. Engine corrections that the export comparison exposed
+
+**Decided.**
+- `COUNT` counted text arguments; it now counts numbers only.
+- `DAYS` dropped the time of day; numbers are now subtracted as they are
+  (`DAYS(3, 2.5)` is half a day), and a date given as text is a whole
+  date, as in Excel.
+- `ISODD` was not treated as a TRUE/FALSE function by the exporter.
+
+## Function library
+
+The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
+function's unit rule is in its catalogue entry. The choices below are where
+Unicel departs from Excel on purpose, or where a judgement was made.
+
+### D20. Unit rules shared by the function families
+
+**Decided.**
+- Functions that keep the nature of their argument keep its unit (`ROUND`,
+  `INT`, `ABS`, `LARGE`, `PERCENTILE`, `MODE`).
+- Functions that only mean something for pure numbers require a
+  dimensionless argument and reject a unit rather than strip it: `EXP`, `LN`,
+  `LOG`, trigonometry, `FACT`, `COMBIN`, `GCD`, `LCM`, `ISEVEN`, `ISODD`,
+  counts, indexes, digit counts, interest rates and period counts. Use
+  `MAGNITUDE(x)` to drop a unit deliberately; `UNIT(x)` returns it as text.
+- Products and quotients combine units: `PRODUCT(2m, 3m)` is `6 m^2`,
+  `SUMPRODUCT` multiplies units pairwise, `SUMSQ` and `VAR.P` square the
+  unit, `SLOPE` is y-unit per x-unit, `SLN(cost, salvage, life)` is money
+  per unit of life.
+- A step or bound is converted to the value's unit (`MOD`, `MROUND`,
+  `FLOOR`/`CEILING` significance, `RANDBETWEEN`, `RANK`'s value,
+  `FORECAST`'s x). A different dimension there is an error, not fail-soft.
+- Criteria and lookups compare after conversion: `SUMIF(A1:A9, ">5m", ...)`
+  matches a cell holding `600 cm`, and `VLOOKUP(1km, ...)` finds `1000 m`. A
+  cell of another dimension does not match and is not an error. A bare
+  number in a criterion (`">5"`) compares against the stored number.
+- Money arguments of the financial functions share the first money
+  argument's unit and the result carries it; `IRR`, `RATE` and `NPER` are
+  dimensionless.
+- `DAYS` and `DATEDIF` return time units (`day`, `month`, `year`), so the
+  result converts.
+- `VALUE("5 m")`, `VALUE("$15")` and `VALUE("15%")` read the unit. `TEXT`
+  formats the number only and drops the unit.
+
+### D21. Departures from Excel in individual functions
+
+**Decided for now; each is easy to change.**
+- Counts, positions and indexes: text functions and `LARGE`/`SMALL`/
+  `QUARTILE` require whole numbers; lookups, `CHOOSE`, date parts and digit
+  counts truncate as Excel does.
+- `ROUNDUP`/`ROUNDDOWN` take an optional digit count (Excel requires it).
+  Rounding ignores binary noise in the last place, so `ROUND(2.675, 2)` is
+  2.68 and `CEILING(0.7, 0.1)` is 0.7.
+- `MOD` takes the divisor's sign, as in Excel; a zero divisor is `#DIV/0!`.
+- Approximate lookups scan linearly rather than by binary search; results
+  agree with Excel on sorted data. `XLOOKUP` binary modes behave like the
+  linear ones and it does not spill a two-dimensional return range.
+- `INDEX` with a row or column of 0 (Excel's whole row/column) is an error.
+  `ROW()` and `COLUMN()` need a reference argument.
+- `<>` criteria are the exact complement of `=`, so `"<>5m"` also selects
+  blanks, text and cells of other dimensions.
+- `SUMIF`/`AVERAGEIF` require the sum range to have the criteria range's
+  shape (Excel anchors at the top-left cell).
+- `DATEDIF(..., "MD")` is never negative (Excel's is documented as buggy).
+  `WEEKDAY` also accepts return types 11 to 17. Date arguments may be ISO
+  text (`"2026-03-01"`).
+- `CHAR`/`CODE` use Unicode code points; they match Excel for ASCII and
+  Latin-1 only. Month and weekday names in `TEXT` are English.
+- `IRR`/`RATE` use Newton's method with a bracketing fallback; with several
+  roots they may pick a different one than Excel.
+- `RAND` is not cryptographic.
+
 ## Open questions
 
 ### O1. Incompatible additions: error or soft warning?
 
-**Open.** The design spec and `AGENTS.md` say `5m + 10s` should still
-calculate, mark the cell with a warning and give a dimensionless result. The
-code returns an error (`IncompatibleUnits`) and existing tests assert that.
-`EvalResult.warning` and `Cell.warning` exist but nothing sets them from
-arithmetic. Left as is until the owner chooses.
+**Resolved by the owner: soft warning.** See D19.
 
 ### O2. Command layer holds domain rules
 
-**Open (planned).** `commands/workbook.rs` contains display conversion, unit
-parsing and cell-input parsing that duplicate or belong in `core`. Planned as
-its own change so the engine refactor stays reviewable.
+**Resolved.** See D22.
+
+### O3. A boolean value type
+
+**Open.** See D15. Adding `Boolean` to `CellValue`/`EvalValue` would let
+cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
+`.usheet` schema and the frontend cell type.
+
+### O4. A date value type
+
+**Open.** See D18. Options: a `date` unit with special arithmetic
+(`date - date = days`), or a number format on the cell as in Excel.
+
+### O5. Two date epochs before 1 March 1900
+
+**Open (to fix).** The date functions count from 1899-12-30, so serials
+below 61 are one day off Excel's, while `TEXT` reproduces Excel's 1900
+system including its fictitious 29 February 1900. They agree from
+1900-03-01 on. One of the two should change.
+
+### O6. Error kind is lost between cells
+
+**Open (to fix).** A cell stores its error as text, so `ISNA`/`IFNA` on a
+reference to a cell holding `#N/A` recognise it by message. `CellValue::Error`
+should carry the error kind.
+
+### O7. Text shown for numbers
+
+**Open.** A number joined to text uses the shortest round-trip form
+(`0.30000000000000004`) where Excel shows 15 significant digits, and a
+percentage reads `0.15 %` rather than `15%`.
+
+### O8. Loose ends in the unit layer
+
+**Open (to fix).**
+- `formats/json.rs` parses unit text with its own table; it should call
+  `parse_unit_lenient`.
+- `UnitLibrary::convert` searches conversion paths in hash-map order, so
+  multi-hop results can differ in the last digits between runs
+  (`mi` to `km` as 1.60934 or 1.609344).
+- `algebra::convert_compound_unit` (used by formula arithmetic) is weaker
+  than `conversion::convert_value` and should delegate to it.
+
+### O9. Found by the property checks, not yet fixed
+
+**Open (to fix).**
+- Token units (`Tok`, `MTok`) share the digital-storage dimension with
+  bytes but have no conversion to them, so `1 Tok + 1 B` is reported as
+  compatible and then fails soft. Tokens should be their own dimension.
+- Structural edits do not recalculate: a formula that referred to a
+  deleted row keeps its old value, and a range that grew over an inserted
+  row shows a stale `COUNTBLANK`. The commands should recalculate after
+  the edit.
+- A reference to a deleted cell is rewritten as the text `"#REF!"`, so
+  `=A1+<deleted>` concatenates instead of giving a reference error.
+- A range is expanded cell by cell (and gets one dependency edge per
+  cell), so a very large range such as `A1:ZZZ9999` is slow.

@@ -141,9 +141,11 @@ fn build_unit_from_dimensions_with_originals(
     // Build compound unit symbol using original symbols where possible
     let symbol = build_unit_symbol_with_originals(&numerator, &denominator, left_unit, right_unit);
 
-    // Convert to Vec format for Dimension::Compound
-    let num_vec: Vec<_> = numerator.into_iter().collect();
-    let den_vec: Vec<_> = denominator.into_iter().collect();
+    // Convert to Vec format for Dimension::Compound, in a fixed order
+    let mut num_vec: Vec<_> = numerator.into_iter().collect();
+    let mut den_vec: Vec<_> = denominator.into_iter().collect();
+    num_vec.sort();
+    den_vec.sort();
 
     if den_vec.is_empty() && num_vec.len() == 1 {
         // Simple unit (possibly with power)
@@ -507,10 +509,19 @@ pub fn cancel_and_convert_units(
 
             // Check if units are compatible (can be converted)
             if library.can_convert(num_symbol, den_symbol) && num_symbol != den_symbol {
-                // Get conversion ratio
-                if let Some((ratio_num, ratio_den)) =
-                    library.get_conversion_ratio(num_symbol, den_symbol)
-                {
+                // Get conversion ratio: exact when the library has a rational
+                // path, otherwise the floating-point factor. A conversion with
+                // an offset (temperature) is not a ratio, so it never cancels.
+                let ratio = library
+                    .get_conversion_ratio(num_symbol, den_symbol)
+                    .map(|(n, d)| (n as f64, d as f64))
+                    .or_else(|| {
+                        (library.convert(0.0, num_symbol, den_symbol) == Some(0.0))
+                            .then(|| library.convert(1.0, num_symbol, den_symbol))
+                            .flatten()
+                            .map(|factor| (factor, 1.0))
+                    });
+                if let Some((ratio_num, ratio_den)) = ratio {
                     let num_power = *numerator.get(num_symbol).unwrap();
                     let den_power = *denominator.get(den_symbol).unwrap();
 
@@ -518,12 +529,9 @@ pub fn cancel_and_convert_units(
                     let cancel_power = num_power.min(den_power);
 
                     if cancel_power > 0 {
-                        // Apply conversion ratio raised to cancel_power
-                        // ratio = (ratio_num / ratio_den)
-                        // ratio^cancel_power = (ratio_num^cancel_power) / (ratio_den^cancel_power)
-                        let ratio_factor = (ratio_num as f64).powi(cancel_power)
-                            / (ratio_den as f64).powi(cancel_power);
-                        conversion_factor *= ratio_factor;
+                        // Apply the conversion ratio raised to cancel_power
+                        conversion_factor *=
+                            ratio_num.powi(cancel_power) / ratio_den.powi(cancel_power);
 
                         // Update powers
                         let new_num_power = num_power - cancel_power;
@@ -600,36 +608,39 @@ pub fn build_unit_from_symbols(
         format!("{}/{}", num_str, den_parts.join("*"))
     };
 
+    // A symbol the library does not define may still have a known dimension
+    // (`$` is a currency); anything else is its own custom dimension. No
+    // symbol is dropped, so the dimension always matches the unit text.
+    let dimension_of = |symbol: &str| {
+        super::symbol_dimension(symbol, library)
+            .unwrap_or_else(|| BaseDimension::Custom(symbol.to_string()))
+    };
+
     // If single simple unit, return as simple
     if denominator.is_empty() && numerator.len() == 1 {
         let (symbol, power) = numerator.iter().next().unwrap();
         if *power == 1 {
-            // Look up dimension from library
-            if let Some(unit) = library.get(symbol) {
-                return unit.clone();
-            }
+            return match library.get(symbol) {
+                Some(unit) => unit.clone(),
+                None => Unit::simple(symbol.clone(), dimension_of(symbol)),
+            };
         }
     }
 
     // Build compound unit with dimensions
-    let mut num_dims = Vec::new();
-    let mut den_dims = Vec::new();
+    let mut num_dims: Vec<(BaseDimension, i32)> = numerator
+        .iter()
+        .map(|(symbol, power)| (dimension_of(symbol), *power))
+        .collect();
+    let mut den_dims: Vec<(BaseDimension, i32)> = denominator
+        .iter()
+        .map(|(symbol, power)| (dimension_of(symbol), *power))
+        .collect();
 
-    for (symbol, power) in numerator {
-        if let Some(unit) = library.get(&symbol) {
-            if let Some(base_dim) = unit.dimension().as_simple() {
-                num_dims.push((base_dim.clone(), power));
-            }
-        }
-    }
-
-    for (symbol, power) in denominator {
-        if let Some(unit) = library.get(&symbol) {
-            if let Some(base_dim) = unit.dimension().as_simple() {
-                den_dims.push((base_dim.clone(), power));
-            }
-        }
-    }
+    // HashMap order is random; sort so equal units compare (and serialise)
+    // equal every time.
+    num_dims.sort();
+    den_dims.sort();
 
     if num_dims.is_empty() && den_dims.is_empty() {
         // Custom or unknown units - return as string unit
@@ -645,6 +656,21 @@ pub fn build_unit_from_symbols(
 /// Transform unit by multiplying all dimension exponents by a factor
 /// Used for SQRT (factor=0.5) and POWER (factor=exponent)
 pub fn transform_unit_exponents(unit: &Unit, factor: f64) -> Unit {
+    // Work on the unit's own symbols when they are all library units, so
+    // `(5 ft)^2` is `25 ft^2`. (Rebuilding from dimensions alone would name
+    // the result in the standard unit, `25 m^2`, without converting.)
+    static LIBRARY: std::sync::OnceLock<UnitLibrary> = std::sync::OnceLock::new();
+    transform_unit_exponents_in(unit, factor, LIBRARY.get_or_init(UnitLibrary::new))
+}
+
+/// [`transform_unit_exponents`] with an explicit library: a unit whose
+/// symbols are all simple library units keeps its symbols (`(5 ft)^2` is
+/// `25 ft^2`); otherwise the result is built from the dimensions.
+pub fn transform_unit_exponents_in(unit: &Unit, factor: f64, library: &UnitLibrary) -> Unit {
+    if let Some(transformed) = transform_unit_symbols(unit, factor, library) {
+        return transformed;
+    }
+
     // Extract dimensions
     let (numerator, denominator) = extract_dimensions(unit);
 
@@ -670,6 +696,39 @@ pub fn transform_unit_exponents(unit: &Unit, factor: f64) -> Unit {
     build_unit_from_dimensions(transformed_numerator, transformed_denominator)
 }
 
+/// Raise every symbol of `unit` to `factor` times its power, keeping the
+/// symbols. `None` when a symbol is not a simple library unit or a power
+/// would not be a whole number.
+fn transform_unit_symbols(unit: &Unit, factor: f64, library: &UnitLibrary) -> Option<Unit> {
+    if unit.is_dimensionless() {
+        return Some(Unit::dimensionless());
+    }
+
+    let (numerator, denominator) = extract_unit_symbols(unit);
+    let mut new_numerator = HashMap::new();
+    let mut new_denominator = HashMap::new();
+    for (symbols, sign) in [(numerator, 1.0), (denominator, -1.0)] {
+        for (symbol, power) in symbols {
+            library.get(&symbol)?.dimension().as_simple()?;
+            let scaled = power as f64 * factor * sign;
+            if scaled.fract() != 0.0 {
+                return None;
+            }
+            let scaled = scaled as i32;
+            if scaled > 0 {
+                *new_numerator.entry(symbol).or_insert(0) += scaled;
+            } else if scaled < 0 {
+                *new_denominator.entry(symbol).or_insert(0) -= scaled;
+            }
+        }
+    }
+    Some(build_unit_from_symbols(
+        new_numerator,
+        new_denominator,
+        library,
+    ))
+}
+
 // Build a unit from dimension maps
 pub fn build_unit_from_dimensions(
     numerator: HashMap<BaseDimension, i32>,
@@ -693,9 +752,11 @@ pub fn build_unit_from_dimensions(
     // Build compound unit symbol
     let symbol = build_unit_symbol(&numerator, &denominator);
 
-    // Convert to Vec format for Dimension::Compound
-    let num_vec: Vec<_> = numerator.into_iter().collect();
-    let den_vec: Vec<_> = denominator.into_iter().collect();
+    // Convert to Vec format for Dimension::Compound, in a fixed order
+    let mut num_vec: Vec<_> = numerator.into_iter().collect();
+    let mut den_vec: Vec<_> = denominator.into_iter().collect();
+    num_vec.sort();
+    den_vec.sort();
 
     if den_vec.is_empty() && num_vec.len() == 1 {
         // Simple unit (possibly with power)
@@ -778,6 +839,39 @@ fn get_standard_symbol(base: &BaseDimension) -> String {
         BaseDimension::DigitalStorage => "B".to_string(),
         BaseDimension::Custom(name) => name.clone(),
     }
+}
+
+/// Convert a value between any two units with the same dimension, symbol by
+/// symbol: each symbol is expressed in the standard unit of its dimension
+/// (`m`, `kg`, `s`, ...), so `B*cm` converts to `B*m` and `ft*m` to `m^2`.
+///
+/// Returns `None` when the dimensions differ, a symbol is not a simple
+/// library unit, or a conversion has an offset (temperature).
+pub fn convert_by_symbols(
+    value: f64,
+    from: &Unit,
+    to: &Unit,
+    library: &UnitLibrary,
+) -> Option<f64> {
+    if !from.is_compatible(to) {
+        return None;
+    }
+    let factor = |unit: &Unit| -> Option<f64> {
+        let (numerator, denominator) = extract_unit_symbols(unit);
+        let mut factor = 1.0;
+        for (symbols, sign) in [(numerator, 1), (denominator, -1)] {
+            for (symbol, power) in symbols {
+                let base = library.get(&symbol)?.dimension().as_simple()?;
+                let standard = get_standard_symbol(base);
+                if library.convert(0.0, &symbol, &standard)? != 0.0 {
+                    return None;
+                }
+                factor *= library.convert(1.0, &symbol, &standard)?.powi(sign * power);
+            }
+        }
+        Some(factor)
+    };
+    Some(value * factor(from)? / factor(to)?)
 }
 
 /// Convert a value between two compound units that share a shape

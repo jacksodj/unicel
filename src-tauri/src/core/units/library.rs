@@ -578,7 +578,7 @@ impl UnitLibrary {
         self.add_conversion("s", "h", ConversionFactor::new(1.0 / 3600.0));
         self.add_conversion("day", "s", ConversionFactor::new(86400.0));
         self.add_conversion("s", "day", ConversionFactor::new(1.0 / 86400.0));
-        self.add_conversion("month", "s", ConversionFactor::new(2_628_000.0)); // 30.42 days average
+        self.add_conversion("month", "s", ConversionFactor::new(2_628_000.0)); // 365/12 days
         self.add_conversion("s", "month", ConversionFactor::new(1.0 / 2_628_000.0));
         self.add_conversion("year", "s", ConversionFactor::new(31_536_000.0)); // 365 days
         self.add_conversion("s", "year", ConversionFactor::new(1.0 / 31_536_000.0));
@@ -602,16 +602,19 @@ impl UnitLibrary {
         self.add_conversion("min", "hr", ConversionFactor::new(1.0 / 60.0));
         self.add_conversion("day", "hr", ConversionFactor::new(24.0));
         self.add_conversion("hr", "day", ConversionFactor::new(1.0 / 24.0));
-        self.add_conversion("month", "day", ConversionFactor::new(30.42));
-        self.add_conversion("day", "month", ConversionFactor::new(1.0 / 30.42));
-        self.add_conversion("month", "hr", ConversionFactor::new(730.0)); // 30.42 * 24
+        // A month is a twelfth of the 365-day year everywhere in this table
+        // (it used to be 30.42 days here but 2,628,000 s above, so the
+        // answer depended on which conversion path was taken).
+        self.add_conversion("month", "day", ConversionFactor::new(365.0 / 12.0));
+        self.add_conversion("day", "month", ConversionFactor::new(12.0 / 365.0));
+        self.add_conversion("month", "hr", ConversionFactor::new(730.0)); // 365/12 * 24
         self.add_conversion("hr", "month", ConversionFactor::new(1.0 / 730.0));
 
         // Quarter conversions (1 quarter = 3 months)
         self.add_conversion("quarter", "month", ConversionFactor::new(3.0));
         self.add_conversion("month", "quarter", ConversionFactor::new(1.0 / 3.0));
-        self.add_conversion("quarter", "day", ConversionFactor::new(91.26)); // 3 * 30.42
-        self.add_conversion("day", "quarter", ConversionFactor::new(1.0 / 91.26));
+        self.add_conversion("quarter", "day", ConversionFactor::new(365.0 / 4.0));
+        self.add_conversion("day", "quarter", ConversionFactor::new(4.0 / 365.0));
 
         self.add_conversion("year", "day", ConversionFactor::new(365.0));
         self.add_conversion("day", "year", ConversionFactor::new(1.0 / 365.0));
@@ -701,8 +704,10 @@ impl UnitLibrary {
         self.add_conversion("USD", "EUR", ConversionFactor::new(1.0 / 1.08));
         self.add_conversion("GBP", "USD", ConversionFactor::new(1.27)); // 1 GBP = 1.27 USD
         self.add_conversion("USD", "GBP", ConversionFactor::new(1.0 / 1.27));
-        self.add_conversion("GBP", "EUR", ConversionFactor::new(1.18)); // 1 GBP = 1.18 EUR
-        self.add_conversion("EUR", "GBP", ConversionFactor::new(1.0 / 1.18));
+        // Cross rate derived from the two USD rates, so GBP -> EUR agrees
+        // with GBP -> USD -> EUR (it was 1.18, 0.35% off).
+        self.add_conversion("GBP", "EUR", ConversionFactor::new(1.27 / 1.08)); // ~1.176 EUR
+        self.add_conversion("EUR", "GBP", ConversionFactor::new(1.08 / 1.27));
     }
 
     // === Digital Storage Units ===

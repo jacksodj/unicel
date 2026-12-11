@@ -1,10 +1,13 @@
+mod excel_support;
+
+use excel_support::{assert_fidelity, cell, number};
 use std::env;
 use std::fs;
 use unicel_lib::core::cell::Cell;
 use unicel_lib::core::table::CellAddr;
 use unicel_lib::core::units::{BaseDimension, Unit};
 use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::export_to_excel;
+use unicel_lib::formats::excel::{export_to_excel, plan_export};
 
 /// Test that Excel export correctly captures conversion-aware arithmetic results
 ///
@@ -14,8 +17,8 @@ use unicel_lib::formats::excel::export_to_excel;
 /// - 100 GB × 15 $/GB should export as 1,500 $
 /// - 100 MB × 15 $/GB should export as 1.46484375 $ (with 1/1024 MB→GB conversion)
 ///
-/// However, all three currently show "1500" in Excel because the formulas are exported
-/// without evaluating the unit conversions first.
+/// The export keeps them as formulas: the storage-unit scale is a named
+/// factor on the Conversions sheet, so Excel recalculates to the same values.
 #[test]
 fn test_excel_export_conversion_arithmetic() {
     // Create a workbook with conversion-aware arithmetic
@@ -130,8 +133,29 @@ fn test_excel_export_conversion_arithmetic() {
         "C2: 100 MB * 15 $/GB should be 1.46484375 $ (with 1/1024 MB→GB conversion)"
     );
 
+    // The plan: every product is a formula carrying the scale factor, and
+    // recalculated with plain numbers it gives Unicel's value.
+    let plan = plan_export(&workbook);
+    let tally = assert_fidelity(&plan);
+    assert_eq!(tally.formulas, 6, "{tally:?}");
+    assert_eq!(tally.values, 0, "{tally:?}");
+    let a2 = cell(&plan, 0, "A2").excel_formula().unwrap().to_string();
+    assert!(a2.starts_with("A1*G2*"), "A2 exported as ={a2}");
+    assert_eq!(cell(&plan, 0, "B2").excel_formula(), Some("C1*G2"));
+    assert!(cell(&plan, 0, "C2")
+        .excel_formula()
+        .unwrap()
+        .starts_with("E1*G2*"));
+    assert_eq!(number(&plan, 0, "A2"), 1_536_000.0);
+    assert_eq!(number(&plan, 0, "B2"), 1_500.0);
+    assert_eq!(number(&plan, 0, "C2"), 1.46484375);
+    assert!(!plan.conversions.is_empty());
+
     // Export to Excel
-    let temp_file = env::temp_dir().join("test_conversion_arithmetic.xlsx");
+    let temp_file = env::temp_dir().join(format!(
+        "test_conversion_arithmetic_{}.xlsx",
+        std::process::id()
+    ));
     export_to_excel(&workbook, temp_file.to_str().unwrap()).expect("Export failed");
 
     // Verify the file was created
@@ -139,10 +163,6 @@ fn test_excel_export_conversion_arithmetic() {
         fs::metadata(&temp_file).is_ok(),
         "Excel file should be created"
     );
-
-    println!("\n✓ Excel file created at: {}", temp_file.display());
-    println!("✓ Formulas were correctly evaluated before export");
-    println!("✓ Excel export should now contain the correct calculated values");
 
     // Clean up (comment out to keep the file for inspection)
     fs::remove_file(&temp_file).ok();
@@ -189,22 +209,36 @@ fn test_conversion_arithmetic_values_in_unicel() {
         .set(CellAddr::new("C", 3), Cell::with_formula("=C1*A2"))
         .unwrap();
 
-    // NOTE: This test will likely fail until we implement formula evaluation in the workbook
-    // For now, we're just documenting the expected behavior
+    sheet
+        .recalculate(&[
+            CellAddr::new("A", 3),
+            CellAddr::new("B", 3),
+            CellAddr::new("C", 3),
+        ])
+        .unwrap();
 
-    // Get the cells and check their computed values
     let a3 = sheet.get(&CellAddr::new("A", 3)).unwrap();
     let b3 = sheet.get(&CellAddr::new("B", 3)).unwrap();
     let c3 = sheet.get(&CellAddr::new("C", 3)).unwrap();
+    assert_eq!(
+        a3.as_number(),
+        Some(1_536_000.0),
+        "100 TB * 15 $/GB should be 1,536,000"
+    );
+    assert_eq!(
+        b3.as_number(),
+        Some(1_500.0),
+        "100 GB * 15 $/GB should be 1,500"
+    );
+    assert_eq!(
+        c3.as_number(),
+        Some(1.46484375),
+        "100 MB * 15 $/GB should be ~1.465"
+    );
 
-    // Print the actual values (for debugging)
-    println!("A3 value: {:?}", a3.as_number());
-    println!("B3 value: {:?}", b3.as_number());
-    println!("C3 value: {:?}", c3.as_number());
-
-    // These assertions document the expected behavior
-    // Uncomment when formula evaluation is working:
-    // assert_eq!(a3.as_number(), Some(1_536_000.0), "100 TB * 15 $/GB should be 1,536,000");
-    // assert_eq!(b3.as_number(), Some(1_500.0), "100 GB * 15 $/GB should be 1,500");
-    // assert_eq!(c3.as_number(), Some(1.46484375), "100 MB * 15 $/GB should be ~1.465");
+    // And the export reproduces them.
+    let plan = plan_export(&workbook);
+    assert_fidelity(&plan);
+    assert_eq!(number(&plan, 0, "A3"), 1_536_000.0);
+    assert_eq!(number(&plan, 0, "C3"), 1.46484375);
 }

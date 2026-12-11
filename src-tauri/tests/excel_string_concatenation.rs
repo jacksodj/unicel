@@ -1,10 +1,13 @@
+mod excel_support;
+
+use excel_support::{assert_fidelity, cell, formula_of, recalculate};
 use std::env;
 use std::fs;
 use unicel_lib::core::cell::Cell;
 use unicel_lib::core::table::CellAddr;
 use unicel_lib::core::units::Unit;
 use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::export_to_excel;
+use unicel_lib::formats::excel::{export_to_excel, plan_export, ExportValue};
 
 #[test]
 fn test_excel_export_string_concatenation() {
@@ -64,8 +67,27 @@ fn test_excel_export_string_concatenation() {
         )
         .unwrap();
 
+    // Text joined with + becomes Excel's & (not CONCATENATE, and never +,
+    // which Excel would reject with #VALUE!); numbers still add.
+    recalculate(&mut workbook);
+    let plan = plan_export(&workbook);
+    let tally = assert_fidelity(&plan);
+    assert_eq!(tally.values, 0, "{tally:?}");
+    assert_eq!(formula_of(&plan, 0, "A1"), r#""Hello"&" world""#);
+    assert_eq!(formula_of(&plan, 0, "A2"), r#""Count: "&C2"#);
+    assert_eq!(formula_of(&plan, 0, "A3"), r#""Total: "&C3&" items""#);
+    assert_eq!(formula_of(&plan, 0, "A4"), "C4+E4");
+    assert_eq!(
+        cell(&plan, 0, "A3").value,
+        ExportValue::Text("Total: 100 items".into())
+    );
+    assert_eq!(cell(&plan, 0, "A4").value, ExportValue::Number(30.0));
+
     // Export to Excel
-    let temp_file = env::temp_dir().join("test_string_concatenation.xlsx");
+    let temp_file = env::temp_dir().join(format!(
+        "test_string_concatenation_{}.xlsx",
+        std::process::id()
+    ));
     export_to_excel(&workbook, temp_file.to_str().unwrap()).expect("Export failed");
 
     // Verify the file was created
@@ -121,8 +143,24 @@ fn test_excel_export_mixed_concatenation() {
         )
         .unwrap();
 
+    recalculate(&mut workbook);
+    let plan = plan_export(&workbook);
+    let tally = assert_fidelity(&plan);
+    assert_eq!(tally.values, 0, "{tally:?}");
+    assert_eq!(formula_of(&plan, 0, "A1"), r#""Result: "&C1"#);
+    // Unicel shows the number with its unit, so the export appends it.
+    assert_eq!(formula_of(&plan, 0, "A2"), r#"C2&" m"&" meters""#);
+    assert_eq!(
+        cell(&plan, 0, "A2").value,
+        ExportValue::Text("100 m meters".into())
+    );
+    assert_eq!(formula_of(&plan, 0, "A3"), r#""The"&" "&"answer""#);
+
     // Export to Excel
-    let temp_file = env::temp_dir().join("test_mixed_concatenation.xlsx");
+    let temp_file = env::temp_dir().join(format!(
+        "test_mixed_concatenation_{}.xlsx",
+        std::process::id()
+    ));
     export_to_excel(&workbook, temp_file.to_str().unwrap()).expect("Export failed");
 
     // Verify the file was created

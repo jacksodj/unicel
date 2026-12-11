@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 617c902de0e408e820da264a332313a4c73443035c49566de4d137ef152080e1 # shrinks to ast = Or(Boolean(true), CellRef { col: "C", row: 1 })
+cc daf0c920a6544f2a602786206d865909807a7ce83625de49fd954384c65e389a # shrinks to ast = Multiply(NumberWithUnit { value: 10.125, unit: "B" }, CellRef { col: "B", row: 3 })

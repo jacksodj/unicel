@@ -290,10 +290,13 @@ fn test_incompatible_unit_operations() {
 
     let result = sheet.get(&CellAddr::new("A", 3)).unwrap();
 
-    // Should either error or warn
+    // Fail soft: the sum of the raw numbers, dimensionless, with a warning.
+    assert!(!result.is_error());
+    assert_eq!(result.as_number(), Some(15.0));
+    assert!(result.storage_unit().is_dimensionless());
     assert!(
-        result.is_error() || result.has_warning(),
-        "Incompatible units should produce error or warning"
+        result.has_warning(),
+        "Incompatible units should produce a warning"
     );
 }
 

@@ -14,7 +14,10 @@ mod library;
 mod parser;
 
 pub use library::{ConversionFactor, UnitLibrary};
-pub use parser::{parse_unit, ParseError};
+pub use parser::{
+    parse_unit, parse_unit_lenient, parse_unit_with_mode, symbol_dimension, ParseError, ParseMode,
+    TermOp, UnitTerm, UnitTerms,
+};
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

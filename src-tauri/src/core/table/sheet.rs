@@ -169,21 +169,26 @@ impl Sheet {
         formula: &str,
         named_range_mapping: Option<&HashMap<String, CellAddr>>,
     ) -> Result<(), SheetError> {
-        // Clear existing dependencies
-        self.dependencies.remove_dependencies(addr);
-
         // Parse formula and extract cell references
         let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
 
         let deps = extract_cell_refs(&expr, named_range_mapping);
 
-        // Add new dependencies
+        // Replace the existing dependencies, remembering them in case the
+        // new formula is rejected
+        let previous = self.dependencies.get_dependencies(addr);
+        self.dependencies.remove_dependencies(addr);
         for dep in deps {
             self.dependencies.add_dependency(addr.clone(), dep);
         }
 
-        // Check for circular references
+        // Check for circular references. A rejected formula leaves the
+        // graph as it was, so the cell's current formula keeps updating.
         if self.dependencies.has_circular_reference(addr) {
+            self.dependencies.remove_dependencies(addr);
+            for dep in previous {
+                self.dependencies.add_dependency(addr.clone(), dep);
+            }
             return Err(SheetError::CircularReference(addr.to_string()));
         }
 
@@ -201,19 +206,47 @@ impl Sheet {
         formula: &str,
         named_refs: Option<&HashMap<String, (f64, Unit)>>,
     ) -> Result<(CellValue, Unit), SheetError> {
-        let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
-
-        let context = SheetContext {
-            sheet: self,
-            named_refs,
-        };
-        let result = Evaluator::with_context(&self.library, &context).eval(&expr)?;
-
+        let result = self.evaluate_expr(formula, named_refs)?;
         let cell_value = match result.value {
             EvalValue::Number(n) => CellValue::Number(n),
             EvalValue::Text(s) => CellValue::Text(s),
         };
         Ok((cell_value, result.unit))
+    }
+
+    /// Evaluate a formula and keep the whole result, including the warning
+    /// a fail-soft operation (such as adding incompatible units) raised.
+    pub fn evaluate_formula_result(
+        &self,
+        formula: &str,
+        named_refs: Option<&HashMap<String, (f64, Unit)>>,
+    ) -> Result<EvalResult, SheetError> {
+        self.evaluate_expr(formula, named_refs)
+    }
+
+    /// Evaluate an already parsed expression against this sheet, exactly as
+    /// a formula cell holding it would be evaluated. Tools that need the
+    /// engine's verdict on part of a formula (the Excel exporter asks for
+    /// the unit of each operand) use this.
+    pub fn evaluate_expr_result(
+        &self,
+        expr: &Expr,
+        named_refs: Option<&HashMap<String, (f64, Unit)>>,
+    ) -> Result<EvalResult, EvalError> {
+        let context = SheetContext {
+            sheet: self,
+            named_refs,
+        };
+        Evaluator::with_context(&self.library, &context).eval(expr)
+    }
+
+    fn evaluate_expr(
+        &self,
+        formula: &str,
+        named_refs: Option<&HashMap<String, (f64, Unit)>>,
+    ) -> Result<EvalResult, SheetError> {
+        let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
+        Ok(self.evaluate_expr_result(&expr, named_refs)?)
     }
 
     /// Recalculate cells that depend on changed cells
@@ -232,15 +265,20 @@ impl Sheet {
         for addr in order {
             if let Some(cell) = self.cells.get(&addr).cloned() {
                 if let Some(formula) = cell.formula() {
-                    match self.evaluate_formula_with_named_refs(formula, named_refs) {
-                        Ok((value, unit)) => {
+                    match self.evaluate_formula_result(formula, named_refs) {
+                        Ok(result) => {
                             let mut updated_cell = cell;
-                            updated_cell.set_value(value);
-                            updated_cell.set_storage_unit(unit);
+                            updated_cell.set_value(match result.value {
+                                EvalValue::Number(n) => CellValue::Number(n),
+                                EvalValue::Text(s) => CellValue::Text(s),
+                            });
+                            updated_cell.set_storage_unit(result.unit);
+                            updated_cell.set_warning(result.warning);
                             self.cells.insert(addr, updated_cell);
                         }
                         Err(e) => {
                             let mut updated_cell = cell;
+                            updated_cell.set_warning(None);
                             updated_cell.set_value(CellValue::Error(e.to_string()));
                             self.cells.insert(addr, updated_cell);
                         }
@@ -415,13 +453,15 @@ impl Sheet {
             self.cells.remove(&addr);
         }
 
-        // Step 2: Shift all cells after target column to the left
-        let cells_to_shift: Vec<(CellAddr, Cell)> = self
+        // Step 2: Shift all cells after target column to the left, nearest
+        // first (in any other order a moved cell overwrites one not yet moved)
+        let mut cells_to_shift: Vec<(CellAddr, Cell)> = self
             .cells
             .iter()
             .filter(|(addr, _)| col_letter_to_num(&addr.col).unwrap_or(0) > target_col_num)
             .map(|(addr, cell)| (addr.clone(), cell.clone()))
             .collect();
+        cells_to_shift.sort_by_key(|entry| col_letter_to_num(&entry.0.col).unwrap_or(0));
 
         for (old_addr, cell) in cells_to_shift {
             let old_col_num = col_letter_to_num(&old_addr.col)?;
@@ -435,12 +475,13 @@ impl Sheet {
         // Step 3: Shift column widths
         self.column_widths.remove(col);
 
-        let widths_to_shift: Vec<(String, f64)> = self
+        let mut widths_to_shift: Vec<(String, f64)> = self
             .column_widths
             .iter()
             .filter(|(col_str, _)| col_letter_to_num(col_str).unwrap_or(0) > target_col_num)
             .map(|(col_str, width)| (col_str.clone(), *width))
             .collect();
+        widths_to_shift.sort_by_key(|entry| col_letter_to_num(&entry.0).unwrap_or(0));
 
         for (old_col, width) in widths_to_shift {
             let old_col_num = col_letter_to_num(&old_col)?;
@@ -472,13 +513,15 @@ impl Sheet {
             self.cells.remove(&addr);
         }
 
-        // Step 2: Shift all cells after target row up
-        let cells_to_shift: Vec<(CellAddr, Cell)> = self
+        // Step 2: Shift all cells after target row up, nearest first (in any
+        // other order a moved cell overwrites one not yet moved)
+        let mut cells_to_shift: Vec<(CellAddr, Cell)> = self
             .cells
             .iter()
             .filter(|(addr, _)| addr.row > target_row)
             .map(|(addr, cell)| (addr.clone(), cell.clone()))
             .collect();
+        cells_to_shift.sort_by_key(|entry| entry.0.row);
 
         for (old_addr, cell) in cells_to_shift {
             let new_addr = CellAddr::new(&old_addr.col, old_addr.row - 1);
@@ -489,12 +532,13 @@ impl Sheet {
         // Step 3: Shift row heights
         self.row_heights.remove(&target_row);
 
-        let heights_to_shift: Vec<(usize, f64)> = self
+        let mut heights_to_shift: Vec<(usize, f64)> = self
             .row_heights
             .iter()
             .filter(|(row, _)| **row > target_row)
             .map(|(row, height)| (*row, *height))
             .collect();
+        heights_to_shift.sort_by_key(|entry| entry.0);
 
         for (old_row, height) in heights_to_shift {
             self.row_heights.remove(&old_row);
@@ -530,9 +574,7 @@ impl Sheet {
                 let updated_expr = shift_expr_columns(&expr, from_col, offset);
                 let updated_formula = format!("={}", updated_expr);
 
-                if let Some(cell) = self.cells.get_mut(&addr) {
-                    *cell = Cell::with_formula(updated_formula);
-                }
+                self.replace_formula(&addr, updated_formula);
             }
         }
 
@@ -559,9 +601,7 @@ impl Sheet {
                 let updated_expr = shift_expr_rows(&expr, from_row, offset);
                 let updated_formula = format!("={}", updated_expr);
 
-                if let Some(cell) = self.cells.get_mut(&addr) {
-                    *cell = Cell::with_formula(updated_formula);
-                }
+                self.replace_formula(&addr, updated_formula);
             }
         }
 
@@ -584,9 +624,7 @@ impl Sheet {
                 let updated_expr = delete_column_in_expr(&expr, deleted_col);
                 let updated_formula = format!("={}", updated_expr);
 
-                if let Some(cell) = self.cells.get_mut(&addr) {
-                    *cell = Cell::with_formula(updated_formula);
-                }
+                self.replace_formula(&addr, updated_formula);
             }
         }
 
@@ -609,13 +647,30 @@ impl Sheet {
                 let updated_expr = delete_row_in_expr(&expr, deleted_row);
                 let updated_formula = format!("={}", updated_expr);
 
-                if let Some(cell) = self.cells.get_mut(&addr) {
-                    *cell = Cell::with_formula(updated_formula);
-                }
+                self.replace_formula(&addr, updated_formula);
             }
         }
 
         Ok(())
+    }
+
+    /// Give a cell new formula text, keeping its value, units and warning.
+    ///
+    /// A moved reference still reads the same cell, so the value stays
+    /// right. (It used to be reset to empty, blanking every formula in the
+    /// sheet on any row or column edit, since nothing here recalculates:
+    /// that needs the workbook's named references.)
+    fn replace_formula(&mut self, addr: &CellAddr, formula: String) {
+        if let Some(cell) = self.cells.get_mut(addr) {
+            let mut updated = Cell::with_formula(formula);
+            updated.set_value(cell.value().clone());
+            updated.set_storage_unit(cell.storage_unit().clone());
+            if cell.display_unit() != cell.storage_unit() {
+                updated.set_display_unit(Some(cell.display_unit().clone()));
+            }
+            updated.set_warning(cell.warning().map(str::to_string));
+            *cell = updated;
+        }
     }
 
     /// Rebuild dependency graph from all formulas
@@ -665,20 +720,18 @@ fn extract_cell_refs_recursive(
     refs: &mut HashSet<CellAddr>,
     named_range_mapping: Option<&HashMap<String, CellAddr>>,
 ) {
-    match expr {
+    expr.walk(&mut |node| match node {
         Expr::CellRef { col, row } => {
             refs.insert(CellAddr::new(col.clone(), *row));
         }
         Expr::NamedRef { name } => {
-            // Resolve named reference to cell address
-            if let Some(mapping) = named_range_mapping {
-                if let Some(addr) = mapping.get(name) {
-                    refs.insert(addr.clone());
-                }
+            if let Some(addr) = named_range_mapping.and_then(|mapping| mapping.get(name)) {
+                refs.insert(addr.clone());
             }
         }
         Expr::Range { start, end } => {
-            // A range depends on every cell inside it, not just its corners.
+            // A range depends on every cell inside it, not just its corners
+            // (the corners themselves are visited as children).
             if let (Expr::CellRef { col: c1, row: r1 }, Expr::CellRef { col: c2, row: r2 }) =
                 (start.as_ref(), end.as_ref())
             {
@@ -688,37 +741,11 @@ fn extract_cell_refs_recursive(
                 );
                 if let Ok(range) = CellRange::new(&corners.0, &corners.1) {
                     refs.extend(range.addresses());
-                    return;
                 }
-            }
-            extract_cell_refs_recursive(start, refs, named_range_mapping);
-            extract_cell_refs_recursive(end, refs, named_range_mapping);
-        }
-        Expr::Add(l, r)
-        | Expr::Subtract(l, r)
-        | Expr::Multiply(l, r)
-        | Expr::Divide(l, r)
-        | Expr::GreaterThan(l, r)
-        | Expr::LessThan(l, r)
-        | Expr::GreaterOrEqual(l, r)
-        | Expr::LessOrEqual(l, r)
-        | Expr::Equal(l, r)
-        | Expr::NotEqual(l, r)
-        | Expr::And(l, r)
-        | Expr::Or(l, r) => {
-            extract_cell_refs_recursive(l, refs, named_range_mapping);
-            extract_cell_refs_recursive(r, refs, named_range_mapping);
-        }
-        Expr::Negate(e) | Expr::Not(e) => {
-            extract_cell_refs_recursive(e, refs, named_range_mapping);
-        }
-        Expr::Function { args, .. } => {
-            for arg in args {
-                extract_cell_refs_recursive(arg, refs, named_range_mapping);
             }
         }
         _ => {}
-    }
+    });
 }
 
 /// Read-only view of a sheet (plus workbook-level names) for the evaluator.

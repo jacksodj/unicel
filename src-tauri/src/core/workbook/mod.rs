@@ -319,6 +319,26 @@ impl Workbook {
             .map(|(name, _)| name.clone())
     }
 
+    /// Recalculate every formula cell of the active sheet, with the
+    /// workbook's named ranges in scope.
+    ///
+    /// Used after anything that can change many results at once: loading a
+    /// file, switching sheets, inserting or deleting rows and columns.
+    pub fn recalculate_active_sheet(&mut self) -> Result<(), crate::core::table::SheetError> {
+        let sheet = self.active_sheet();
+        let formulas: Vec<CellAddr> = sheet
+            .cell_addresses()
+            .into_iter()
+            .filter(|addr| sheet.get(addr).is_some_and(|cell| cell.formula().is_some()))
+            .collect();
+        if formulas.is_empty() {
+            return Ok(());
+        }
+        let named_refs = self.resolve_named_ranges();
+        self.active_sheet_mut()
+            .recalculate_with_named_refs(&formulas, Some(&named_refs))
+    }
+
     /// Resolve all named ranges to their current values
     /// Returns a HashMap mapping name to (value, unit)
     pub fn resolve_named_ranges(&self) -> HashMap<String, (f64, crate::core::units::Unit)> {

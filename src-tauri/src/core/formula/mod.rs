@@ -22,7 +22,7 @@ pub mod value;
 
 pub use arithmetic::Arithmetic;
 pub use ast::Expr;
-pub use context::{CellContent, EvalContext, NoContext};
+pub use context::{CellContent, EvalContext, Grid, NoContext};
 pub use evaluator::Evaluator;
 pub use functions::{
     Arity, CallScope, Category, ExcelExport, FormulaFunction, FunctionRegistry, FunctionSpec,

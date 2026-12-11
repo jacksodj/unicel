@@ -46,6 +46,12 @@ pub enum Expr {
     /// Division
     Divide(Box<Expr>, Box<Expr>),
 
+    /// Exponentiation (`base ^ exponent`)
+    Power(Box<Expr>, Box<Expr>),
+
+    /// Text concatenation (`left & right`)
+    Concat(Box<Expr>, Box<Expr>),
+
     /// Unary negation
     Negate(Box<Expr>),
 
@@ -132,6 +138,16 @@ impl Expr {
         Self::Divide(Box::new(left), Box::new(right))
     }
 
+    /// Create an exponentiation
+    pub fn new_power(base: Expr, exponent: Expr) -> Self {
+        Self::Power(Box::new(base), Box::new(exponent))
+    }
+
+    /// Create a text concatenation
+    pub fn new_concat(left: Expr, right: Expr) -> Self {
+        Self::Concat(Box::new(left), Box::new(right))
+    }
+
     /// Create a negation
     pub fn negate(expr: Expr) -> Self {
         Self::Negate(Box::new(expr))
@@ -196,20 +212,213 @@ impl Expr {
     }
 }
 
+impl Expr {
+    /// The direct sub-expressions of this node, in source order.
+    pub fn children(&self) -> Vec<&Expr> {
+        match self {
+            Expr::Number(_)
+            | Expr::NumberWithUnit { .. }
+            | Expr::String(_)
+            | Expr::CellRef { .. }
+            | Expr::NamedRef { .. }
+            | Expr::Boolean(_) => Vec::new(),
+            Expr::Range { start, end } => vec![start, end],
+            Expr::Add(l, r)
+            | Expr::Subtract(l, r)
+            | Expr::Multiply(l, r)
+            | Expr::Divide(l, r)
+            | Expr::Power(l, r)
+            | Expr::Concat(l, r)
+            | Expr::GreaterThan(l, r)
+            | Expr::LessThan(l, r)
+            | Expr::GreaterOrEqual(l, r)
+            | Expr::LessOrEqual(l, r)
+            | Expr::Equal(l, r)
+            | Expr::NotEqual(l, r)
+            | Expr::And(l, r)
+            | Expr::Or(l, r) => vec![l, r],
+            Expr::Negate(e) | Expr::Not(e) => vec![e],
+            Expr::Function { args, .. } => args.iter().collect(),
+        }
+    }
+
+    /// Rebuild this node with each direct sub-expression replaced by
+    /// `f(child)`. Leaves are returned unchanged.
+    pub fn map_children(&self, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {
+        let mut pair = |l: &Expr, r: &Expr| (Box::new(f(l)), Box::new(f(r)));
+        match self {
+            Expr::Number(_)
+            | Expr::NumberWithUnit { .. }
+            | Expr::String(_)
+            | Expr::CellRef { .. }
+            | Expr::NamedRef { .. }
+            | Expr::Boolean(_) => self.clone(),
+            Expr::Range { start, end } => {
+                let (start, end) = pair(start, end);
+                Expr::Range { start, end }
+            }
+            Expr::Add(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Add(l, r)
+            }
+            Expr::Subtract(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Subtract(l, r)
+            }
+            Expr::Multiply(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Multiply(l, r)
+            }
+            Expr::Divide(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Divide(l, r)
+            }
+            Expr::Power(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Power(l, r)
+            }
+            Expr::Concat(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Concat(l, r)
+            }
+            Expr::GreaterThan(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::GreaterThan(l, r)
+            }
+            Expr::LessThan(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::LessThan(l, r)
+            }
+            Expr::GreaterOrEqual(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::GreaterOrEqual(l, r)
+            }
+            Expr::LessOrEqual(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::LessOrEqual(l, r)
+            }
+            Expr::Equal(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Equal(l, r)
+            }
+            Expr::NotEqual(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::NotEqual(l, r)
+            }
+            Expr::And(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::And(l, r)
+            }
+            Expr::Or(l, r) => {
+                let (l, r) = pair(l, r);
+                Expr::Or(l, r)
+            }
+            Expr::Negate(e) => Expr::Negate(Box::new(f(e))),
+            Expr::Not(e) => Expr::Not(Box::new(f(e))),
+            Expr::Function { name, args } => Expr::Function {
+                name: name.clone(),
+                args: args.iter().map(f).collect(),
+            },
+        }
+    }
+
+    /// Rebuild the whole tree, replacing every cell reference with
+    /// `f(col, row)`. Everything else is copied as is.
+    pub fn map_cell_refs(&self, f: &dyn Fn(&str, usize) -> Expr) -> Expr {
+        match self {
+            Expr::CellRef { col, row } => f(col, *row),
+            other => other.map_children(&mut |child| child.map_cell_refs(f)),
+        }
+    }
+
+    /// Visit this node and every node beneath it, parents first.
+    pub fn walk(&self, visit: &mut dyn FnMut(&Expr)) {
+        visit(self);
+        for child in self.children() {
+            child.walk(visit);
+        }
+    }
+}
+
+// Formula text (without the leading `=`) that parses back to an equal
+// tree: strings escape `"` as `""`, and the logical nodes are written as
+// the `AND`, `OR` and `NOT` functions.
+impl Expr {
+    /// Binding strength of the node's operator, following the grammar:
+    /// comparison < `&` < `+ -` < `* /` < `^` < unary minus < everything else.
+    fn precedence(&self) -> u8 {
+        match self {
+            Expr::GreaterThan(..)
+            | Expr::LessThan(..)
+            | Expr::GreaterOrEqual(..)
+            | Expr::LessOrEqual(..)
+            | Expr::Equal(..)
+            | Expr::NotEqual(..) => 1,
+            Expr::Concat(..) => 2,
+            Expr::Add(..) | Expr::Subtract(..) => 3,
+            Expr::Multiply(..) | Expr::Divide(..) => 4,
+            Expr::Power(..) => 5,
+            Expr::Negate(..) => 6,
+            // A negative literal prints with a leading minus, like a negation.
+            Expr::Number(n) if *n < 0.0 => 6,
+            Expr::NumberWithUnit { value, .. } if *value < 0.0 => 6,
+            _ => 7,
+        }
+    }
+
+    /// Print `self` as an operand of an operator of strength `parent`,
+    /// in brackets when it would otherwise bind differently. Operators are
+    /// left-associative, so a right operand of equal strength needs them.
+    fn fmt_operand(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        parent: u8,
+        is_right: bool,
+    ) -> std::fmt::Result {
+        let own = self.precedence();
+        if own < parent || (is_right && own == parent) {
+            write!(f, "({})", self)
+        } else {
+            write!(f, "{}", self)
+        }
+    }
+
+    fn fmt_binary(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        left: &Expr,
+        op: &str,
+        right: &Expr,
+    ) -> std::fmt::Result {
+        let precedence = self.precedence();
+        left.fmt_operand(f, precedence, false)?;
+        write!(f, " {} ", op)?;
+        right.fmt_operand(f, precedence, true)
+    }
+}
+
+/// Prints a formula the parser reads back to the same tree, with only the
+/// brackets precedence requires (`A1 + A2 * 2`, `(A1 + A2) * 2`).
 impl std::fmt::Display for Expr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Expr::Number(n) => write!(f, "{}", n),
             Expr::NumberWithUnit { value, unit } => write!(f, "{}{}", value, unit),
-            Expr::String(s) => write!(f, "\"{}\"", s),
+            Expr::String(s) => write!(f, "\"{}\"", s.replace('"', "\"\"")),
             Expr::CellRef { col, row } => write!(f, "{}{}", col, row),
             Expr::NamedRef { name } => write!(f, "{}", name),
             Expr::Range { start, end } => write!(f, "{}:{}", start, end),
-            Expr::Add(l, r) => write!(f, "({} + {})", l, r),
-            Expr::Subtract(l, r) => write!(f, "({} - {})", l, r),
-            Expr::Multiply(l, r) => write!(f, "({} * {})", l, r),
-            Expr::Divide(l, r) => write!(f, "({} / {})", l, r),
-            Expr::Negate(e) => write!(f, "(-{})", e),
+            Expr::Add(l, r) => self.fmt_binary(f, l, "+", r),
+            Expr::Subtract(l, r) => self.fmt_binary(f, l, "-", r),
+            Expr::Multiply(l, r) => self.fmt_binary(f, l, "*", r),
+            Expr::Divide(l, r) => self.fmt_binary(f, l, "/", r),
+            Expr::Power(l, r) => self.fmt_binary(f, l, "^", r),
+            Expr::Concat(l, r) => self.fmt_binary(f, l, "&", r),
+            Expr::Negate(e) => {
+                write!(f, "-")?;
+                // Brackets around a nested minus keep "--" out of the text.
+                e.fmt_operand(f, 6, true)
+            }
             Expr::Function { name, args } => {
                 write!(f, "{}(", name)?;
                 for (i, arg) in args.iter().enumerate() {
@@ -221,15 +430,15 @@ impl std::fmt::Display for Expr {
                 write!(f, ")")
             }
             Expr::Boolean(b) => write!(f, "{}", if *b { "TRUE" } else { "FALSE" }),
-            Expr::GreaterThan(l, r) => write!(f, "({} > {})", l, r),
-            Expr::LessThan(l, r) => write!(f, "({} < {})", l, r),
-            Expr::GreaterOrEqual(l, r) => write!(f, "({} >= {})", l, r),
-            Expr::LessOrEqual(l, r) => write!(f, "({} <= {})", l, r),
-            Expr::Equal(l, r) => write!(f, "({} == {})", l, r),
-            Expr::NotEqual(l, r) => write!(f, "({} != {})", l, r),
-            Expr::And(l, r) => write!(f, "({} AND {})", l, r),
-            Expr::Or(l, r) => write!(f, "({} OR {})", l, r),
-            Expr::Not(e) => write!(f, "(NOT {})", e),
+            Expr::GreaterThan(l, r) => self.fmt_binary(f, l, ">", r),
+            Expr::LessThan(l, r) => self.fmt_binary(f, l, "<", r),
+            Expr::GreaterOrEqual(l, r) => self.fmt_binary(f, l, ">=", r),
+            Expr::LessOrEqual(l, r) => self.fmt_binary(f, l, "<=", r),
+            Expr::Equal(l, r) => self.fmt_binary(f, l, "=", r),
+            Expr::NotEqual(l, r) => self.fmt_binary(f, l, "<>", r),
+            Expr::And(l, r) => write!(f, "AND({}, {})", l, r),
+            Expr::Or(l, r) => write!(f, "OR({}, {})", l, r),
+            Expr::Not(e) => write!(f, "NOT({})", e),
         }
     }
 }
@@ -241,13 +450,13 @@ mod tests {
     #[test]
     fn test_expr_display() {
         let expr = Expr::new_add(Expr::number(1.0), Expr::number(2.0));
-        assert_eq!(format!("{}", expr), "(1 + 2)");
+        assert_eq!(format!("{}", expr), "1 + 2");
 
         let expr = Expr::new_multiply(
             Expr::number_with_unit(100.0, "m"),
             Expr::number_with_unit(2.0, "m"),
         );
-        assert_eq!(format!("{}", expr), "(100m * 2m)");
+        assert_eq!(format!("{}", expr), "100m * 2m");
 
         let expr = Expr::cell_ref("A", 1);
         assert_eq!(format!("{}", expr), "A1");

@@ -2,6 +2,7 @@
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
+use crate::core::formula::context::CellContent;
 use crate::core::formula::value::{EvalError, EvalResult};
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
@@ -70,6 +71,32 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
         },
         max,
     );
+    registry.builtin(
+        FunctionSpec {
+            name: "COUNTA",
+            aliases: &[],
+            arity: Arity::Any,
+            category: Category::Aggregate,
+            signature: "COUNTA(value1, [value2], ...)",
+            summary: "Counts cells that are not blank, plus each other argument.",
+            units: "Dimensionless; units of the counted values are ignored.",
+            excel: ExcelExport::Native,
+        },
+        counta,
+    );
+    registry.builtin(
+        FunctionSpec {
+            name: "COUNTBLANK",
+            aliases: &[],
+            arity: Arity::Exact(1),
+            category: Category::Aggregate,
+            signature: "COUNTBLANK(range)",
+            summary: "Counts blank cells in a range; a cell holding empty text counts as blank.",
+            units: "Dimensionless.",
+            excel: ExcelExport::Native,
+        },
+        countblank,
+    );
 }
 
 fn sum(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
@@ -86,7 +113,14 @@ fn average(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
 }
 
 fn count(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    Ok(EvalResult::scalar(scope.values(args)?.len() as f64))
+    // Only numbers count: text, blanks and errors do not, whether they sit
+    // in a range or in a single referenced cell.
+    let numbers = scope
+        .contents(args)?
+        .iter()
+        .filter(|content| matches!(content, CellContent::Number(..)))
+        .count();
+    Ok(EvalResult::scalar(numbers as f64))
 }
 
 fn min(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
@@ -103,4 +137,25 @@ fn max(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
         numbers.into_iter().fold(f64::NEG_INFINITY, f64::max),
         unit,
     ))
+}
+
+fn counta(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
+    let filled = scope
+        .contents(args)?
+        .iter()
+        .filter(|content| !content.is_blank())
+        .count();
+    Ok(EvalResult::scalar(filled as f64))
+}
+
+fn countblank(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
+    let blank = scope
+        .contents(args)?
+        .iter()
+        .filter(|content| match content {
+            CellContent::Text(text) => text.is_empty(),
+            other => other.is_blank(),
+        })
+        .count();
+    Ok(EvalResult::scalar(blank as f64))
 }

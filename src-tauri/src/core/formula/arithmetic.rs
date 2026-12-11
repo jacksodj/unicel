@@ -6,34 +6,80 @@
 //! the left operand's unit" is stated exactly once.
 //!
 //! # Rules
-//! - **Add / subtract**: operands must share a dimension. The result takes the
-//!   left operand's unit; the right operand is converted to it. If either
-//!   operand of `+` is text, the operands are concatenated instead.
+//! - **Add / subtract**: when the operands share a dimension the result takes
+//!   the left operand's unit and the right operand is converted to it. When
+//!   they do not (`5m + 10s`, or `5m + 3`), the operation **fails soft**: it is
+//!   carried out on the raw numbers, the result is dimensionless, and a
+//!   warning is raised. If either operand of `+` is text, the operands are
+//!   concatenated instead.
+//! - **Aggregation** ([`Arithmetic::align_all`], behind `SUM`, `AVERAGE`,
+//!   `MIN` and the rest): the same fail-soft rule. Values that share a
+//!   dimension are expressed in the first value's unit; a mixed set is taken
+//!   as raw numbers with a dimensionless result and a warning.
 //! - **Multiply / divide**: units combine and matching units cancel
 //!   (`mi/hr * hr -> mi`). Cancelling across scales applies the conversion
 //!   factor to the value (`100 MB * $/KB`). A percentage acts as a pure
 //!   multiplier and disappears from the result unit.
+//! - **Power**: the exponent must be dimensionless; the base's unit exponents
+//!   are multiplied by it.
+//! - **Concatenation** (`&`): both operands become text.
 //! - **Comparison**: numbers must share a dimension and are compared in the
-//!   left operand's unit. Text compares with text, ignoring case.
+//!   left operand's unit; there is no meaningful answer to `5m > 10s`, so
+//!   that is an error. Text compares with text, ignoring case.
+//!
+//! # Warnings
+//! A fail-soft operation records its warning in the [`WarningSink`] the
+//! arithmetic was created with (the evaluator supplies one and attaches what
+//! it collects to the final result), so the warning survives whatever is
+//! computed from the dimensionless value afterwards.
 
 use super::value::{EvalError, EvalResult, EvalValue};
+use crate::core::units::algebra::transform_unit_exponents_in;
 use crate::core::units::algebra::{
-    build_unit_from_symbols, cancel_and_convert_units, convert_compound_unit, extract_unit_symbols,
-    is_percentage_unit,
+    build_unit_from_symbols, cancel_and_convert_units, convert_by_symbols, convert_compound_unit,
+    extract_unit_symbols, is_percentage_unit,
 };
 use crate::core::units::{Unit, UnitLibrary};
+use std::cell::RefCell;
 use std::cmp::Ordering;
+
+/// Collects the warnings raised while one formula is evaluated.
+pub type WarningSink = RefCell<Vec<String>>;
 
 /// Unit-aware arithmetic bound to a unit library.
 #[derive(Clone, Copy)]
 pub struct Arithmetic<'a> {
     library: &'a UnitLibrary,
+    warnings: Option<&'a WarningSink>,
 }
 
 impl<'a> Arithmetic<'a> {
-    /// Create arithmetic that converts with `library`.
+    /// Create arithmetic that converts with `library`. Warnings are attached
+    /// to the results of `add`/`subtract` only; use
+    /// [`Arithmetic::with_warnings`] to collect all of them.
     pub fn new(library: &'a UnitLibrary) -> Self {
-        Self { library }
+        Self {
+            library,
+            warnings: None,
+        }
+    }
+
+    /// Create arithmetic that also records every warning in `sink`.
+    pub fn with_warnings(library: &'a UnitLibrary, sink: &'a WarningSink) -> Self {
+        Self {
+            library,
+            warnings: Some(sink),
+        }
+    }
+
+    /// Record a warning (once) in the sink, if there is one.
+    pub fn warn(&self, message: &str) {
+        if let Some(sink) = self.warnings {
+            let mut sink = sink.borrow_mut();
+            if !sink.iter().any(|m| m == message) {
+                sink.push(message.to_string());
+            }
+        }
     }
 
     /// The unit library in use.
@@ -75,6 +121,7 @@ impl<'a> Arithmetic<'a> {
                     self.library,
                 )
             })
+            .or_else(|| convert_by_symbols(number, &value.unit, target, self.library))
             .ok_or_else(incompatible)
     }
 
@@ -82,6 +129,10 @@ impl<'a> Arithmetic<'a> {
     ///
     /// Returns the converted numbers and that common unit. An empty slice
     /// yields no numbers and the dimensionless unit.
+    ///
+    /// Fails soft: if the values do not all share the first value's
+    /// dimension, the raw numbers are returned with the dimensionless unit
+    /// and a warning is recorded. Text is still an error.
     pub fn align_all(
         &self,
         values: &[EvalResult],
@@ -91,10 +142,21 @@ impl<'a> Arithmetic<'a> {
             return Ok((Vec::new(), Unit::dimensionless()));
         };
         let unit = first.unit.clone();
-        let numbers = values
-            .iter()
-            .map(|v| self.align(v, &unit, operation))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut numbers = Vec::with_capacity(values.len());
+        for value in values {
+            match self.align(value, &unit, operation) {
+                Ok(number) => numbers.push(number),
+                Err(EvalError::IncompatibleUnits { .. }) => {
+                    self.warn(&incompatible_warning(operation, &unit, &value.unit));
+                    let raw = values
+                        .iter()
+                        .map(|v| v.require_number(operation))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    return Ok((raw, Unit::dimensionless()));
+                }
+                Err(other) => return Err(other),
+            }
+        }
         Ok((numbers, unit))
     }
 
@@ -117,6 +179,9 @@ impl<'a> Arithmetic<'a> {
 
     /// Shared rule for operations that need both operands in one unit and
     /// return a result in the left operand's unit.
+    ///
+    /// Fails soft when the units are incompatible: `op` is applied to the
+    /// raw numbers, the result is dimensionless and carries a warning.
     pub fn additive(
         &self,
         left: &EvalResult,
@@ -133,22 +198,18 @@ impl<'a> Arithmetic<'a> {
             return Ok(EvalResult::scalar(op(left_value, right_value)));
         }
 
-        let right_aligned = self
-            .align(right, &left.unit, operation)
-            .map_err(|e| match e {
-                // Report operands in the order the user wrote them.
-                EvalError::IncompatibleUnits { operation, .. } => EvalError::IncompatibleUnits {
-                    operation,
-                    left: left.unit.to_string(),
-                    right: right.unit.to_string(),
-                },
-                other => other,
-            })?;
-
-        Ok(EvalResult::new(
-            op(left_value, right_aligned),
-            left.unit.clone(),
-        ))
+        match self.align(right, &left.unit, operation) {
+            Ok(right_aligned) => Ok(EvalResult::new(
+                op(left_value, right_aligned),
+                left.unit.clone(),
+            )),
+            Err(EvalError::IncompatibleUnits { .. }) => {
+                let warning = incompatible_warning(operation, &left.unit, &right.unit);
+                self.warn(&warning);
+                Ok(EvalResult::scalar(op(left_value, right_value)).with_warning(warning))
+            }
+            Err(other) => Err(other),
+        }
     }
 
     /// `left * right` with unit combination and cancellation.
@@ -245,6 +306,37 @@ impl<'a> Arithmetic<'a> {
         Ok(self.cancelled(value, numerator, denominator))
     }
 
+    /// `base ^ exponent`. The exponent must be dimensionless; the base's
+    /// unit exponents are multiplied by it (`(5 m)^2` is `25 m^2`).
+    pub fn power(&self, base: &EvalResult, exponent: &EvalResult) -> Result<EvalResult, EvalError> {
+        let text_error =
+            || EvalError::InvalidOperation("Cannot raise text values to a power".to_string());
+        let base_value = base.as_number().ok_or_else(text_error)?;
+        let exponent_value = exponent.as_number().ok_or_else(text_error)?;
+        if !exponent.unit.is_dimensionless() {
+            return Err(EvalError::InvalidOperation(format!(
+                "Exponent must be dimensionless, got: {}",
+                exponent.unit
+            )));
+        }
+
+        let unit = if exponent_value == 0.0 {
+            Unit::dimensionless()
+        } else {
+            transform_unit_exponents_in(&base.unit, exponent_value, self.library)
+        };
+        Ok(EvalResult::new(base_value.powf(exponent_value), unit))
+    }
+
+    /// `left & right`: both operands as text, joined.
+    pub fn concat(&self, left: &EvalResult, right: &EvalResult) -> EvalResult {
+        EvalResult::text(format!(
+            "{}{}",
+            display_for_concat(left),
+            display_for_concat(right)
+        ))
+    }
+
     /// `-value`.
     pub fn negate(&self, value: &EvalResult) -> Result<EvalResult, EvalError> {
         let number = value
@@ -304,11 +396,25 @@ impl<'a> Arithmetic<'a> {
     }
 }
 
-/// How a value reads when it is joined to text with `+`.
+/// How a value reads when it is joined to text with `+` or `&`.
 fn display_for_concat(value: &EvalResult) -> String {
-    match &value.value {
-        EvalValue::Text(s) => s.clone(),
-        EvalValue::Number(n) if value.unit.is_dimensionless() => n.to_string(),
-        EvalValue::Number(n) => format!("{} {}", n, value.unit),
-    }
+    value.to_display_text()
+}
+
+/// The warning for an operation carried out on values whose units cannot be
+/// reconciled.
+fn incompatible_warning(operation: &str, left: &Unit, right: &Unit) -> String {
+    let describe = |unit: &Unit| {
+        if unit.is_dimensionless() {
+            "a plain number".to_string()
+        } else {
+            unit.to_string()
+        }
+    };
+    format!(
+        "Incompatible units: cannot {} {} and {}. Calculated on the raw numbers; the result is dimensionless.",
+        operation,
+        describe(left),
+        describe(right)
+    )
 }
