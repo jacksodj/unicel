@@ -242,7 +242,7 @@ fn ifs(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
             "IFS requires condition and value pairs (an even number of arguments)".to_string(),
         ));
     }
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         if scope.eval(&pair[0])?.is_truthy("IFS")? {
             return scope.eval(&pair[1]);
         }
@@ -254,8 +254,8 @@ fn ifs(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
 
 fn switch(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     let subject = scope.eval(&args[0])?;
-    let cases = args[1..].chunks_exact(2);
-    let default = cases.remainder().first();
+    let (cases, remainder) = args[1..].as_chunks::<2>();
+    let default = remainder.first();
     for case in cases {
         let candidate = scope.eval(&case[0])?;
         // A candidate that cannot be compared (another type or dimension)

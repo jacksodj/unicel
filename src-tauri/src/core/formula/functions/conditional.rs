@@ -399,7 +399,7 @@ impl Selection {
             )));
         }
         let mut selection: Option<Selection> = None;
-        for pair in pairs.chunks_exact(2) {
+        for pair in pairs.as_chunks::<2>().0 {
             let grid = scope.grid(&pair[0])?;
             let criterion = Criterion::from_arg(scope, &pair[1])?;
             let matches = grid
