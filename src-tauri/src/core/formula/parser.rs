@@ -130,6 +130,8 @@ fn parse_expr(pair: pest::iterators::Pair<Rule>) -> Result<Expr, ParseError> {
 
         Rule::boolean => Ok(Expr::boolean(pair.as_str() == "TRUE")),
 
+        Rule::ref_error => Ok(Expr::RefError),
+
         Rule::number => {
             let num_str = pair.as_str();
             let value = num_str

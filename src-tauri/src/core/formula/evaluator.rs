@@ -111,6 +111,10 @@ impl<'a> Evaluator<'a> {
 
             Expr::Boolean(b) => Ok(EvalResult::boolean(*b)),
 
+            Expr::RefError => Err(EvalError::CellNotFound(
+                "a row or column this formula referred to was deleted".to_string(),
+            )),
+
             Expr::CellRef { col, row } => self.eval_cell(&CellAddr::new(col.clone(), *row)),
 
             Expr::NamedRef { name } => self.context.named(name),

@@ -36,6 +36,7 @@ primary = _{
     "(" ~ comparison ~ ")" |
     function_call |
     string_literal |
+    ref_error |
     boolean |
     cell_ref |
     named_ref |
@@ -47,6 +48,9 @@ primary = _{
 // String literal (e.g., "Hello"). A doubled quote stands for one quote.
 string_literal = ${ "\"" ~ string_content ~ "\"" }
 string_content = @{ ("\"\"" | !"\"" ~ ANY)* }
+
+// What a reference to a deleted row or column is rewritten to.
+ref_error = { "#REF!" }
 
 // Boolean literal. Must not run into an identifier or a call.
 boolean = @{ ("TRUE" | "FALSE") ~ !(ASCII_ALPHANUMERIC | "_" | "(") }

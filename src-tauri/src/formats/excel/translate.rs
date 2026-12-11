@@ -307,6 +307,7 @@ impl Translator<'_, '_> {
             Expr::NumberWithUnit { value, .. } => Ok(XExpr::Number(*value)),
             Expr::String(s) => Ok(XExpr::Text(s.clone())),
             Expr::Boolean(b) => Ok(XExpr::Bool(*b)),
+            Expr::RefError => Err("the formula refers to a deleted row or column".to_string()),
             Expr::CellRef { col, row } => excel_ref(col, *row)
                 .map(XExpr::Ref)
                 .ok_or_else(|| format!("invalid cell reference {col}{row}")),

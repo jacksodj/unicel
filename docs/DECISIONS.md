@@ -334,6 +334,17 @@ matching message text.
 - The search for a multi-step conversion now visits units in a fixed
   order, so a result cannot differ in its last digits between runs.
 
+### D30. Deleted references are errors, and ranges shrink
+
+**Decided.** Deleting a row or column used to rewrite a reference to it
+as the text `"#REF!"`, so `=A1 + A2` with row 2 deleted joined text
+instead of failing. `#REF!` is now part of the formula language: it
+prints and parses as `#REF!` and evaluating it is a reference error. A
+range no longer breaks when a row or column at its edge is deleted; it
+shrinks, as in Excel (`SUM(A1:A3)` with row 3 deleted is `SUM(A1:A2)`).
+Only a range that lay entirely in the deleted row or column becomes
+`#REF!`.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -446,11 +457,9 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
 
 ### O9. Found by the property checks
 
-**Partly resolved**: tokens are their own dimension (D29) and structural
-edits now recalculate the sheet. Still open:
-- A reference to a deleted cell is rewritten as the text `"#REF!"`, so
-  `=A1+<deleted>` concatenates instead of giving a reference error. A
-  proper fix needs an error node in the formula tree.
+**Partly resolved**: tokens are their own dimension (D29), structural
+edits recalculate the sheet, and deleted references are real errors
+(D30). Still open:
 - A range is expanded cell by cell (and gets one dependency edge per
   cell), so a very large range such as `A1:ZZZ9999` is slow. Whole-column
   references are not in the grammar, which keeps this rare.
