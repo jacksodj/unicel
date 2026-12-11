@@ -9,6 +9,9 @@ export default [
   {
     ignores: [
       'dist/**',
+      // Cargo build output (the workspace target directory lives at the root).
+      'target/**',
+      'target-*/**',
       'node_modules/**',
       'src-tauri/**',
       '.claude/**',

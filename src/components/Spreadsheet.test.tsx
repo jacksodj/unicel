@@ -216,6 +216,60 @@ describe('unsaved-changes indicator', () => {
   });
 });
 
+describe('leaving a cell without committing', () => {
+  it('writes nothing when the edit is cancelled with Escape', async () => {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    // A1 holds 5 m. Clicking it starts an edit.
+    await userEvent.click(document.querySelector('[data-cell="A1"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    await userEvent.type(editor, '{Escape}');
+
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Edit cell A1' })).not.toBeInTheDocument()
+    );
+    expect(backend.commands()).not.toContain('set_cell');
+    expect(backend.cells.get('A1')?.value).toEqual({ type: 'Number', value: 5 });
+  });
+
+  it('never blanks the cell when an arrow key leaves an untouched edit', async () => {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    await userEvent.click(document.querySelector('[data-cell="A1"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    await userEvent.type(editor, '{ArrowDown}');
+
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Edit cell A1' })).not.toBeInTheDocument()
+    );
+    // Whether or not the grid re-commits the unchanged text, it must not
+    // send an empty value, which would erase the cell.
+    const blanked = backend.calls.filter(
+      ([command, args]) => command === 'set_cell' && args?.value === ''
+    );
+    expect(blanked).toEqual([]);
+  });
+
+  it('still clears the cell when its text is deleted and Enter is pressed', async () => {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    await userEvent.click(document.querySelector('[data-cell="A1"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    await userEvent.clear(editor);
+    await userEvent.type(editor, '{Enter}');
+
+    await waitFor(() =>
+      expect(backend.calls).toContainEqual(['set_cell', { address: 'A1', value: '' }])
+    );
+  });
+});
+
 describe('renaming a named range from the formula bar', () => {
   it('uses rename_named_range instead of delete-then-create', async () => {
     backend.names.set('old_name', 'B2');

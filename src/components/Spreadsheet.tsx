@@ -198,6 +198,13 @@ export default function Spreadsheet() {
     }
   };
 
+  // Leaving edit mode without committing must not touch the cell.
+  const handleCancelEdit = (address: CellAddress) => {
+    setEditingCell(null);
+    setSelectedCell(address);
+    setPreviousUnit(null);
+  };
+
   const handleCellDoubleClick = (address: CellAddress) => {
     // Initialize formula bar with cell's current value when editing starts
     const cellAddr = getCellAddress(address.col, address.row);
@@ -889,6 +896,7 @@ export default function Spreadsheet() {
             onEditValueChange={setFormulaBarValue}
             onCellSelect={handleCellSelect}
             onCellEdit={handleCellEdit}
+            onCancelEdit={handleCancelEdit}
             onCellDoubleClick={handleCellDoubleClick}
             activeSheetIndex={activeSheetIndex}
             onInsertColumnBefore={handleInsertColumnBefore}

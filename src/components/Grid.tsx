@@ -12,6 +12,8 @@ interface GridProps {
   colCount?: number;
   onCellSelect?: (address: CellAddress) => void;
   onCellEdit?: (address: CellAddress, value: string) => void;
+  /** Leave edit mode without changing the cell. */
+  onCancelEdit?: (address: CellAddress) => void;
   onCellDoubleClick?: (address: CellAddress) => void;
   selectedCell?: CellAddress | null;
   editingCell?: CellAddress | null;
@@ -41,6 +43,7 @@ export default function Grid({
   colCount = 26,
   onCellSelect,
   onCellEdit,
+  onCancelEdit,
   onCellDoubleClick,
   selectedCell,
   editingCell,
@@ -341,7 +344,7 @@ export default function Grid({
         const newCol = colNumberToLetter(newColNum);
 
         // Cancel editing without saving (cell was not modified)
-        onCellEdit({ col, row }, '');
+        onCancelEdit?.({ col, row });
         setTimeout(() => onCellDoubleClick({ col: newCol, row }), 50);
       }
       return;
@@ -403,7 +406,7 @@ export default function Grid({
         if (isDirty) {
           onCellEdit({ col, row }, editValue);
         } else {
-          onCellEdit({ col, row }, '');
+          onCancelEdit?.({ col, row });
         }
 
         // Move selection to new cell
@@ -475,9 +478,9 @@ export default function Grid({
         // Cancel picker mode
         setPickerCell(null);
         e.preventDefault();
-      } else if (onCellEdit) {
-        // Cancel edit
-        onCellEdit({ col, row }, '');
+      } else {
+        // Cancel edit: the cell keeps what it held
+        onCancelEdit?.({ col, row });
         e.preventDefault();
       }
     }
