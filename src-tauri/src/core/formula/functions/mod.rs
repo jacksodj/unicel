@@ -7,14 +7,22 @@
 //! read the same spec, so nothing else has to change.
 
 mod aggregate;
+pub mod baseline;
+pub mod catalog;
+mod conditional;
+mod datetime;
+mod financial;
+mod information;
 mod logical;
+mod lookup;
 mod math;
 mod statistical;
+mod text;
 mod unit_functions;
 
 use super::arithmetic::Arithmetic;
 use super::ast::Expr;
-use super::context::{CellContent, EvalContext};
+use super::context::{CellContent, EvalContext, Grid};
 use super::evaluator::Evaluator;
 use super::value::{EvalError, EvalResult};
 use crate::core::address::{CellAddr, CellRange};
@@ -246,6 +254,78 @@ impl<'e> CallScope<'e> {
         self.context().range(&range).map(Some)
     }
 
+    /// Evaluate one argument as display text (numbers are formatted, with
+    /// their unit when they have one).
+    pub fn text(&self, expr: &Expr) -> Result<String, EvalError> {
+        Ok(self.eval(expr)?.to_display_text())
+    }
+
+    /// Evaluate one argument as a whole number with no unit.
+    pub fn integer(&self, expr: &Expr, what: &str) -> Result<i64, EvalError> {
+        let value = self.dimensionless(expr, what)?;
+        if !value.is_finite() || value.fract() != 0.0 {
+            return Err(EvalError::InvalidOperation(format!(
+                "{} must be a whole number, got: {}",
+                what, value
+            )));
+        }
+        Ok(value as i64)
+    }
+
+    /// Whether an argument is a reference to a blank cell.
+    pub fn is_blank(&self, expr: &Expr) -> Result<bool, EvalError> {
+        match expr {
+            Expr::CellRef { col, row } => Ok(self
+                .context()
+                .cell(&CellAddr::new(col.clone(), *row))?
+                .is_blank()),
+            _ => Ok(false),
+        }
+    }
+
+    /// An argument as a grid: the cells of a range, or a 1 x 1 grid holding
+    /// the value of any other expression (blank for a blank cell reference).
+    pub fn grid(&self, expr: &Expr) -> Result<Grid, EvalError> {
+        if let Expr::Range { start, end } = expr {
+            let corner = |e: &Expr| match e {
+                Expr::CellRef { col, row } => Ok(CellAddr::new(col.clone(), *row)),
+                _ => Err(EvalError::InvalidOperation(
+                    "Range must use cell references".to_string(),
+                )),
+            };
+            let range = CellRange::new(&corner(start)?, &corner(end)?)
+                .map_err(|e| EvalError::InvalidOperation(e.to_string()))?;
+            let cells = self
+                .context()
+                .range(&range)?
+                .into_iter()
+                .map(|(_, content)| content)
+                .collect();
+            return Grid::new(range.width(), range.height(), cells).ok_or_else(|| {
+                EvalError::InvalidOperation("Range has an unexpected shape".to_string())
+            });
+        }
+        if self.is_blank(expr)? {
+            return Ok(Grid::single(CellContent::Empty));
+        }
+        Ok(Grid::single(self.eval(expr)?.into()))
+    }
+
+    /// Every cell the arguments cover, blanks, text and errors included.
+    /// A non-range argument contributes its evaluated value.
+    pub fn contents(&self, args: &[Expr]) -> Result<Vec<CellContent>, EvalError> {
+        let mut contents = Vec::new();
+        for arg in args {
+            contents.extend(self.grid(arg)?.cells().iter().cloned());
+        }
+        Ok(contents)
+    }
+
+    /// The current local date and time, from the evaluation context.
+    pub fn now(&self) -> chrono::NaiveDateTime {
+        self.context().now()
+    }
+
     /// Flatten arguments into values. A range contributes its numeric cells
     /// (blank, text and error cells are skipped, as in Excel aggregates); any
     /// other argument is evaluated and contributes its value as is.
@@ -308,6 +388,12 @@ impl FunctionRegistry {
             statistical::register(&mut registry);
             logical::register(&mut registry);
             unit_functions::register(&mut registry);
+            conditional::register(&mut registry);
+            information::register(&mut registry);
+            text::register(&mut registry);
+            lookup::register(&mut registry);
+            financial::register(&mut registry);
+            datetime::register(&mut registry);
             registry
         })
     }

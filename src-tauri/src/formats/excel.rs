@@ -1047,6 +1047,16 @@ fn expr_to_excel_string(expr: &Expr) -> String {
             };
             format!("{}/{}", left_str, right_str)
         }
+        Expr::Power(l, r) => {
+            format!(
+                "({})^({})",
+                expr_to_excel_string(l),
+                expr_to_excel_string(r)
+            )
+        }
+        Expr::Concat(l, r) => {
+            format!("{}&{}", expr_to_excel_string(l), expr_to_excel_string(r))
+        }
         Expr::Negate(e) => {
             format!("-({})", expr_to_excel_string(e))
         }

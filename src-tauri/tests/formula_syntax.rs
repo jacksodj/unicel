@@ -1,0 +1,158 @@
+//! Formula syntax: operator precedence, literals, and print/parse round trips.
+
+use unicel_lib::core::formula::{parse_formula, EvalError, EvalResult, Evaluator};
+use unicel_lib::core::units::UnitLibrary;
+
+fn eval(formula: &str) -> Result<EvalResult, EvalError> {
+    let library = UnitLibrary::new();
+    let expr =
+        parse_formula(formula).unwrap_or_else(|e| panic!("{} did not parse: {}", formula, e));
+    Evaluator::new(&library).eval(&expr)
+}
+
+fn number(formula: &str) -> f64 {
+    eval(formula)
+        .unwrap_or_else(|e| panic!("{} failed: {}", formula, e))
+        .as_number()
+        .unwrap_or_else(|| panic!("{} is not a number", formula))
+}
+
+fn text(formula: &str) -> String {
+    eval(formula)
+        .unwrap_or_else(|e| panic!("{} failed: {}", formula, e))
+        .as_text()
+        .unwrap_or_else(|| panic!("{} is not text", formula))
+        .to_string()
+}
+
+fn printed(formula: &str) -> String {
+    parse_formula(formula).unwrap().to_string()
+}
+
+#[test]
+fn arithmetic_precedence_matches_excel() {
+    assert_eq!(number("=1+2*3"), 7.0);
+    assert_eq!(number("=(1+2)*3"), 9.0);
+    assert_eq!(number("=2*3^2"), 18.0);
+    assert_eq!(number("=2^3^2"), 64.0); // left-associative, as in Excel
+    assert_eq!(number("=-2^2"), 4.0); // unary minus binds tighter than ^
+    assert_eq!(number("=2^-1"), 0.5);
+    assert_eq!(number("=--3"), 3.0);
+    assert_eq!(number("=10-4-3"), 3.0);
+    assert_eq!(number("=24/4/2"), 3.0);
+}
+
+#[test]
+fn comparison_operators_return_one_or_zero() {
+    assert_eq!(number("=3>2"), 1.0);
+    assert_eq!(number("=3<2"), 0.0);
+    assert_eq!(number("=2>=2"), 1.0);
+    assert_eq!(number("=2<=1"), 0.0);
+    assert_eq!(number("=2=2"), 1.0);
+    assert_eq!(number("=2<>2"), 0.0);
+    // Comparison is the lowest precedence.
+    assert_eq!(number("=1+1=2"), 1.0);
+    assert_eq!(number("=IF(2*3>5, 10, 20)"), 10.0);
+}
+
+#[test]
+fn comparisons_convert_units_and_reject_mixed_dimensions() {
+    assert_eq!(number("=1km>999m"), 1.0);
+    assert_eq!(number("=100cm=1m"), 1.0);
+    assert!(matches!(
+        eval("=1m>1s"),
+        Err(EvalError::IncompatibleUnits { .. })
+    ));
+}
+
+#[test]
+fn text_compares_ignoring_case() {
+    assert_eq!(number("=\"abc\"=\"ABC\""), 1.0);
+    assert_eq!(number("=\"a\"<\"b\""), 1.0);
+    assert_eq!(number("=\"a\"<>\"b\""), 1.0);
+}
+
+#[test]
+fn ampersand_concatenates_after_arithmetic() {
+    assert_eq!(text("=\"a\"&\"b\""), "ab");
+    assert_eq!(text("=1+2&\"x\""), "3x");
+    assert_eq!(text("=\"total: \"&5m"), "total: 5 m");
+    assert_eq!(number("=\"a\"&\"b\"=\"ab\""), 1.0);
+}
+
+#[test]
+fn boolean_literals() {
+    assert_eq!(number("=TRUE"), 1.0);
+    assert_eq!(number("=FALSE"), 0.0);
+    assert_eq!(number("=IF(TRUE, 1, 2)"), 1.0);
+    assert_eq!(number("=AND(TRUE, 2>1)"), 1.0);
+}
+
+#[test]
+fn percent_postfix_is_a_fraction_with_the_percent_unit() {
+    let half = eval("=50%").unwrap();
+    assert_eq!(half.as_number(), Some(0.5));
+    assert_eq!(half.unit.canonical(), "%");
+
+    // A percentage is a pure multiplier.
+    let result = eval("=200m*50%").unwrap();
+    assert_eq!(result.as_number(), Some(100.0));
+    assert_eq!(result.unit.canonical(), "m");
+}
+
+#[test]
+fn power_transforms_units() {
+    let area = eval("=(5m)^2").unwrap();
+    assert_eq!(area.as_number(), Some(25.0));
+    assert!(area.unit.canonical().contains('2'), "{}", area.unit);
+
+    assert!(matches!(
+        eval("=2^(1m)"),
+        Err(EvalError::InvalidOperation(_))
+    ));
+}
+
+#[test]
+fn unit_literals_do_not_swallow_a_following_reference_or_call() {
+    // "m/A1" must be metres divided by a cell, not the unit "m/A".
+    assert_eq!(printed("=100m/A1"), "(100m / A1)");
+    assert_eq!(printed("=2m*SUM(A1:A2)"), "(2m * SUM(A1:A2))");
+    // A real compound unit is still one literal.
+    assert_eq!(printed("=50mi/hr"), "50mi/hr");
+    assert_eq!(printed("=9.8m/s^2"), "9.8m/s^2");
+}
+
+#[test]
+fn function_names_may_contain_digits_and_dots() {
+    assert_eq!(printed("=LOG10(100)"), "LOG10(100)");
+    assert_eq!(printed("=STDEV.S(A1:A3)"), "STDEV.S(A1:A3)");
+    assert_eq!(printed("=ATAN2(1, 2)"), "ATAN2(1, 2)");
+}
+
+#[test]
+fn strings_escape_quotes_by_doubling() {
+    assert_eq!(text("=\"say \"\"hi\"\"\""), "say \"hi\"");
+    assert_eq!(printed("=\"say \"\"hi\"\"\""), "\"say \"\"hi\"\"\"");
+}
+
+#[test]
+fn printing_a_formula_gives_text_that_parses_to_the_same_tree() {
+    for formula in [
+        "=1+2*3",
+        "=-A1^2",
+        "=A1&\" \"&B1",
+        "=IF(A1>=B1, \"big\", \"small\")",
+        "=SUM(A1:B10)/COUNT(A1:B10)",
+        "=tax_rate*100$",
+        "=NOT(TRUE)",
+        "=50%",
+        "=1km<>999m",
+        "=\"quote \"\" inside\"",
+        "=ROUND(9.8m/s^2*2s, 1)",
+    ] {
+        let tree = parse_formula(formula).unwrap();
+        let reparsed = parse_formula(&format!("={}", tree))
+            .unwrap_or_else(|e| panic!("printed form of {} did not parse: {}", formula, e));
+        assert_eq!(tree, reparsed, "round trip changed {}", formula);
+    }
+}

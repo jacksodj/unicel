@@ -93,6 +93,8 @@ impl<'a> Evaluator<'a> {
             Expr::Subtract(l, r) => arithmetic.subtract(&self.eval(l)?, &self.eval(r)?),
             Expr::Multiply(l, r) => arithmetic.multiply(&self.eval(l)?, &self.eval(r)?),
             Expr::Divide(l, r) => arithmetic.divide(&self.eval(l)?, &self.eval(r)?),
+            Expr::Power(l, r) => arithmetic.power(&self.eval(l)?, &self.eval(r)?),
+            Expr::Concat(l, r) => Ok(arithmetic.concat(&self.eval(l)?, &self.eval(r)?)),
             Expr::Negate(e) => arithmetic.negate(&self.eval(e)?),
 
             Expr::GreaterThan(l, r) => self.compare(l, r, |o| o == Some(Ordering::Greater)),

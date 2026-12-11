@@ -6,6 +6,7 @@ Use this directory as the starting point for project documentation.
 
 - [User Guide](./USER_GUIDE.md) - End-user guide for installing and using Unicel
 - [Architecture](./ARCHITECTURE.md) - Engine layers, module ownership and the contracts between them
+- [Formula Functions](./FUNCTIONS.md) - Generated catalogue of every function, its unit rule, and progress against the Excel baseline
 - [Decision Log](./DECISIONS.md) - Decisions made during development, for owner review
 - [Project Plan](./PROJECT_PLAN.md) - Roadmap, phases, and implementation strategy
 - [Task Tracker](./TASKS.md) - Current work checklist and future backlog

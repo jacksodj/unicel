@@ -1,26 +1,42 @@
-// Formula grammar for unit-aware spreadsheet
-// Supports: arithmetic operations, cell references, and literal units
+// Formula grammar for the unit-aware spreadsheet.
+//
+// Operator precedence, lowest to highest (the same as Excel):
+//   comparison   =  <>  <  <=  >  >=
+//   concat       &
+//   additive     +  -
+//   multiplicative  *  /
+//   power        ^        (left-associative, as in Excel)
+//   unary        -  +     (binds tighter than ^, so -2^2 is 4)
+//   postfix      %        (50% is 0.5 with the percent unit)
 
 WHITESPACE = _{ " " | "\t" | "\r" | "\n" }
 
 // Main formula rule (optionally starts with =)
-formula = { SOI ~ "="? ~ expr ~ EOI }
+formula = { SOI ~ "="? ~ comparison ~ EOI }
 
-// Expressions with precedence
-expr = { term ~ (add_op ~ term)* }
-term = { factor ~ (mul_op ~ factor)* }
-factor = { unary_op? ~ primary }
+comparison = { concat ~ (comp_op ~ concat)* }
+concat     = { expr ~ (concat_op ~ expr)* }
+expr       = { term ~ (add_op ~ term)* }
+term       = { power ~ (mul_op ~ power)* }
+power      = { factor ~ (pow_op ~ factor)* }
+factor     = { unary_op* ~ postfix }
+postfix    = { primary ~ percent_op? }
 
 // Operators
-add_op = { "+" | "-" }
-mul_op = { "*" | "/" }
-unary_op = { "-" | "+" }
+comp_op    = { "<>" | "<=" | ">=" | "<" | ">" | "=" }
+concat_op  = { "&" }
+add_op     = { "+" | "-" }
+mul_op     = { "*" | "/" }
+pow_op     = { "^" }
+unary_op   = { "-" | "+" }
+percent_op = { "%" }
 
 // Primary expressions
 primary = _{
-    "(" ~ expr ~ ")" |
+    "(" ~ comparison ~ ")" |
     function_call |
     string_literal |
+    boolean |
     cell_ref |
     named_ref |
     currency_with_number |
@@ -28,9 +44,12 @@ primary = _{
     number
 }
 
-// String literal (e.g., "Hello", "world")
+// String literal (e.g., "Hello"). A doubled quote stands for one quote.
 string_literal = ${ "\"" ~ string_content ~ "\"" }
-string_content = @{ (!"\"" ~ ANY)* }
+string_content = @{ ("\"\"" | !"\"" ~ ANY)* }
+
+// Boolean literal. Must not run into an identifier or a call.
+boolean = @{ ("TRUE" | "FALSE") ~ !(ASCII_ALPHANUMERIC | "_" | "(") }
 
 // Numbers
 number = @{ float | integer }
@@ -40,11 +59,14 @@ float = @{ ASCII_DIGIT+ ~ "." ~ ASCII_DIGIT* | "." ~ ASCII_DIGIT+ }
 // Currency-first format (e.g., "$15", "$15.5")
 currency_with_number = { "$" ~ number }
 
-// Number with unit (e.g., "100m", "5.5kg", "15$/ft", "50mi/hr")
+// Number with unit (e.g., "100m", "5.5kg", "15$/ft", "50mi/hr", "9.8m/s^2")
 number_with_unit = { number ~ unit }
 
-// Unit identifier - supports simple units and compound units (division and multiplication)
-unit = @{ simple_unit ~ ("/" ~ simple_unit | "*" ~ simple_unit)? }
+// Unit literal: unit terms joined by "/" or "*", each with an optional
+// integer exponent. A joined term must not be followed by a digit or "(":
+// that keeps "100m/A1" a division by a cell and "2m*SUM(...)" a product.
+unit = @{ unit_term ~ (("/" | "*") ~ unit_term ~ !(ASCII_DIGIT | "("))* }
+unit_term = @{ simple_unit ~ ("^" ~ "-"? ~ ASCII_DIGIT+)? }
 simple_unit = @{ (ASCII_ALPHA | "$")+ }
 
 // Cell reference (e.g., A1, B12, AA100)
@@ -58,11 +80,11 @@ row_ref = @{ ASCII_DIGIT+ }
 // Can contain letters, numbers, underscores
 named_ref = @{ (ASCII_ALPHA_LOWER | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
 
-// Function call (e.g., SUM(A1:A10))
+// Function call (e.g., SUM(A1:A10), LOG10(x), STDEV.S(A1:A9))
 function_call = { function_name ~ "(" ~ arg_list? ~ ")" }
-function_name = @{ ASCII_ALPHA+ }
+function_name = @{ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "." | "_")* }
 arg_list = { arg ~ ("," ~ arg)* }
-arg = { range | expr }
+arg = { range | comparison }
 
 // Cell range (e.g., A1:B10)
 range = { cell_ref ~ ":" ~ cell_ref }

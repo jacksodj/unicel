@@ -1,0 +1,186 @@
+//! The Excel function baseline: the functions a spreadsheet needs before it
+//! counts as usable for everyday work.
+//!
+//! This list is the target. [`missing`] compares it with a registry, the
+//! function catalogue in `docs/FUNCTIONS.md` is generated from both, and a
+//! test fails if a baseline function is not registered.
+
+use super::{Category, FunctionRegistry};
+
+/// The core Excel functions, grouped by category.
+pub const CORE_FUNCTIONS: &[(&str, Category)] = &[
+    ("ABS", Category::Math),
+    ("SIGN", Category::Math),
+    ("SQRT", Category::Math),
+    ("POWER", Category::Math),
+    ("MOD", Category::Math),
+    ("ROUND", Category::Math),
+    ("ROUNDUP", Category::Math),
+    ("ROUNDDOWN", Category::Math),
+    ("TRUNC", Category::Math),
+    ("INT", Category::Math),
+    ("CEILING", Category::Math),
+    ("FLOOR", Category::Math),
+    ("MROUND", Category::Math),
+    ("EVEN", Category::Math),
+    ("ODD", Category::Math),
+    ("EXP", Category::Math),
+    ("LN", Category::Math),
+    ("LOG", Category::Math),
+    ("LOG10", Category::Math),
+    ("PI", Category::Math),
+    ("SIN", Category::Math),
+    ("COS", Category::Math),
+    ("TAN", Category::Math),
+    ("ASIN", Category::Math),
+    ("ACOS", Category::Math),
+    ("ATAN", Category::Math),
+    ("ATAN2", Category::Math),
+    ("DEGREES", Category::Math),
+    ("RADIANS", Category::Math),
+    ("PRODUCT", Category::Math),
+    ("SUMPRODUCT", Category::Math),
+    ("SUMSQ", Category::Math),
+    ("QUOTIENT", Category::Math),
+    ("GCD", Category::Math),
+    ("LCM", Category::Math),
+    ("FACT", Category::Math),
+    ("COMBIN", Category::Math),
+    ("RAND", Category::Math),
+    ("RANDBETWEEN", Category::Math),
+    ("SUM", Category::Aggregate),
+    ("AVERAGE", Category::Aggregate),
+    ("COUNT", Category::Aggregate),
+    ("COUNTA", Category::Aggregate),
+    ("COUNTBLANK", Category::Aggregate),
+    ("MIN", Category::Aggregate),
+    ("MAX", Category::Aggregate),
+    ("SUMIF", Category::Aggregate),
+    ("SUMIFS", Category::Aggregate),
+    ("COUNTIF", Category::Aggregate),
+    ("COUNTIFS", Category::Aggregate),
+    ("AVERAGEIF", Category::Aggregate),
+    ("AVERAGEIFS", Category::Aggregate),
+    ("MAXIFS", Category::Aggregate),
+    ("MINIFS", Category::Aggregate),
+    ("MEDIAN", Category::Statistical),
+    ("MODE", Category::Statistical),
+    ("STDEV", Category::Statistical),
+    ("STDEV.S", Category::Statistical),
+    ("STDEV.P", Category::Statistical),
+    ("VAR", Category::Statistical),
+    ("VAR.S", Category::Statistical),
+    ("VAR.P", Category::Statistical),
+    ("LARGE", Category::Statistical),
+    ("SMALL", Category::Statistical),
+    ("RANK", Category::Statistical),
+    ("PERCENTILE", Category::Statistical),
+    ("QUARTILE", Category::Statistical),
+    ("GEOMEAN", Category::Statistical),
+    ("CORREL", Category::Statistical),
+    ("SLOPE", Category::Statistical),
+    ("INTERCEPT", Category::Statistical),
+    ("FORECAST", Category::Statistical),
+    ("IF", Category::Logical),
+    ("IFS", Category::Logical),
+    ("SWITCH", Category::Logical),
+    ("AND", Category::Logical),
+    ("OR", Category::Logical),
+    ("NOT", Category::Logical),
+    ("XOR", Category::Logical),
+    ("IFERROR", Category::Logical),
+    ("IFNA", Category::Logical),
+    ("TRUE", Category::Logical),
+    ("FALSE", Category::Logical),
+    ("ISNUMBER", Category::Information),
+    ("ISTEXT", Category::Information),
+    ("ISBLANK", Category::Information),
+    ("ISERROR", Category::Information),
+    ("ISERR", Category::Information),
+    ("ISNA", Category::Information),
+    ("ISEVEN", Category::Information),
+    ("ISODD", Category::Information),
+    ("NA", Category::Information),
+    ("N", Category::Information),
+    ("CONCATENATE", Category::Text),
+    ("CONCAT", Category::Text),
+    ("TEXTJOIN", Category::Text),
+    ("LEFT", Category::Text),
+    ("RIGHT", Category::Text),
+    ("MID", Category::Text),
+    ("LEN", Category::Text),
+    ("UPPER", Category::Text),
+    ("LOWER", Category::Text),
+    ("PROPER", Category::Text),
+    ("TRIM", Category::Text),
+    ("SUBSTITUTE", Category::Text),
+    ("REPLACE", Category::Text),
+    ("FIND", Category::Text),
+    ("SEARCH", Category::Text),
+    ("REPT", Category::Text),
+    ("EXACT", Category::Text),
+    ("TEXT", Category::Text),
+    ("VALUE", Category::Text),
+    ("T", Category::Text),
+    ("CHAR", Category::Text),
+    ("CODE", Category::Text),
+    ("VLOOKUP", Category::Lookup),
+    ("HLOOKUP", Category::Lookup),
+    ("XLOOKUP", Category::Lookup),
+    ("INDEX", Category::Lookup),
+    ("MATCH", Category::Lookup),
+    ("CHOOSE", Category::Lookup),
+    ("ROWS", Category::Lookup),
+    ("COLUMNS", Category::Lookup),
+    ("ROW", Category::Lookup),
+    ("COLUMN", Category::Lookup),
+    ("PMT", Category::Financial),
+    ("PV", Category::Financial),
+    ("FV", Category::Financial),
+    ("NPV", Category::Financial),
+    ("IRR", Category::Financial),
+    ("NPER", Category::Financial),
+    ("RATE", Category::Financial),
+    ("IPMT", Category::Financial),
+    ("PPMT", Category::Financial),
+    ("SLN", Category::Financial),
+    ("TODAY", Category::DateTime),
+    ("NOW", Category::DateTime),
+    ("DATE", Category::DateTime),
+    ("YEAR", Category::DateTime),
+    ("MONTH", Category::DateTime),
+    ("DAY", Category::DateTime),
+    ("WEEKDAY", Category::DateTime),
+    ("EDATE", Category::DateTime),
+    ("EOMONTH", Category::DateTime),
+    ("DATEDIF", Category::DateTime),
+    ("DAYS", Category::DateTime),
+    ("TIME", Category::DateTime),
+    ("HOUR", Category::DateTime),
+    ("MINUTE", Category::DateTime),
+    ("SECOND", Category::DateTime),
+];
+
+/// Baseline functions the registry does not provide, in baseline order.
+pub fn missing(registry: &FunctionRegistry) -> Vec<&'static str> {
+    CORE_FUNCTIONS
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| !registry.contains(name))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn baseline_names_are_unique_and_upper_case() {
+        let mut seen = HashSet::new();
+        for (name, _) in CORE_FUNCTIONS {
+            assert_eq!(*name, name.to_uppercase());
+            assert!(seen.insert(*name), "{} is listed twice", name);
+        }
+    }
+}

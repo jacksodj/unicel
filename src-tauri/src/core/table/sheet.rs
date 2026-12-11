@@ -665,20 +665,18 @@ fn extract_cell_refs_recursive(
     refs: &mut HashSet<CellAddr>,
     named_range_mapping: Option<&HashMap<String, CellAddr>>,
 ) {
-    match expr {
+    expr.walk(&mut |node| match node {
         Expr::CellRef { col, row } => {
             refs.insert(CellAddr::new(col.clone(), *row));
         }
         Expr::NamedRef { name } => {
-            // Resolve named reference to cell address
-            if let Some(mapping) = named_range_mapping {
-                if let Some(addr) = mapping.get(name) {
-                    refs.insert(addr.clone());
-                }
+            if let Some(addr) = named_range_mapping.and_then(|mapping| mapping.get(name)) {
+                refs.insert(addr.clone());
             }
         }
         Expr::Range { start, end } => {
-            // A range depends on every cell inside it, not just its corners.
+            // A range depends on every cell inside it, not just its corners
+            // (the corners themselves are visited as children).
             if let (Expr::CellRef { col: c1, row: r1 }, Expr::CellRef { col: c2, row: r2 }) =
                 (start.as_ref(), end.as_ref())
             {
@@ -688,37 +686,11 @@ fn extract_cell_refs_recursive(
                 );
                 if let Ok(range) = CellRange::new(&corners.0, &corners.1) {
                     refs.extend(range.addresses());
-                    return;
                 }
-            }
-            extract_cell_refs_recursive(start, refs, named_range_mapping);
-            extract_cell_refs_recursive(end, refs, named_range_mapping);
-        }
-        Expr::Add(l, r)
-        | Expr::Subtract(l, r)
-        | Expr::Multiply(l, r)
-        | Expr::Divide(l, r)
-        | Expr::GreaterThan(l, r)
-        | Expr::LessThan(l, r)
-        | Expr::GreaterOrEqual(l, r)
-        | Expr::LessOrEqual(l, r)
-        | Expr::Equal(l, r)
-        | Expr::NotEqual(l, r)
-        | Expr::And(l, r)
-        | Expr::Or(l, r) => {
-            extract_cell_refs_recursive(l, refs, named_range_mapping);
-            extract_cell_refs_recursive(r, refs, named_range_mapping);
-        }
-        Expr::Negate(e) | Expr::Not(e) => {
-            extract_cell_refs_recursive(e, refs, named_range_mapping);
-        }
-        Expr::Function { args, .. } => {
-            for arg in args {
-                extract_cell_refs_recursive(arg, refs, named_range_mapping);
             }
         }
         _ => {}
-    }
+    });
 }
 
 /// Read-only view of a sheet (plus workbook-level names) for the evaluator.

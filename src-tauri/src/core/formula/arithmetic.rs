@@ -13,10 +13,14 @@
 //!   (`mi/hr * hr -> mi`). Cancelling across scales applies the conversion
 //!   factor to the value (`100 MB * $/KB`). A percentage acts as a pure
 //!   multiplier and disappears from the result unit.
+//! - **Power**: the exponent must be dimensionless; the base's unit exponents
+//!   are multiplied by it.
+//! - **Concatenation** (`&`): both operands become text.
 //! - **Comparison**: numbers must share a dimension and are compared in the
 //!   left operand's unit. Text compares with text, ignoring case.
 
 use super::value::{EvalError, EvalResult, EvalValue};
+use crate::core::units::algebra::transform_unit_exponents;
 use crate::core::units::algebra::{
     build_unit_from_symbols, cancel_and_convert_units, convert_compound_unit, extract_unit_symbols,
     is_percentage_unit,
@@ -245,6 +249,37 @@ impl<'a> Arithmetic<'a> {
         Ok(self.cancelled(value, numerator, denominator))
     }
 
+    /// `base ^ exponent`. The exponent must be dimensionless; the base's
+    /// unit exponents are multiplied by it (`(5 m)^2` is `25 m^2`).
+    pub fn power(&self, base: &EvalResult, exponent: &EvalResult) -> Result<EvalResult, EvalError> {
+        let text_error =
+            || EvalError::InvalidOperation("Cannot raise text values to a power".to_string());
+        let base_value = base.as_number().ok_or_else(text_error)?;
+        let exponent_value = exponent.as_number().ok_or_else(text_error)?;
+        if !exponent.unit.is_dimensionless() {
+            return Err(EvalError::InvalidOperation(format!(
+                "Exponent must be dimensionless, got: {}",
+                exponent.unit
+            )));
+        }
+
+        let unit = if exponent_value == 0.0 {
+            Unit::dimensionless()
+        } else {
+            transform_unit_exponents(&base.unit, exponent_value)
+        };
+        Ok(EvalResult::new(base_value.powf(exponent_value), unit))
+    }
+
+    /// `left & right`: both operands as text, joined.
+    pub fn concat(&self, left: &EvalResult, right: &EvalResult) -> EvalResult {
+        EvalResult::text(format!(
+            "{}{}",
+            display_for_concat(left),
+            display_for_concat(right)
+        ))
+    }
+
     /// `-value`.
     pub fn negate(&self, value: &EvalResult) -> Result<EvalResult, EvalError> {
         let number = value
@@ -304,11 +339,7 @@ impl<'a> Arithmetic<'a> {
     }
 }
 
-/// How a value reads when it is joined to text with `+`.
+/// How a value reads when it is joined to text with `+` or `&`.
 fn display_for_concat(value: &EvalResult) -> String {
-    match &value.value {
-        EvalValue::Text(s) => s.clone(),
-        EvalValue::Number(n) if value.unit.is_dimensionless() => n.to_string(),
-        EvalValue::Number(n) => format!("{} {}", n, value.unit),
-    }
+    value.to_display_text()
 }

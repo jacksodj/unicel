@@ -4,7 +4,6 @@ use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionS
 use crate::core::formula::ast::Expr;
 use crate::core::formula::value::{EvalError, EvalResult};
 use crate::core::units::algebra::transform_unit_exponents;
-use crate::core::units::Unit;
 
 const PRESERVES_UNIT: &str = "Same unit as the argument.";
 
@@ -236,12 +235,6 @@ fn sqrt(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
 
 fn power(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     let base = scope.number(&args[0])?;
-    let exponent = scope.dimensionless(&args[1], "Exponent")?;
-    let value = base.require_number(scope.name())?.powf(exponent);
-    let unit = if exponent == 0.0 {
-        Unit::dimensionless()
-    } else {
-        transform_unit_exponents(&base.unit, exponent)
-    };
-    Ok(EvalResult::new(value, unit))
+    let exponent = scope.number(&args[1])?;
+    scope.arithmetic().power(&base, &exponent)
 }

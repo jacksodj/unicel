@@ -45,57 +45,90 @@ pub fn parse_formula(input: &str) -> Result<Expr, ParseError> {
     Err(ParseError::UnexpectedRule(Rule::formula))
 }
 
+/// Fold `operand (operator operand)*` into a left-associative tree.
+fn parse_binary_chain(
+    pair: pest::iterators::Pair<Rule>,
+    build: fn(&str, Expr, Expr) -> Option<Expr>,
+) -> Result<Expr, ParseError> {
+    let mut pairs = pair.into_inner();
+    let mut left = parse_expr(pairs.next().unwrap())?;
+
+    while let Some(op) = pairs.next() {
+        let right = parse_expr(pairs.next().unwrap())?;
+        left = build(op.as_str(), left, right).ok_or(ParseError::UnexpectedRule(op.as_rule()))?;
+    }
+
+    Ok(left)
+}
+
 fn parse_expr(pair: pest::iterators::Pair<Rule>) -> Result<Expr, ParseError> {
     match pair.as_rule() {
-        Rule::expr => {
-            let mut pairs = pair.into_inner();
-            let mut left = parse_expr(pairs.next().unwrap())?;
+        Rule::comparison => parse_binary_chain(pair, |op, l, r| match op {
+            "=" => Some(Expr::equal(l, r)),
+            "<>" => Some(Expr::not_equal(l, r)),
+            "<" => Some(Expr::less_than(l, r)),
+            "<=" => Some(Expr::less_or_equal(l, r)),
+            ">" => Some(Expr::greater_than(l, r)),
+            ">=" => Some(Expr::greater_or_equal(l, r)),
+            _ => None,
+        }),
 
-            while let Some(op) = pairs.next() {
-                let right = parse_expr(pairs.next().unwrap())?;
+        Rule::concat => parse_binary_chain(pair, |op, l, r| match op {
+            "&" => Some(Expr::new_concat(l, r)),
+            _ => None,
+        }),
 
-                left = match op.as_str() {
-                    "+" => Expr::new_add(left, right),
-                    "-" => Expr::new_subtract(left, right),
-                    _ => return Err(ParseError::UnexpectedRule(op.as_rule())),
-                };
-            }
+        Rule::expr => parse_binary_chain(pair, |op, l, r| match op {
+            "+" => Some(Expr::new_add(l, r)),
+            "-" => Some(Expr::new_subtract(l, r)),
+            _ => None,
+        }),
 
-            Ok(left)
-        }
+        Rule::term => parse_binary_chain(pair, |op, l, r| match op {
+            "*" => Some(Expr::new_multiply(l, r)),
+            "/" => Some(Expr::new_divide(l, r)),
+            _ => None,
+        }),
 
-        Rule::term => {
-            let mut pairs = pair.into_inner();
-            let mut left = parse_expr(pairs.next().unwrap())?;
-
-            while let Some(op) = pairs.next() {
-                let right = parse_expr(pairs.next().unwrap())?;
-
-                left = match op.as_str() {
-                    "*" => Expr::new_multiply(left, right),
-                    "/" => Expr::new_divide(left, right),
-                    _ => return Err(ParseError::UnexpectedRule(op.as_rule())),
-                };
-            }
-
-            Ok(left)
-        }
+        Rule::power => parse_binary_chain(pair, |op, l, r| match op {
+            "^" => Some(Expr::new_power(l, r)),
+            _ => None,
+        }),
 
         Rule::factor => {
-            let mut pairs = pair.into_inner();
-            let first = pairs.next().unwrap();
-
-            if first.as_rule() == Rule::unary_op {
-                let expr = parse_expr(pairs.next().unwrap())?;
-                if first.as_str() == "-" {
-                    Ok(Expr::negate(expr))
+            let mut negations = 0;
+            let mut operand = None;
+            for inner in pair.into_inner() {
+                if inner.as_rule() == Rule::unary_op {
+                    if inner.as_str() == "-" {
+                        negations += 1;
+                    }
                 } else {
-                    Ok(expr) // Unary + is a no-op
+                    operand = Some(parse_expr(inner)?);
                 }
-            } else {
-                parse_expr(first)
             }
+            let mut expr = operand.ok_or(ParseError::UnexpectedRule(Rule::factor))?;
+            for _ in 0..negations {
+                expr = Expr::negate(expr);
+            }
+            Ok(expr)
         }
+
+        Rule::postfix => {
+            let mut pairs = pair.into_inner();
+            let operand = parse_expr(pairs.next().unwrap())?;
+            if pairs.next().is_none() {
+                return Ok(operand);
+            }
+            // `x%` is x/100 carrying the percent unit.
+            let fraction = match operand {
+                Expr::Number(n) => Expr::number(n / 100.0),
+                other => Expr::new_divide(other, Expr::number(100.0)),
+            };
+            Ok(Expr::function("PERCENT", vec![fraction]))
+        }
+
+        Rule::boolean => Ok(Expr::boolean(pair.as_str() == "TRUE")),
 
         Rule::number => {
             let num_str = pair.as_str();
@@ -108,7 +141,7 @@ fn parse_expr(pair: pest::iterators::Pair<Rule>) -> Result<Expr, ParseError> {
         Rule::string_literal => {
             let mut pairs = pair.into_inner();
             let string_content = pairs.next().unwrap().as_str();
-            Ok(Expr::string(string_content))
+            Ok(Expr::string(string_content.replace("\"\"", "\"")))
         }
 
         Rule::currency_with_number => {

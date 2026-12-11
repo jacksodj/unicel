@@ -87,6 +87,61 @@ tests and library), with no behaviour change.
 build generates this one. Tracking it keeps Linux working trees clean.
 *To reverse:* `git rm --cached` it and add it to `.gitignore`.
 
+## Formula language
+
+### D12. Operators follow Excel's precedence
+
+**Decided.** The grammar gained comparison (`= <> < <= > >=`), concatenation
+(`&`), power (`^`) and postfix percent (`50%`), with Excel's precedence:
+comparison, then `&`, then `+ -`, then `* /`, then `^`, then unary minus.
+As in Excel, `^` is left-associative (`2^3^2` is 64) and unary minus binds
+tighter than `^` (`-2^2` is 4).
+
+### D13. `5m^2` is five square metres
+
+**Decided.** An integer exponent directly after a unit belongs to the unit,
+so `5m^2` is the literal `5 m^2`, not `(5 m)^2 = 25 m^2`. Write `(5m)^2` to
+square the quantity. This matches how a typed cell value `5 m^2` reads.
+
+### D14. Unit literals stop before a reference or a call
+
+**Decided (bug fix).** `=100m/A1` used to fail to parse because the unit
+swallowed `/A`. A unit term joined by `/` or `*` must not be followed by a
+digit or `(`, so `100m/A1` is a division and `2m*SUM(A1:A2)` a product.
+
+### D15. Booleans are the numbers 1 and 0
+
+**Decided for now.** `TRUE`, `FALSE` and comparisons evaluate to
+dimensionless 1 or 0, as the existing `GT`/`AND`/`IF` functions already did.
+A cell holding `=A1>B1` shows `1`, where Excel shows `TRUE`. A separate
+boolean value type would touch the file format and the frontend; see O3.
+
+### D16. Printed formulas parse back to the same tree
+
+**Decided (bug fix).** Inserting or deleting rows and columns rewrites
+formulas by printing the AST. The printer emitted `==`, `!=` and infix
+`AND`/`OR`, none of which the grammar accepts. It now prints `=`, `<>` and
+the `AND(...)`, `OR(...)`, `NOT(...)` functions, and escapes quotes in
+strings. A round-trip test covers it.
+
+### D17. The Excel baseline is 150 functions
+
+**Decided.** `core/formula/functions/baseline.rs` lists the Excel functions
+treated as core: math and trigonometry, aggregates and conditional
+aggregates, descriptive statistics, logical, information, text, lookup,
+time-value-of-money, and date/time. `docs/FUNCTIONS.md` is generated from the
+registry and shows progress against it. Left out on purpose: dynamic-array
+functions (`FILTER`, `SORT`, `UNIQUE`), database functions, engineering and
+cube functions, and anything that needs cross-sheet references.
+
+### D18. Dates are Excel serial day numbers
+
+**Decided for now.** Date functions take and return serial day numbers
+(1900 date system), as Excel does internally. There is no date value type or
+date display format yet, so `=TODAY()` shows a number unless wrapped in
+`TEXT(..., "yyyy-mm-dd")`. Durations that date functions return (`DAYS`,
+`DATEDIF`) carry time units. See O4.
+
 ## Open questions
 
 ### O1. Incompatible additions: error or soft warning?
@@ -102,3 +157,14 @@ arithmetic. Left as is until the owner chooses.
 **Open (planned).** `commands/workbook.rs` contains display conversion, unit
 parsing and cell-input parsing that duplicate or belong in `core`. Planned as
 its own change so the engine refactor stays reviewable.
+
+### O3. A boolean value type
+
+**Open.** See D15. Adding `Boolean` to `CellValue`/`EvalValue` would let
+cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
+`.usheet` schema and the frontend cell type.
+
+### O4. A date value type
+
+**Open.** See D18. Options: a `date` unit with special arithmetic
+(`date - date = days`), or a number format on the cell as in Excel.
