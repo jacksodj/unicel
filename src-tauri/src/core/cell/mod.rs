@@ -28,6 +28,12 @@ pub struct Cell {
 
     /// Warning message if the cell has a unit compatibility issue
     warning: Option<String>,
+
+    /// For a cell in error, the Excel error code of the failure (`#N/A`,
+    /// `#DIV/0!`, ...), so formulas that refer to the cell see the same
+    /// kind of error. Set by recalculation; not saved to files.
+    #[serde(skip)]
+    error_code: Option<String>,
 }
 
 /// The value of a cell
@@ -55,6 +61,7 @@ impl Cell {
             display_unit: None,
             formula: None,
             warning: None,
+            error_code: None,
         }
     }
 
@@ -66,6 +73,7 @@ impl Cell {
             display_unit: None,
             formula: None,
             warning: None,
+            error_code: None,
         }
     }
 
@@ -77,6 +85,7 @@ impl Cell {
             display_unit: None,
             formula: Some(formula.into()),
             warning: None,
+            error_code: None,
         }
     }
 
@@ -101,6 +110,7 @@ impl Cell {
             display_unit: None,
             formula: None,
             warning: None,
+            error_code: None,
         }
     }
 
@@ -165,6 +175,18 @@ impl Cell {
     /// Set the cell value (for formula evaluation results)
     pub fn set_value(&mut self, value: CellValue) {
         self.value = value;
+        self.error_code = None;
+    }
+
+    /// Put the cell in error, remembering which kind of error it is.
+    pub fn set_error(&mut self, code: &str, message: String) {
+        self.value = CellValue::Error(message);
+        self.error_code = Some(code.to_string());
+    }
+
+    /// The Excel error code of a cell in error, when recalculation set it.
+    pub fn error_code(&self) -> Option<&str> {
+        self.error_code.as_deref()
     }
 
     /// Set the storage unit (when value is computed)
@@ -380,6 +402,7 @@ mod tests {
             display_unit: None,
             formula: None,
             warning: None,
+            error_code: None,
         };
         assert_eq!(format!("{}", error_cell), "ERROR: Test error");
     }

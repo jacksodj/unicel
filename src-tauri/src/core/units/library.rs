@@ -1,7 +1,7 @@
 // Built-in unit library with Tier 1 units
 
 use super::{BaseDimension, Unit};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Conversion factor from one unit to another
 /// Stores conversions as rational numbers (numerator/denominator) to preserve precision
@@ -57,7 +57,9 @@ impl ConversionFactor {
 #[derive(Debug)]
 pub struct UnitLibrary {
     units: HashMap<String, Unit>,
-    conversions: HashMap<(String, String), ConversionFactor>,
+    /// Ordered, so the search for a multi-step conversion visits
+    /// neighbours in the same order every run and always finds the same path.
+    conversions: BTreeMap<(String, String), ConversionFactor>,
 }
 
 impl UnitLibrary {
@@ -65,7 +67,7 @@ impl UnitLibrary {
     pub fn new() -> Self {
         let mut library = Self {
             units: HashMap::new(),
-            conversions: HashMap::new(),
+            conversions: BTreeMap::new(),
         };
 
         library.add_length_units();
@@ -102,6 +104,13 @@ impl UnitLibrary {
     /// Check if a unit symbol exists
     pub fn contains(&self, symbol: &str) -> bool {
         self.units.contains_key(symbol)
+    }
+
+    /// Every symbol the library defines, in sorted order.
+    pub fn symbols(&self) -> impl Iterator<Item = &str> {
+        let mut symbols: Vec<&str> = self.units.keys().map(String::as_str).collect();
+        symbols.sort_unstable();
+        symbols.into_iter()
     }
 
     /// Convert a value from one unit to another
@@ -729,8 +738,8 @@ impl UnitLibrary {
         self.add_unit("Pb", Unit::simple("Pb", BaseDimension::DigitalStorage));
 
         // Tokens (for LLMs)
-        self.add_unit("Tok", Unit::simple("Tok", BaseDimension::DigitalStorage));
-        self.add_unit("MTok", Unit::simple("MTok", BaseDimension::DigitalStorage));
+        self.add_unit("Tok", Unit::simple("Tok", BaseDimension::tokens()));
+        self.add_unit("MTok", Unit::simple("MTok", BaseDimension::tokens()));
 
         // Byte conversions (using powers of 1024 with rational numbers for exact arithmetic)
         self.add_conversion("KB", "B", ConversionFactor::from_rational(1024, 1));
@@ -834,6 +843,17 @@ impl Default for UnitLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbols_are_sorted_and_cover_the_library() {
+        let library = UnitLibrary::new();
+        let symbols: Vec<&str> = library.symbols().collect();
+        assert!(symbols.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(symbols.iter().all(|symbol| library.contains(symbol)));
+        for symbol in ["m", "ft", "USD", "GB", "month", "C"] {
+            assert!(symbols.contains(&symbol), "missing {symbol}");
+        }
+    }
 
     #[test]
     fn test_unit_library_contains_tier1_units() {

@@ -64,6 +64,10 @@ pub enum Expr {
     /// Boolean literal (TRUE or FALSE)
     Boolean(bool),
 
+    /// A reference to a row or column that has been deleted (`#REF!`).
+    /// Evaluating it is an error.
+    RefError,
+
     /// Comparison operators
     GreaterThan(Box<Expr>, Box<Expr>),
     LessThan(Box<Expr>, Box<Expr>),
@@ -221,7 +225,8 @@ impl Expr {
             | Expr::String(_)
             | Expr::CellRef { .. }
             | Expr::NamedRef { .. }
-            | Expr::Boolean(_) => Vec::new(),
+            | Expr::Boolean(_)
+            | Expr::RefError => Vec::new(),
             Expr::Range { start, end } => vec![start, end],
             Expr::Add(l, r)
             | Expr::Subtract(l, r)
@@ -252,7 +257,8 @@ impl Expr {
             | Expr::String(_)
             | Expr::CellRef { .. }
             | Expr::NamedRef { .. }
-            | Expr::Boolean(_) => self.clone(),
+            | Expr::Boolean(_)
+            | Expr::RefError => self.clone(),
             Expr::Range { start, end } => {
                 let (start, end) = pair(start, end);
                 Expr::Range { start, end }
@@ -430,6 +436,7 @@ impl std::fmt::Display for Expr {
                 write!(f, ")")
             }
             Expr::Boolean(b) => write!(f, "{}", if *b { "TRUE" } else { "FALSE" }),
+            Expr::RefError => write!(f, "#REF!"),
             Expr::GreaterThan(l, r) => self.fmt_binary(f, l, ">", r),
             Expr::LessThan(l, r) => self.fmt_binary(f, l, "<", r),
             Expr::GreaterOrEqual(l, r) => self.fmt_binary(f, l, ">=", r),

@@ -27,8 +27,7 @@ fn cells(entries: &[(&str, &str)]) -> Cells {
     let library = UnitLibrary::new();
     let content = |source: &str| match source {
         "" => CellContent::Empty,
-        "#N/A" => CellContent::Error(EvalError::NotAvailable("NA()".to_string()).to_string()),
-        "#DIV/0!" => CellContent::Error(EvalError::DivisionByZero.to_string()),
+        "#N/A" | "#DIV/0!" => CellContent::Error(source.to_string()),
         text if text.starts_with('\'') => CellContent::Text(text[1..].to_string()),
         literal => Evaluator::new(&library)
             .eval(&parse_formula(literal).expect("cell literal parses"))
@@ -264,7 +263,9 @@ fn n_keeps_numbers_and_turns_text_into_zero() {
     assert!(value(&c, "=N(A3)").unit.is_dimensionless());
     assert!(is_div0(&c, "=N(1/0)"));
     assert!(is_na(&c, "=N(NA())"));
-    assert!(is_invalid(&c, "=N(A4)"));
+    // A reference to a failed cell fails the same way.
+    assert!(is_div0(&c, "=N(A4)"));
+    assert!(is_na(&c, "=N(A5)"));
 }
 
 #[test]

@@ -69,3 +69,29 @@ fn a_blank_row_inserted_into_a_counted_range_is_counted() {
 
     assert_eq!(number(&state, "B1"), 1.0);
 }
+
+#[test]
+fn deleting_the_last_row_of_a_range_shrinks_it() {
+    let state = sheet(&[
+        ("A1", "1 m"),
+        ("A2", "2 m"),
+        ("A3", "3 m"),
+        ("A4", "=SUM(A1:A3)"),
+    ]);
+    delete_row_impl(&state, 3).unwrap();
+    assert_eq!(cell(&state, "A3").formula.as_deref(), Some("=SUM(A1:A2)"));
+    assert_eq!(number(&state, "A3"), 3.0);
+}
+
+#[test]
+fn a_formula_that_referred_to_a_deleted_row_is_a_reference_error() {
+    let state = sheet(&[("A1", "1 m"), ("A2", "2 m"), ("A3", "=A1 + A2")]);
+    delete_row_impl(&state, 2).unwrap();
+    let total = cell(&state, "A2");
+    assert_eq!(total.formula.as_deref(), Some("=A1 + #REF!"));
+    assert!(
+        matches!(total.value, CellValueData::Error { .. }),
+        "{:?}",
+        total.value
+    );
+}

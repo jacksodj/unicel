@@ -12,10 +12,8 @@ use unicel_lib::core::units::{BaseDimension, Unit, UnitLibrary};
 /// the dimension each one has. Temperature is kept apart (its conversions
 /// have offsets, so it has no meaningful product or ratio).
 ///
-/// Left out on purpose: `Tok`/`MTok` (the library files tokens under
-/// `DigitalStorage`, so they are "compatible" with bytes but no conversion
-/// exists; see `token_units_are_compatible_with_bytes_but_not_convertible`
-/// in `prop_units.rs`).
+/// Tokens (`Tok`, `MTok`) are a custom dimension of their own and are
+/// checked separately in `prop_units.rs`.
 pub const POOL: &[(&str, BaseDimension)] = &[
     ("m", BaseDimension::Length),
     ("cm", BaseDimension::Length),

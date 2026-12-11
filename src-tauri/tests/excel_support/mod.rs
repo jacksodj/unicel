@@ -47,7 +47,7 @@ impl Book {
 
     /// Continue on a new sheet.
     pub fn add_sheet(&mut self, name: &str) -> &mut Self {
-        self.sheet = self.workbook.add_sheet_with_name(name);
+        self.sheet = self.workbook.add_sheet_with_name(name).unwrap();
         self
     }
 

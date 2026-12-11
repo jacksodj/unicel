@@ -1,66 +1,32 @@
 // Unicel MCP Server Binary
-// Exposes Unicel workbook operations via Model Context Protocol (JSON-RPC over STDIO)
+//
+// Exposes a Unicel workbook through the Model Context Protocol (JSON-RPC over
+// STDIO). All the logic lives in the library (`unicel_lib::mcp`), where it is
+// compiled and tested; this file only sets up logging and reads the command
+// line. It is not declared in Cargo.toml (see docs/MCP_SERVER.md).
 //
 // Usage:
 //   unicel-mcp-server [workbook_file]
 //
-// If no workbook file is provided, starts with an empty workbook.
-// Reads JSON-RPC requests from stdin and writes responses to stdout.
+// With a file, the server serves that workbook (creating it on the first
+// save_workbook if it does not exist yet). Without one, it starts with an
+// empty workbook. Requests are read from stdin, responses written to stdout,
+// logs to stderr.
 
-use std::env;
 use std::path::PathBuf;
-use unicel_lib::core::units::UnitLibrary;
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::json::WorkbookFile;
-use unicel_lib::mcp::McpServer;
 
 fn main() {
-    // Initialize tracing for logging
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
-        .with_writer(std::io::stderr) // Log to stderr to keep stdout clean for JSON-RPC
+        .with_writer(std::io::stderr) // stdout carries the JSON-RPC messages
         .init();
 
-    // Parse command line arguments
-    let args: Vec<String> = env::args().collect();
-
-    // Load or create workbook
-    let workbook = if args.len() > 1 {
-        let path = PathBuf::from(&args[1]);
-        match WorkbookFile::load_from_file(&path) {
-            Ok(file) => match file.to_workbook() {
-                Ok(wb) => {
-                    tracing::info!("Loaded workbook from: {:?}", path);
-                    wb
-                }
-                Err(e) => {
-                    tracing::error!("Failed to deserialize workbook from {:?}: {}", path, e);
-                    tracing::info!("Starting with empty workbook");
-                    Workbook::new("Untitled")
-                }
-            },
-            Err(e) => {
-                tracing::error!("Failed to load file {:?}: {}", path, e);
-                tracing::info!("Starting with empty workbook");
-                Workbook::new("Untitled")
-            }
-        }
-    } else {
-        tracing::info!("Starting with empty workbook");
-        Workbook::new("Untitled")
-    };
-
-    // Create unit library
-    let unit_library = UnitLibrary::new();
-
-    // Create and run MCP server
-    let mut server = McpServer::new(workbook, unit_library);
-
-    if let Err(e) = server.run() {
-        tracing::error!("Server error: {}", e);
+    let path = std::env::args_os().nth(1).map(PathBuf::from);
+    if let Err(e) = unicel_lib::mcp::run_stdio(path.as_deref()) {
+        tracing::error!("{}", e);
         std::process::exit(1);
     }
 }

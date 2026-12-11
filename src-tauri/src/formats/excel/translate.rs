@@ -307,6 +307,7 @@ impl Translator<'_, '_> {
             Expr::NumberWithUnit { value, .. } => Ok(XExpr::Number(*value)),
             Expr::String(s) => Ok(XExpr::Text(s.clone())),
             Expr::Boolean(b) => Ok(XExpr::Bool(*b)),
+            Expr::RefError => Err("the formula refers to a deleted row or column".to_string()),
             Expr::CellRef { col, row } => excel_ref(col, *row)
                 .map(XExpr::Ref)
                 .ok_or_else(|| format!("invalid cell reference {col}{row}")),
@@ -449,6 +450,20 @@ impl Translator<'_, '_> {
         let x = numeric_booleans(x);
         if value.unit.is_dimensionless() {
             Ok(x)
+        } else if value.unit.canonical() == "%" {
+            // Unicel writes the fraction 0.15 as "15%"; the number joined
+            // to the text is the scaled one, so that is the one to check.
+            if !excel_text_matches(n * 100.0) {
+                return Err(format!(
+                    "Excel would write the percentage {} differently when joining it to text",
+                    n * 100.0
+                ));
+            }
+            Ok(XExpr::binary(
+                BinOp::Concat,
+                XExpr::binary(BinOp::Mul, x, XExpr::Number(100.0)),
+                XExpr::Text("%".to_string()),
+            ))
         } else {
             Ok(XExpr::binary(
                 BinOp::Concat,

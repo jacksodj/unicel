@@ -21,15 +21,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     create_mathematical_sheet(&mut workbook)?;
 
     // Sheet 2: Aggregation Functions
-    workbook.add_sheet_with_name("Aggregation Functions");
+    workbook.add_sheet_with_name("Aggregation Functions")?;
     create_aggregation_sheet(&mut workbook)?;
 
     // Sheet 3: Logic Functions
-    workbook.add_sheet_with_name("Logic Functions");
+    workbook.add_sheet_with_name("Logic Functions")?;
     create_logic_sheet(&mut workbook)?;
 
     // Sheet 4: Real-World Examples
-    workbook.add_sheet_with_name("Real-World Examples");
+    workbook.add_sheet_with_name("Real-World Examples")?;
     create_examples_sheet(&mut workbook)?;
 
     // Save to file

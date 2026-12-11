@@ -5,6 +5,7 @@ use tauri::{Manager, State};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use unicel_lib::commands::{AppState, CellData, NamedRangeInfo, WorkbookInfo};
 use unicel_lib::core::settings::UnitPreferences;
+use unicel_lib::formats::json::LoadWarning;
 
 // Tauri command definitions (must be in binary crate for macro to work)
 
@@ -36,6 +37,11 @@ fn save_workbook(state: State<AppState>, path: String) -> Result<(), String> {
 #[tauri::command]
 fn load_workbook(state: State<AppState>, path: String) -> Result<(), String> {
     unicel_lib::commands::load_workbook_impl(&state, path)
+}
+
+#[tauri::command]
+fn get_load_warnings(state: State<AppState>) -> Vec<LoadWarning> {
+    unicel_lib::commands::get_load_warnings_impl(&state)
 }
 
 #[tauri::command]
@@ -115,7 +121,8 @@ fn export_to_excel(state: State<AppState>, path: String) -> Result<(), String> {
 
 #[tauri::command]
 fn get_example_workbook_path(app: tauri::AppHandle, filename: String) -> Result<String, String> {
-    use std::path::PathBuf;
+    // Only a bare file name inside the examples folder may be asked for.
+    unicel_lib::commands::validate_example_filename(&filename)?;
 
     // Try to resolve as a bundled resource first (works in production)
     let resource_path = format!("examples/{}", filename);
@@ -128,13 +135,17 @@ fn get_example_workbook_path(app: tauri::AppHandle, filename: String) -> Result<
         }
     }
 
-    // Fallback for development mode: look in src-tauri/examples/
-    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("examples")
-        .join(&filename);
+    // Fallback for development builds only: look in src-tauri/examples/.
+    // Release builds must not carry the build machine's source path.
+    #[cfg(debug_assertions)]
+    {
+        let dev_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join(&filename);
 
-    if dev_path.exists() {
-        return Ok(dev_path.to_string_lossy().to_string());
+        if dev_path.exists() {
+            return Ok(dev_path.to_string_lossy().to_string());
+        }
     }
 
     Err(format!("Example file not found: {}", filename))
@@ -204,6 +215,15 @@ fn create_named_range(
     cell_address: String,
 ) -> Result<(), String> {
     unicel_lib::commands::create_named_range_impl(&state, name, sheet_index, cell_address)
+}
+
+#[tauri::command]
+fn rename_named_range(
+    state: State<AppState>,
+    old_name: String,
+    new_name: String,
+) -> Result<(), String> {
+    unicel_lib::commands::rename_named_range_impl(&state, old_name, new_name)
 }
 
 #[tauri::command]
@@ -311,6 +331,7 @@ fn main() {
             set_cell,
             save_workbook,
             load_workbook,
+            get_load_warnings,
             get_current_file,
             get_recent_files,
             set_display_mode,
@@ -333,6 +354,7 @@ fn main() {
             sheet_has_data,
             list_named_ranges,
             create_named_range,
+            rename_named_range,
             delete_named_range,
             get_named_range,
             get_named_range_for_cell,

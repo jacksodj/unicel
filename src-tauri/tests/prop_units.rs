@@ -222,16 +222,17 @@ fn compatible_pool_units_are_convertible() {
     }
 }
 
-/// Deferred finding (`core/units/parser.rs` also files tokens under
-/// `DigitalStorage`, and that file belongs to another change): `Tok` is
-/// "compatible" with bytes, yet no conversion exists, so `1 Tok + 1 B`
-/// fails soft with an "incompatible units" warning between two compatible
-/// units.
 #[test]
-#[ignore = "tokens share the DigitalStorage dimension with bytes but have no conversion (library.rs + units/parser.rs)"]
-fn token_units_are_compatible_with_bytes_but_not_convertible() {
-    assert!(unit("Tok").is_compatible(&unit("B")));
-    assert!(library().convert(1.0, "Tok", "B").is_some());
+fn tokens_are_their_own_dimension() {
+    // Tokens convert among themselves and not to bytes.
+    assert!(unit("Tok").is_compatible(&unit("MTok")));
+    assert!(close(
+        library().convert(2.0, "MTok", "Tok").unwrap(),
+        2_000_000.0,
+        1e-12
+    ));
+    assert!(!unit("Tok").is_compatible(&unit("B")));
+    assert!(library().convert(1.0, "Tok", "B").is_none());
 }
 
 // Regression tests for defects the properties above found (all fixed).

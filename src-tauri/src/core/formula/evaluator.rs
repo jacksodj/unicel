@@ -111,6 +111,10 @@ impl<'a> Evaluator<'a> {
 
             Expr::Boolean(b) => Ok(EvalResult::boolean(*b)),
 
+            Expr::RefError => Err(EvalError::CellNotFound(
+                "a row or column this formula referred to was deleted".to_string(),
+            )),
+
             Expr::CellRef { col, row } => self.eval_cell(&CellAddr::new(col.clone(), *row)),
 
             Expr::NamedRef { name } => self.context.named(name),
@@ -163,10 +167,14 @@ impl<'a> Evaluator<'a> {
                 "Cell {} is empty",
                 addr
             ))),
-            CellContent::Error(e) => Err(EvalError::InvalidOperation(format!(
-                "Cell {} has error: {}",
-                addr, e
-            ))),
+            // A reference to a failed cell fails the same way, so `#N/A`,
+            // `#DIV/0!`, `#REF!` and `#NAME?` travel as they do in Excel.
+            CellContent::Error(e) => Err(match EvalError::from_cell_error(&e) {
+                EvalError::InvalidOperation(_) => {
+                    EvalError::InvalidOperation(format!("Cell {} has error: {}", addr, e))
+                }
+                same_kind => same_kind,
+            }),
         }
     }
 

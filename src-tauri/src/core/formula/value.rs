@@ -49,6 +49,24 @@ impl EvalError {
         }
     }
 
+    /// The error a formula gets when it reads a cell that is in error.
+    ///
+    /// `text` is the cell's error as its context reports it
+    /// ([`CellContent::Error`](super::context::CellContent)): when it
+    /// begins with an Excel error code, the result has that same code, so
+    /// `#N/A`, `#DIV/0!`, `#REF!` and `#NAME?` travel through formulas as
+    /// they do in Excel. Anything else is `#VALUE!`.
+    pub fn from_cell_error(text: &str) -> EvalError {
+        let code = text.split([':', ' ']).next().unwrap_or_default();
+        match code {
+            "#N/A" => EvalError::NotAvailable(text.to_string()),
+            "#DIV/0!" => EvalError::DivisionByZero,
+            "#REF!" => EvalError::CellNotFound(text.to_string()),
+            "#NAME?" => EvalError::NamedRefNotFound(text.to_string()),
+            _ => EvalError::InvalidOperation(text.to_string()),
+        }
+    }
+
     /// Whether this is the "not available" error that `IFNA`/`ISNA` test for.
     pub fn is_not_available(&self) -> bool {
         matches!(self, EvalError::NotAvailable(_))
@@ -134,12 +152,17 @@ impl EvalResult {
     }
 
     /// The value as display text: text as is, a bare number for a
-    /// dimensionless value, and `number unit` otherwise.
+    /// dimensionless value, `15%` for a percentage and `number unit`
+    /// otherwise. Numbers are written to 15 significant digits, as Excel
+    /// does, so `0.1 + 0.2` reads `0.3`.
     pub fn to_display_text(&self) -> String {
         match &self.value {
             EvalValue::Text(s) => s.clone(),
-            EvalValue::Number(n) if self.unit.is_dimensionless() => n.to_string(),
-            EvalValue::Number(n) => format!("{} {}", n, self.unit),
+            EvalValue::Number(n) if self.unit.is_dimensionless() => display_number(*n),
+            EvalValue::Number(n) if self.unit.canonical() == "%" => {
+                format!("{}%", display_number(n * 100.0))
+            }
+            EvalValue::Number(n) => format!("{} {}", display_number(*n), self.unit),
         }
     }
 
@@ -164,4 +187,16 @@ impl EvalResult {
             EvalValue::Text(_) => panic!("Expected number, got text"),
         }
     }
+}
+
+/// A number as text, to 15 significant digits (binary noise such as
+/// `0.30000000000000004` is not shown).
+pub fn display_number(n: f64) -> String {
+    if !n.is_finite() {
+        return n.to_string();
+    }
+    // Round to 15 significant digits, then print the shortest text for that.
+    format!("{:.14e}", n)
+        .parse::<f64>()
+        .map_or_else(|_| n.to_string(), |rounded| rounded.to_string())
 }

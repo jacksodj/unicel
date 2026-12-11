@@ -132,7 +132,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sheet1.recalculate(&changed1)?;
 
     // Sheet 2: European Holdings (EUR)
-    let sheet2_idx = workbook.add_sheet_with_name("EU Holdings");
+    let sheet2_idx = workbook.add_sheet_with_name("EU Holdings")?;
     let sheet2 = workbook.get_sheet_mut(sheet2_idx).unwrap();
 
     sheet2.set(
@@ -206,7 +206,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sheet2.recalculate(&changed2)?;
 
     // Sheet 3: UK Holdings (GBP)
-    let sheet3_idx = workbook.add_sheet_with_name("UK Holdings");
+    let sheet3_idx = workbook.add_sheet_with_name("UK Holdings")?;
     let sheet3 = workbook.get_sheet_mut(sheet3_idx).unwrap();
 
     sheet3.set(
@@ -280,7 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sheet3.recalculate(&changed3)?;
 
     // Sheet 4: Portfolio Summary
-    let sheet4_idx = workbook.add_sheet_with_name("Summary");
+    let sheet4_idx = workbook.add_sheet_with_name("Summary")?;
     let sheet4 = workbook.get_sheet_mut(sheet4_idx).unwrap();
 
     sheet4.set(CellAddr::new("A", 1), Cell::with_text("Portfolio Summary"))?;

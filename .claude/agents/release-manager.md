@@ -37,9 +37,10 @@ Guide and execute the release process for Unicel, from version bumping to publis
 ## Standard Workflow
 
 ### 1. Check Current Version
-Read both version files:
+Read the version files:
 - `package.json`: Frontend version
 - `src-tauri/tauri.conf.json`: App version
+- `Cargo.toml` (workspace root, `[workspace.package]`): Rust crate version; it must match the other two (`tests/version_consistency.rs` enforces this)
 
 Show current version to user.
 

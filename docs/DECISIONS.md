@@ -298,6 +298,134 @@ never give them valid input, so they are covered only by their own tests.
   date, as in Excel.
 - `ISODD` was not treated as a TRUE/FALSE function by the exporter.
 
+### D26. Dates use Excel's 1900 date system exactly
+
+**Decided.** The date functions counted real days from 1899-12-30, which
+put serials 1 to 59 one day off Excel, while `TEXT` already reproduced
+Excel. Both now use Excel's numbering, including its fictitious
+1900-02-29 (serial 60): `DATE(1900,1,1)` is 1, `DATE(1900,2,29)` is 60,
+`DAY(60)` is 29, and `WEEKDAY` counts from the serial as Excel does.
+Nothing changes from 1900-03-01 on. LibreOffice, which counts real days,
+differs below serial 61; the export test lists that as understood.
+
+### D27. An error keeps its kind in the cells that refer to it
+
+**Decided.** A cell in error now remembers its Excel error code (set by
+recalculation, not saved to files; a loaded workbook is recalculated). A
+formula that refers to a `#N/A` cell is `#N/A` and one that refers to a
+`#DIV/0!` cell is `#DIV/0!`, as in Excel, where both used to become a
+generic error. `ISNA`, `ISERR` and `IFNA` across cells no longer rely on
+matching message text.
+
+### D28. Numbers joined to text read as Excel writes them
+
+**Decided.** Text made from a number uses 15 significant digits
+(`"" & (0.1 + 0.2)` is `0.3`), and a percentage reads `15%`.
+
+### D29. Unit-layer corrections
+
+**Decided.**
+- Token counts (`Tok`, `MTok`) are their own dimension. They used to be
+  filed under digital storage, which made them "compatible" with bytes
+  although no conversion exists.
+- Loading a `.usheet` uses the engine's unit parser, so a unit read from a
+  file is the same unit as one typed into a cell. The loader's own table is
+  gone.
+- The search for a multi-step conversion now visits units in a fixed
+  order, so a result cannot differ in its last digits between runs.
+
+### D30. Deleted references are errors, and ranges shrink
+
+**Decided.** Deleting a row or column used to rewrite a reference to it
+as the text `"#REF!"`, so `=A1 + A2` with row 2 deleted joined text
+instead of failing. `#REF!` is now part of the formula language: it
+prints and parses as `#REF!` and evaluating it is a reference error. A
+range no longer breaks when a row or column at its edge is deleted; it
+shrinks, as in Excel (`SUM(A1:A3)` with row 3 deleted is `SUM(A1:A2)`).
+Only a range that lay entirely in the deleted row or column becomes
+`#REF!`.
+
+### D31. Build hygiene
+
+**Decided.**
+- Removed six dependencies that nothing used: `rusqlite` (which compiled a
+  bundled SQLite), `reqwest`, `tokio`, `uuid`, `indexmap` and `anyhow`.
+  The lockfile lost about 400 lines. *To reverse:* restore the lines in
+  the two `Cargo.toml` files.
+- The Cargo workspace version was 0.4.2 while `package.json` and
+  `tauri.conf.json` said 0.5.1, so saved files and the MCP server reported
+  the older number. All three are 0.5.1, and
+  `tests/version_consistency.rs` fails if they drift. A release must bump
+  the workspace `Cargo.toml` too.
+- The repository URL in `Cargo.toml` and the clone and issue links in the
+  user guide and demo script point at `jacksodj/unicel`.
+
+## Workbook, file format and MCP server
+
+### D32. Structural edits, names and recalculation belong to the workbook
+
+**Decided.** Inserting and deleting rows and columns are `Workbook`
+operations (`apply_structural_edit` and six wrappers); the commands call
+them. They move named ranges with their cells, rebuild dependencies and
+recalculate every sheet. `Workbook::set_cell`, `recalculate_all` and
+`rebuild_dependencies` are the entry points for edits and loads. Existing
+command names, arguments and DTOs are unchanged; `get_load_warnings` and
+`rename_named_range` are new.
+
+*Behaviour changes, for review:*
+- A name whose cell is deleted is removed.
+- Sheet names must be unique, ignoring case; `add_sheet` picks the next
+  free default name.
+- Creating a name that exists is an error (the UI's create used to
+  overwrite). A cell label that already names a different cell is an
+  error; it used to move the name silently.
+- Removing or renaming a name recalculates, so formulas that used the old
+  name show an error. Renaming does not rewrite formulas that use the
+  name.
+- Zero, negative and non-finite currency rates are rejected.
+
+### D33. Loading reports what it could not read; saving is atomic
+
+**Decided.** `to_workbook_with_warnings` returns the workbook and a list
+of warnings; a formula that is circular or does not parse is kept as its
+text and shows an error instead of being dropped. Saving writes a
+temporary file in the same directory, syncs it and renames it over the
+target. The format version is compared by major number (a newer minor
+loads with a warning). `created_at` is preserved across saves. All four
+example workbooks load without warnings and round-trip unchanged
+(`tests/file_roundtrip.rs`). Nothing in the UI shows load warnings yet.
+
+### D34. The MCP server evaluates, saves and tells the truth
+
+**Decided.** See `docs/MCP_SERVER.md` for the tool list and shapes.
+*Wire-format changes, for review:*
+- Protocol field names are camelCase as MCP specifies (`isError`,
+  `mimeType`, `listChanged`).
+- `dimension` is a stable name (`Length`, `Length/Time`, `Length^2`)
+  where it was Rust debug text (`Simple(Length)`).
+- `write_cell` parses text as the app does (`"5 m"` is five metres),
+  recalculates, and returns the cell and `saved: false`.
+- `write_range` takes `range` and `values`. `query_table` and
+  `append_row`, which were stubs, are no longer advertised.
+- `convert_value` and `get_conversion_rate` use the engine's conversion;
+  a temperature conversion returns a formula instead of a single rate.
+- Unknown arguments are rejected; "not initialized" is error -32600.
+- The standalone server refuses to start on a file it cannot read (it
+  used to fall back to an empty workbook, which a save could then write
+  over the file).
+
+*Not done:* the standalone binary is still not a declared Cargo target
+(the `[[bin]]` block in `src-tauri/Cargo.toml` is commented out), so
+`cargo build` does not produce `unicel-mcp-server`. Its source is compiled
+by `tests/mcp_protocol.rs`, so it cannot rot. Enabling the target may
+affect how Tauri bundles the app, which is why it is left for the owner.
+
+### D35. Cell addresses are parsed strictly
+
+**Decided.** `CellAddr::parse` accepted any text that contained letters
+and digits (`1A`, `A1B2`, `Sheet2!A1`). It now accepts column letters
+followed by a row of 1 or more, each optionally preceded by `$`.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -384,45 +512,81 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
 
 ### O5. Two date epochs before 1 March 1900
 
-**Open (to fix).** The date functions count from 1899-12-30, so serials
-below 61 are one day off Excel's, while `TEXT` reproduces Excel's 1900
-system including its fictitious 29 February 1900. They agree from
-1900-03-01 on. One of the two should change.
+**Resolved.** See D26.
 
 ### O6. Error kind is lost between cells
 
-**Open (to fix).** A cell stores its error as text, so `ISNA`/`IFNA` on a
-reference to a cell holding `#N/A` recognise it by message. `CellValue::Error`
-should carry the error kind.
+**Resolved.** See D27.
 
 ### O7. Text shown for numbers
 
-**Open.** A number joined to text uses the shortest round-trip form
-(`0.30000000000000004`) where Excel shows 15 significant digits, and a
-percentage reads `0.15 %` rather than `15%`.
+**Resolved.** See D28.
 
 ### O8. Loose ends in the unit layer
 
-**Open (to fix).**
-- `formats/json.rs` parses unit text with its own table; it should call
-  `parse_unit_lenient`.
-- `UnitLibrary::convert` searches conversion paths in hash-map order, so
-  multi-hop results can differ in the last digits between runs
-  (`mi` to `km` as 1.60934 or 1.609344).
-- `algebra::convert_compound_unit` (used by formula arithmetic) is weaker
-  than `conversion::convert_value` and should delegate to it.
+**Partly resolved** (D29). Still open:
+- `algebra::convert_compound_unit` (formula arithmetic and `CONVERT`) and
+  `conversion::convert_value` (display) are two compound converters. They
+  differ on purpose in one respect: display uses fixed rate periods for
+  denominators (a month is 730 hours), formulas use calendar factors (a
+  month is 365/12 days). Whether rates in formulas should use the fixed
+  periods too is an owner decision.
+- The CGS/MKS defaults sit in the command layer and belong on
+  `UnitPreferences`.
+- `UnitLibrary` cannot list its units, so the MCP server keeps a
+  hard-coded list for `list_compatible_units`.
 
-### O9. Found by the property checks, not yet fixed
+### O9. Found by the property checks
 
-**Open (to fix).**
-- Token units (`Tok`, `MTok`) share the digital-storage dimension with
-  bytes but have no conversion to them, so `1 Tok + 1 B` is reported as
-  compatible and then fails soft. Tokens should be their own dimension.
-- Structural edits do not recalculate: a formula that referred to a
-  deleted row keeps its old value, and a range that grew over an inserted
-  row shows a stale `COUNTBLANK`. The commands should recalculate after
-  the edit.
-- A reference to a deleted cell is rewritten as the text `"#REF!"`, so
-  `=A1+<deleted>` concatenates instead of giving a reference error.
+**Partly resolved**: tokens are their own dimension (D29), structural
+edits recalculate the sheet, and deleted references are real errors
+(D30). Still open:
 - A range is expanded cell by cell (and gets one dependency edge per
-  cell), so a very large range such as `A1:ZZZ9999` is slow.
+  cell), so a very large range such as `A1:ZZZ9999` is slow. Whole-column
+  references are not in the grammar, which keeps this rare.
+
+### O10. Housekeeping
+
+**Open.**
+- `main` has no branch protection, so GitHub cannot auto-merge when
+  checks pass; merges are done by hand after the checks are green.
+- `main` carries one empty duplicate commit (`e804c01`) from a merge
+  request that was retried after an ambiguous response.
+- The Excel export has been verified by LibreOffice recalculation, not by
+  opening it in Microsoft Excel.
+- CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
+  `--all-targets`, so tests and examples are not linted there. They are
+  clean today (checked locally on the toolchain CI uses). Adding the flag
+  is a one-line change this session is not permitted to push, because it
+  edits a workflow file.
+- `package-lock.json` is git-ignored, so the `npm audit` step in the PR
+  checks finds nothing to scan and frontend builds are not reproducible.
+  Committing the lockfile turns the audit on; it may then report existing
+  advisories that need dependency upgrades.
+- `docs/USER_GUIDE.md` ends with "© 2025 Anthropic. All rights reserved."
+  while the project is licensed MIT OR Apache-2.0 under "Unicel
+  Contributors". The line is the owner's to correct.
+
+### O11. From the second architecture review, not yet done
+
+**Open.** Each is described in `docs/ARCHITECTURE_REVIEW.md`.
+- Display mode and unit preferences live in application state and are not
+  saved with the workbook; the currency-rate editor has no effect on
+  display conversion. Either wire the rates in and save preferences in
+  `.usheet`, or hide the editor.
+- Commands return `Result<_, String>`; a typed, serialisable error would
+  let the UI react to the kind of failure.
+- The command layer takes locks with `unwrap()` and holds the workbook
+  lock across file writes and Excel export.
+- Most commands act on the active sheet; index-taking methods exist in
+  `Workbook` now, and the commands could take a sheet argument.
+- The frontend re-implements number and currency formatting and the unit
+  lists, has no tests, no ESLint configuration (the script and packages
+  are declared) and no accessibility attributes on the grid. `zustand` and
+  `@tauri-apps/plugin-shell` are declared but unused, and seven API
+  wrappers have no caller.
+- A cycle through names on different sheets is not detected up front;
+  recalculation stops at its pass limit.
+- Workbook `Sheet!A1` references are not in the grammar; names are the
+  only way to read another sheet.
+

@@ -66,6 +66,12 @@ pub struct Sheet {
 
     /// Row heights (in pixels)
     row_heights: HashMap<usize, f64>,
+
+    /// Formula cells whose dependencies could not be registered because
+    /// they would close a cycle. They are kept (a file is never silently
+    /// emptied) but recalculation gives them a circular-reference error
+    /// instead of evaluating them.
+    circular: HashSet<CellAddr>,
 }
 
 impl Sheet {
@@ -81,6 +87,7 @@ impl Sheet {
             library: UnitLibrary::new(),
             column_widths: HashMap::new(),
             row_heights: HashMap::new(),
+            circular: HashSet::new(),
         }
     }
 
@@ -119,6 +126,7 @@ impl Sheet {
     /// Remove a cell
     pub fn remove(&mut self, addr: &CellAddr) -> Option<Cell> {
         self.dependencies.remove_dependencies(addr);
+        self.circular.remove(addr);
         self.cells.remove(addr)
     }
 
@@ -126,6 +134,7 @@ impl Sheet {
     pub fn clear(&mut self) {
         self.cells.clear();
         self.dependencies = DependencyGraph::new();
+        self.circular.clear();
     }
 
     /// Get all non-empty cell addresses
@@ -158,8 +167,38 @@ impl Sheet {
             self.dependencies.remove_dependencies(&addr);
         }
 
+        self.circular.remove(&addr);
         self.cells.insert(addr, cell);
         Ok(())
+    }
+
+    /// Store a cell without registering its dependencies.
+    ///
+    /// For bulk loading, where named references are not known until every
+    /// cell is in place: call [`Sheet::rebuild_dependencies_with_named_ranges`]
+    /// once afterwards. Until then the dependency graph does not know the
+    /// cell's formula.
+    pub fn set_deferred(&mut self, addr: CellAddr, cell: Cell) {
+        self.dependencies.remove_dependencies(&addr);
+        self.circular.remove(&addr);
+        self.cells.insert(addr, cell);
+    }
+
+    /// Addresses of every cell that holds a formula.
+    pub fn formula_addresses(&self) -> Vec<CellAddr> {
+        self.cells
+            .iter()
+            .filter(|(_, cell)| cell.formula().is_some())
+            .map(|(addr, _)| addr.clone())
+            .collect()
+    }
+
+    /// Formula cells kept out of recalculation because their formula closes
+    /// a cycle (see [`Sheet::rebuild_dependencies_with_named_ranges`]).
+    pub fn circular_cells(&self) -> Vec<CellAddr> {
+        let mut cells: Vec<CellAddr> = self.circular.iter().cloned().collect();
+        cells.sort();
+        cells
     }
 
     /// Update dependencies for a formula
@@ -264,6 +303,16 @@ impl Sheet {
 
         for addr in order {
             if let Some(cell) = self.cells.get(&addr).cloned() {
+                if self.circular.contains(&addr) {
+                    let mut updated_cell = cell;
+                    updated_cell.set_warning(None);
+                    updated_cell.set_error(
+                        "#REF!",
+                        SheetError::CircularReference(addr.to_string()).to_string(),
+                    );
+                    self.cells.insert(addr, updated_cell);
+                    continue;
+                }
                 if let Some(formula) = cell.formula() {
                     match self.evaluate_formula_result(formula, named_refs) {
                         Ok(result) => {
@@ -279,7 +328,13 @@ impl Sheet {
                         Err(e) => {
                             let mut updated_cell = cell;
                             updated_cell.set_warning(None);
-                            updated_cell.set_value(CellValue::Error(e.to_string()));
+                            let code = match &e {
+                                SheetError::EvalError(error) => error.excel_code(),
+                                SheetError::InvalidCellRef(_)
+                                | SheetError::CircularReference(_) => "#REF!",
+                                SheetError::ParseError(_) => "#NAME?",
+                            };
+                            updated_cell.set_error(code, e.to_string());
                             self.cells.insert(addr, updated_cell);
                         }
                     }
@@ -675,9 +730,32 @@ impl Sheet {
 
     /// Rebuild dependency graph from all formulas
     fn rebuild_dependencies(&mut self) -> Result<(), String> {
-        self.dependencies = DependencyGraph::new();
+        self.rebuild_dependencies_with_named_ranges(None);
+        Ok(())
+    }
 
-        let cells_with_formulas: Vec<(CellAddr, String)> = self
+    /// Re-register every formula cell's dependencies from scratch, with
+    /// `named_range_mapping` (name to cell on this sheet) supplying the cells
+    /// that named references read.
+    ///
+    /// A formula that cannot be registered is kept, never dropped:
+    /// - one that does not parse gets no dependencies (recalculation gives
+    ///   it a `#NAME?` error);
+    /// - one whose dependencies would close a cycle gets none either and is
+    ///   marked circular, so recalculation gives it a `#REF!` error rather
+    ///   than evaluating it.
+    ///
+    /// Cells are registered in address order, so in a cycle the cell
+    /// registered last is the one marked. Returns each cell that could not
+    /// be registered, with the reason.
+    pub fn rebuild_dependencies_with_named_ranges(
+        &mut self,
+        named_range_mapping: Option<&HashMap<String, CellAddr>>,
+    ) -> Vec<(CellAddr, SheetError)> {
+        self.dependencies = DependencyGraph::new();
+        self.circular.clear();
+
+        let mut cells_with_formulas: Vec<(CellAddr, String)> = self
             .cells
             .iter()
             .filter_map(|(addr, cell)| {
@@ -685,17 +763,18 @@ impl Sheet {
                     .map(|formula| (addr.clone(), formula.to_string()))
             })
             .collect();
+        cells_with_formulas.sort_by(|a, b| a.0.cmp(&b.0));
 
+        let mut problems = Vec::new();
         for (addr, formula) in cells_with_formulas {
-            if let Ok(expr) = parse_formula(&formula) {
-                let refs = extract_cell_refs(&expr, None);
-                for dep in refs {
-                    self.dependencies.add_dependency(addr.clone(), dep);
+            if let Err(error) = self.update_dependencies(&addr, &formula, named_range_mapping) {
+                if matches!(error, SheetError::CircularReference(_)) {
+                    self.circular.insert(addr.clone());
                 }
+                problems.push((addr, error));
             }
         }
-
-        Ok(())
+        problems
     }
 }
 
@@ -767,7 +846,14 @@ impl EvalContext for SheetContext<'_> {
                     .unwrap_or_else(Unit::dimensionless),
             ),
             Some(CellValue::Text(text)) => CellContent::Text(text.clone()),
-            Some(CellValue::Error(e)) => CellContent::Error(e.clone()),
+            // Lead with the error's Excel code, so formulas that read
+            // this cell (directly or through a range) fail the same way.
+            Some(CellValue::Error(e)) => {
+                CellContent::Error(match self.sheet.get(addr).and_then(Cell::error_code) {
+                    Some(code) => format!("{}: {}", code, e),
+                    None => e.clone(),
+                })
+            }
         })
     }
 

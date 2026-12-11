@@ -11,9 +11,9 @@ use crate::core::{
     settings::UnitPreferences,
     table::CellAddr,
     units::UnitLibrary,
-    workbook::{DisplayPreference, Workbook},
+    workbook::{DisplayPreference, StructuralEdit, Workbook},
 };
-use crate::formats::json::WorkbookFile;
+use crate::formats::json::{LoadWarning, WorkbookFile};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
 
@@ -32,6 +32,9 @@ pub struct AppState {
     pub display_mode: Mutex<DisplayMode>,
     pub unit_preferences: Mutex<UnitPreferences>,
     pub recent_files: Mutex<Vec<String>>,
+    /// What the last load could not read as written (empty after a clean
+    /// load or a new workbook).
+    pub load_warnings: Mutex<Vec<LoadWarning>>,
 }
 
 impl Default for AppState {
@@ -42,6 +45,7 @@ impl Default for AppState {
             display_mode: Mutex::new(DisplayMode::AsEntered),
             unit_preferences: Mutex::new(UnitPreferences::default()),
             recent_files: Mutex::new(Vec::new()),
+            load_warnings: Mutex::new(Vec::new()),
         }
     }
 }
@@ -160,6 +164,7 @@ pub fn create_workbook_impl(state: &AppState, name: String) -> Result<(), String
     let workbook = Workbook::new(name);
     *state.workbook.lock().unwrap() = Some(workbook);
     *state.current_file.lock().unwrap() = None;
+    state.load_warnings.lock().unwrap().clear();
     Ok(())
 }
 
@@ -211,36 +216,20 @@ pub fn set_cell_impl(state: &AppState, address: String, value: String) -> Result
     // Parse input to check for inline label definition
     let parsed_input = parse_label_input(&value).map_err(|e| e.to_string())?;
 
-    let content = match parsed_input {
-        CellInput::Plain(content) => content,
-        CellInput::Labeled { label, content, .. } => {
-            // Has label, register it as named range
-            workbook
-                .set_named_range(&label, active_sheet_idx, addr.clone())
-                .map_err(|e| e.to_string())?;
-            content
+    // The workbook registers dependencies (including named references),
+    // recalculates what the change affects on every sheet and marks itself
+    // dirty. A label is registered only once the cell write has succeeded.
+    match parsed_input {
+        CellInput::Plain(content) => {
+            let cell = parse_cell_entry(&content, unit_library()).into_cell();
+            workbook.set_cell(active_sheet_idx, addr.clone(), cell)
         }
-    };
-    let cell = parse_cell_entry(&content, unit_library()).into_cell();
-
-    // Get named range mapping for dependency tracking
-    let named_range_mapping = workbook.get_named_range_mapping_for_sheet(active_sheet_idx);
-
-    // Set the cell with named range context for dependency tracking
-    workbook
-        .active_sheet_mut()
-        .set_with_named_ranges(addr.clone(), cell.clone(), Some(&named_range_mapping))
-        .map_err(|e| e.to_string())?;
-
-    // Resolve all named ranges to their current values for recalculation
-    let named_refs = workbook.resolve_named_ranges();
-
-    // Always recalculate dependent cells when ANY cell changes
-    // This ensures formulas that reference this cell get updated
-    workbook
-        .active_sheet_mut()
-        .recalculate_with_named_refs(std::slice::from_ref(&addr), Some(&named_refs))
-        .map_err(|e| e.to_string())?;
+        CellInput::Labeled { label, content, .. } => {
+            let cell = parse_cell_entry(&content, unit_library()).into_cell();
+            workbook.set_labeled_cell(active_sheet_idx, addr.clone(), &label, cell)
+        }
+    }
+    .map_err(|e| e.to_string())?;
 
     // Return the updated cell (which may have been evaluated)
     let updated_cell = workbook
@@ -252,12 +241,13 @@ pub fn set_cell_impl(state: &AppState, address: String, value: String) -> Result
 }
 
 pub fn save_workbook_impl(state: &AppState, path: String) -> Result<(), String> {
-    let workbook_guard = state.workbook.lock().unwrap();
-    let workbook = workbook_guard.as_ref().ok_or("No workbook loaded")?;
+    let mut workbook_guard = state.workbook.lock().unwrap();
+    let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
 
     let file = WorkbookFile::from_workbook(workbook);
     file.save_to_file(std::path::Path::new(&path))
         .map_err(|e| e.to_string())?;
+    workbook.mark_clean();
 
     // Update current file path
     drop(workbook_guard);
@@ -266,11 +256,18 @@ pub fn save_workbook_impl(state: &AppState, path: String) -> Result<(), String> 
     Ok(())
 }
 
+/// Load a `.usheet` file. Anything the file held that could not be loaded
+/// as written is kept in `AppState::load_warnings` (see
+/// [`get_load_warnings_impl`]); the workbook itself loads clean.
 pub fn load_workbook_impl(state: &AppState, path: String) -> Result<(), String> {
     let file =
         WorkbookFile::load_from_file(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
 
-    let mut workbook = file.to_workbook().map_err(|e| e.to_string())?;
+    // Dependencies (named references included) are registered and every
+    // sheet recalculated by the loader.
+    let (mut workbook, warnings) = file
+        .to_workbook_with_warnings()
+        .map_err(|e| e.to_string())?;
 
     // Extract filename from path and set it as the workbook name
     if let Some(filename) = std::path::Path::new(&path)
@@ -279,30 +276,27 @@ pub fn load_workbook_impl(state: &AppState, path: String) -> Result<(), String> 
     {
         workbook.set_name(filename);
     }
+    // Naming the workbook after its file is not an unsaved change.
+    workbook.mark_clean();
 
-    // Save the original active sheet index
-    let original_active = workbook.active_sheet_index();
-
-    // Recalculate all formulas in ALL sheets after loading
-    // This ensures all formula cells have up-to-date values
-    for sheet_idx in 0..workbook.sheet_count() {
-        workbook.set_active_sheet(sheet_idx).ok();
-
-        workbook
-            .recalculate_active_sheet()
-            .map_err(|e| e.to_string())?;
+    for warning in &warnings {
+        tracing::warn!("loading {}: {}", path, warning);
     }
-
-    // Restore the original active sheet
-    workbook.set_active_sheet(original_active).ok();
 
     *state.workbook.lock().unwrap() = Some(workbook);
     *state.current_file.lock().unwrap() = Some(path.clone());
+    *state.load_warnings.lock().unwrap() = warnings;
 
     // Add to recent files
     add_to_recent_files_impl(state, path);
 
     Ok(())
+}
+
+/// What the last load could not read as written: skipped cells and names,
+/// formulas kept with an error, renamed sheets, a newer format version.
+pub fn get_load_warnings_impl(state: &AppState) -> Vec<LoadWarning> {
+    state.load_warnings.lock().unwrap().clone()
 }
 
 pub fn get_current_file_impl(state: &AppState) -> Option<String> {
@@ -335,6 +329,7 @@ pub fn update_unit_preferences_impl(
 ) -> Result<(), String> {
     tracing::info!("update_unit_preferences_impl called with: metric_time={}, imperial_time={}, time_rate_unit={}",
         preferences.metric_time, preferences.imperial_time, preferences.time_rate_unit);
+    preferences.validate().map_err(|e| e.to_string())?;
     *state.unit_preferences.lock().unwrap() = preferences;
     tracing::info!("  preferences updated successfully");
     Ok(())
@@ -369,8 +364,9 @@ pub fn set_metric_system_impl(state: &AppState, system: String) -> Result<(), St
 
 pub fn set_currency_rate_impl(state: &AppState, currency: String, rate: f64) -> Result<(), String> {
     let mut prefs = state.unit_preferences.lock().unwrap();
-    prefs.set_currency_rate(currency, rate);
-    Ok(())
+    prefs
+        .set_currency_rate(currency, rate)
+        .map_err(|e| e.to_string())
 }
 
 pub fn get_currencies_impl(state: &AppState) -> Result<Vec<String>, String> {
@@ -422,11 +418,6 @@ pub fn get_base_units_in_use_impl(state: &AppState) -> Result<Vec<String>, Strin
     Ok(result)
 }
 
-#[tauri::command]
-pub fn get_base_units_in_use(state: tauri::State<AppState>) -> Result<Vec<String>, String> {
-    get_base_units_in_use_impl(&state)
-}
-
 /// Get all cell addresses that contain a specific base unit
 pub fn get_cells_with_base_unit_impl(
     state: &AppState,
@@ -451,14 +442,6 @@ pub fn get_cells_with_base_unit_impl(
     // Sort for consistent ordering
     matching_cells.sort();
     Ok(matching_cells)
-}
-
-#[tauri::command]
-pub fn get_cells_with_base_unit(
-    state: tauri::State<AppState>,
-    base_unit: String,
-) -> Result<Vec<String>, String> {
-    get_cells_with_base_unit_impl(&state, &base_unit)
 }
 
 /// Generate debug export text and copy to clipboard
@@ -741,10 +724,24 @@ pub fn create_named_range_impl(
     let addr = CellAddr::from_string(&cell_address).map_err(|e| e.to_string())?;
 
     workbook
-        .set_named_range(&name, sheet_index, addr)
+        .create_named_range(&name, sheet_index, addr)
         .map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+/// Rename a named range. Fails if the new name is invalid or taken.
+pub fn rename_named_range_impl(
+    state: &AppState,
+    old_name: String,
+    new_name: String,
+) -> Result<(), String> {
+    let mut workbook_guard = state.workbook.lock().unwrap();
+    let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
+
+    workbook
+        .rename_named_range(&old_name, &new_name)
+        .map_err(|e| e.to_string())
 }
 
 /// Delete a named range
@@ -798,6 +795,7 @@ pub fn set_column_width_impl(state: &AppState, col: String, width: f64) -> Resul
     let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
 
     workbook.active_sheet_mut().set_column_width(col, width);
+    workbook.mark_dirty();
     Ok(())
 }
 
@@ -815,6 +813,7 @@ pub fn set_row_height_impl(state: &AppState, row: usize, height: f64) -> Result<
     let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
 
     workbook.active_sheet_mut().set_row_height(row, height);
+    workbook.mark_dirty();
     Ok(())
 }
 
@@ -847,105 +846,67 @@ pub fn get_all_row_heights_impl(
 }
 
 // Column and row insert/delete implementations
+//
+// These go through `Workbook`, which moves named ranges with their cells
+// (removing a name whose cell is deleted), recalculates every sheet and
+// marks the workbook dirty.
 
-pub fn insert_column_before_impl(state: &AppState, col: String) -> Result<(), String> {
+fn structural_edit(state: &AppState, edit: StructuralEdit) -> Result<(), String> {
     let mut workbook_guard = state.workbook.lock().unwrap();
     let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
 
-    workbook
-        .active_sheet_mut()
-        .insert_column_before(&col)
+    let sheet_index = workbook.active_sheet_index();
+    let removed = workbook
+        .apply_structural_edit(sheet_index, edit)
         .map_err(|e| e.to_string())?;
-    // A structural edit can change any formula's inputs.
-    workbook
-        .recalculate_active_sheet()
-        .map_err(|e| e.to_string())?;
-
-    workbook.mark_dirty();
+    if !removed.is_empty() {
+        tracing::info!("named ranges removed with their cells: {:?}", removed);
+    }
     Ok(())
+}
+
+pub fn insert_column_before_impl(state: &AppState, col: String) -> Result<(), String> {
+    structural_edit(state, StructuralEdit::InsertColumnBefore(col))
 }
 
 pub fn insert_column_after_impl(state: &AppState, col: String) -> Result<(), String> {
-    let mut workbook_guard = state.workbook.lock().unwrap();
-    let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
-
-    workbook
-        .active_sheet_mut()
-        .insert_column_after(&col)
-        .map_err(|e| e.to_string())?;
-    // A structural edit can change any formula's inputs.
-    workbook
-        .recalculate_active_sheet()
-        .map_err(|e| e.to_string())?;
-
-    workbook.mark_dirty();
-    Ok(())
+    structural_edit(state, StructuralEdit::InsertColumnAfter(col))
 }
 
 pub fn insert_row_before_impl(state: &AppState, row: usize) -> Result<(), String> {
-    let mut workbook_guard = state.workbook.lock().unwrap();
-    let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
-
-    workbook
-        .active_sheet_mut()
-        .insert_row_before(row)
-        .map_err(|e| e.to_string())?;
-    // A structural edit can change any formula's inputs.
-    workbook
-        .recalculate_active_sheet()
-        .map_err(|e| e.to_string())?;
-
-    workbook.mark_dirty();
-    Ok(())
+    structural_edit(state, StructuralEdit::InsertRowBefore(row))
 }
 
 pub fn insert_row_after_impl(state: &AppState, row: usize) -> Result<(), String> {
-    let mut workbook_guard = state.workbook.lock().unwrap();
-    let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
-
-    workbook
-        .active_sheet_mut()
-        .insert_row_after(row)
-        .map_err(|e| e.to_string())?;
-    // A structural edit can change any formula's inputs.
-    workbook
-        .recalculate_active_sheet()
-        .map_err(|e| e.to_string())?;
-
-    workbook.mark_dirty();
-    Ok(())
+    structural_edit(state, StructuralEdit::InsertRowAfter(row))
 }
 
 pub fn delete_column_impl(state: &AppState, col: String) -> Result<(), String> {
-    let mut workbook_guard = state.workbook.lock().unwrap();
-    let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
-
-    workbook
-        .active_sheet_mut()
-        .delete_column(&col)
-        .map_err(|e| e.to_string())?;
-    // A structural edit can change any formula's inputs.
-    workbook
-        .recalculate_active_sheet()
-        .map_err(|e| e.to_string())?;
-
-    workbook.mark_dirty();
-    Ok(())
+    structural_edit(state, StructuralEdit::DeleteColumn(col))
 }
 
 pub fn delete_row_impl(state: &AppState, row: usize) -> Result<(), String> {
-    let mut workbook_guard = state.workbook.lock().unwrap();
-    let workbook = workbook_guard.as_mut().ok_or("No workbook loaded")?;
+    structural_edit(state, StructuralEdit::DeleteRow(row))
+}
 
-    workbook
-        .active_sheet_mut()
-        .delete_row(row)
-        .map_err(|e| e.to_string())?;
-    // A structural edit can change any formula's inputs.
-    workbook
-        .recalculate_active_sheet()
-        .map_err(|e| e.to_string())?;
+// Example workbooks
 
-    workbook.mark_dirty();
-    Ok(())
+/// Check a file name asked for by `get_example_workbook_path`: a bare file
+/// name, so a request cannot reach outside the examples folder.
+pub fn validate_example_filename(filename: &str) -> Result<(), String> {
+    let bare = !filename.is_empty()
+        && !filename.contains('/')
+        && !filename.contains('\\')
+        && !filename.contains("..")
+        && !filename.contains(':')
+        && {
+            let mut components = std::path::Path::new(filename).components();
+            matches!(components.next(), Some(std::path::Component::Normal(_)))
+                && components.next().is_none()
+        };
+    if bare {
+        Ok(())
+    } else {
+        Err(format!("Invalid example file name: {}", filename))
+    }
 }

@@ -2,10 +2,13 @@
 
 use crate::core::cell::{Cell, CellValue};
 use crate::core::table::{CellAddr, Sheet};
-use crate::core::units::{BaseDimension, Unit};
+use crate::core::units::{parse_unit_lenient, Unit, UnitLibrary};
 use crate::core::workbook::{DisplayPreference, Workbook, WorkbookSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -16,15 +19,105 @@ pub enum SerializationError {
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
 
-    #[error("Invalid version: expected {expected}, got {actual}")]
+    #[error(
+        "Unsupported file format version {actual}: this version of Unicel reads format {expected}"
+    )]
     InvalidVersion { expected: String, actual: String },
 
     #[error("Workbook construction error: {0}")]
     WorkbookError(String),
 }
 
-/// File format version
+/// File format version written by this build (`major.minor`).
 const FORMAT_VERSION: &str = "1.0";
+/// Files with this major version can be read; a different major cannot.
+const FORMAT_MAJOR: u32 = 1;
+/// The newest minor version this build knows. A file with a newer minor
+/// still loads, with a [`LoadWarning`]: it may hold data this build ignores.
+const FORMAT_MINOR: u32 = 0;
+
+/// Something in a file that could not be loaded as written.
+///
+/// Loading carries on past these (the rest of the file is still useful),
+/// but the user should be told, because saving the workbook again makes the
+/// loss permanent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadWarning {
+    /// The sheet concerned, if any (its name as written in the file).
+    pub sheet: Option<String>,
+    /// The cell concerned, if any (its address as written in the file).
+    pub cell: Option<String>,
+    /// What was skipped or changed, and why.
+    pub message: String,
+}
+
+impl LoadWarning {
+    fn workbook(message: impl Into<String>) -> Self {
+        Self {
+            sheet: None,
+            cell: None,
+            message: message.into(),
+        }
+    }
+
+    fn sheet(sheet: &str, message: impl Into<String>) -> Self {
+        Self {
+            sheet: Some(sheet.to_string()),
+            cell: None,
+            message: message.into(),
+        }
+    }
+
+    fn cell(sheet: &str, cell: &str, message: impl Into<String>) -> Self {
+        Self {
+            sheet: Some(sheet.to_string()),
+            cell: Some(cell.to_string()),
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for LoadWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.sheet, &self.cell) {
+            (Some(sheet), Some(cell)) => write!(f, "{}!{}: {}", sheet, cell, self.message),
+            (Some(sheet), None) => write!(f, "{}: {}", sheet, self.message),
+            _ => write!(f, "{}", self.message),
+        }
+    }
+}
+
+/// Check a file's format version.
+///
+/// The version is `major.minor` (a missing minor reads as 0). A different
+/// major is an error; the same major with a newer minor than this build
+/// knows gives a warning.
+pub fn check_format_version(version: &str) -> Result<Option<LoadWarning>, SerializationError> {
+    let invalid = || SerializationError::InvalidVersion {
+        expected: format!("{}.x", FORMAT_MAJOR),
+        actual: version.to_string(),
+    };
+    let mut parts = version.trim().splitn(2, '.');
+    let major: u32 = parts
+        .next()
+        .and_then(|p| p.parse().ok())
+        .ok_or_else(invalid)?;
+    let minor: u32 = match parts.next() {
+        None => 0,
+        Some(p) => p.parse().map_err(|_| invalid())?,
+    };
+    if major != FORMAT_MAJOR {
+        return Err(invalid());
+    }
+    if minor > FORMAT_MINOR {
+        return Ok(Some(LoadWarning::workbook(format!(
+            "The file uses format version {}, newer than this version of Unicel ({}). \
+             Anything the newer format adds is ignored, and is lost if the file is saved.",
+            version, FORMAT_VERSION
+        ))));
+    }
+    Ok(None)
+}
 
 /// Serializable workbook format
 #[derive(Debug, Serialize, Deserialize)]
@@ -131,11 +224,15 @@ impl WorkbookFile {
     /// Create a new workbook file from a workbook
     pub fn from_workbook(workbook: &Workbook) -> Self {
         let now = chrono::Utc::now().to_rfc3339();
+        let created_at = workbook
+            .created_at()
+            .map(str::to_string)
+            .unwrap_or_else(|| now.clone());
 
         Self {
             version: FORMAT_VERSION.to_string(),
             metadata: FileMetadata {
-                created_at: now.clone(),
+                created_at,
                 modified_at: now,
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
             },
@@ -153,32 +250,128 @@ impl WorkbookFile {
         Ok(serde_json::from_str(json)?)
     }
 
-    /// Save to file
-    pub fn save_to_file(&self, path: &std::path::Path) -> Result<(), SerializationError> {
+    /// The file format version this file was read with or will be written as.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// Save to file, atomically: the JSON is written to a temporary file in
+    /// the same directory, flushed to disk, then renamed over `path`. A
+    /// failure part-way leaves the previous file untouched.
+    pub fn save_to_file(&self, path: &Path) -> Result<(), SerializationError> {
         let json = self.to_json()?;
-        std::fs::write(path, json)?;
+        write_atomically(path, json.as_bytes())?;
         Ok(())
     }
 
-    /// Load from file
-    pub fn load_from_file(path: &std::path::Path) -> Result<Self, SerializationError> {
+    /// Load from file. Fails on a file format with a different major
+    /// version (see [`check_format_version`]).
+    pub fn load_from_file(path: &Path) -> Result<Self, SerializationError> {
         let json = std::fs::read_to_string(path)?;
         let file = Self::from_json(&json)?;
-
-        // Check version compatibility
-        if file.version != FORMAT_VERSION {
-            return Err(SerializationError::InvalidVersion {
-                expected: FORMAT_VERSION.to_string(),
-                actual: file.version,
-            });
-        }
-
+        check_format_version(&file.version)?;
         Ok(file)
     }
 
-    /// Convert back to a Workbook
+    /// Convert back to a Workbook, discarding load warnings. Prefer
+    /// [`WorkbookFile::to_workbook_with_warnings`] where a user can be told.
     pub fn to_workbook(&self) -> Result<Workbook, SerializationError> {
-        self.workbook.to_workbook()
+        Ok(self.to_workbook_with_warnings()?.0)
+    }
+
+    /// Convert back to a Workbook, with a warning for everything in the file
+    /// that could not be loaded as written.
+    ///
+    /// Cells with an unreadable address are skipped. A formula that does not
+    /// parse or that is circular is kept, as its formula text, with an error
+    /// value. Named ranges are restored before dependencies are registered,
+    /// so formulas that use a name update when the named cell changes, and
+    /// every sheet is recalculated. The workbook comes back clean (not
+    /// dirty).
+    pub fn to_workbook_with_warnings(
+        &self,
+    ) -> Result<(Workbook, Vec<LoadWarning>), SerializationError> {
+        let mut warnings = Vec::new();
+        warnings.extend(check_format_version(&self.version)?);
+        let mut workbook = self.workbook.to_workbook(&mut warnings)?;
+        let created_at = Some(self.metadata.created_at.clone()).filter(|c| !c.is_empty());
+        workbook.set_created_at(created_at);
+        workbook.mark_clean();
+        Ok((workbook, warnings))
+    }
+}
+
+/// Replace the file at `path` with `contents` so that a crash or error
+/// part-way never leaves a truncated file: write a temporary file in the
+/// same directory, `sync_all` it, then rename it over the target
+/// (`std::fs::rename` replaces an existing file on Unix and on Windows).
+/// If `path` is a symbolic link, the file it points to is replaced.
+fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let target: PathBuf = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(path)?,
+        _ => path.to_path_buf(),
+    };
+    let dir = match target.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "workbook".to_string());
+
+    // Find a temporary name nobody else is using.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut attempt = 0u32;
+    let (temp_path, mut temp_file) = loop {
+        let candidate = dir.join(format!(
+            ".{}.{}-{}-{}.tmp",
+            file_name,
+            std::process::id(),
+            stamp,
+            attempt
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    };
+
+    let result = (|| {
+        temp_file.write_all(contents)?;
+        temp_file.flush()?;
+        temp_file.sync_all()?;
+        drop(temp_file);
+        // Keep the permissions of the file being replaced.
+        if let Ok(meta) = std::fs::metadata(&target) {
+            let _ = std::fs::set_permissions(&temp_path, meta.permissions());
+        }
+        std::fs::rename(&temp_path, &target)
+    })();
+
+    match result {
+        Ok(()) => {
+            // Make the rename itself durable where the platform allows it.
+            #[cfg(unix)]
+            if let Ok(dir_handle) = std::fs::File::open(&dir) {
+                let _ = dir_handle.sync_all();
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp_path);
+            Err(e)
+        }
     }
 }
 
@@ -213,65 +406,172 @@ impl WorkbookData {
         }
     }
 
-    fn to_workbook(&self) -> Result<Workbook, SerializationError> {
+    fn to_workbook(&self, warnings: &mut Vec<LoadWarning>) -> Result<Workbook, SerializationError> {
         let mut workbook = Workbook::new(&self.name);
 
-        // Process sheets - reuse default sheet for first one, add rest
+        if self.sheets.is_empty() {
+            warnings.push(LoadWarning::workbook(
+                "The file has no sheets; an empty sheet was added.",
+            ));
+        }
+
         for (i, sheet_data) in self.sheets.iter().enumerate() {
+            let file_name = sheet_data.name.as_str();
             let idx = if i == 0 {
-                // Rename the default sheet to match first sheet
-                workbook.rename_sheet(0, &sheet_data.name).ok();
+                // The new workbook's one sheet becomes the first sheet.
+                workbook
+                    .rename_sheet(0, file_name)
+                    .map_err(|e| SerializationError::WorkbookError(e.to_string()))?;
                 0
             } else {
-                // Add additional sheets
-                workbook.add_sheet_with_name(&sheet_data.name)
+                let name = unique_sheet_name(&workbook, file_name);
+                if name != file_name {
+                    warnings.push(LoadWarning::sheet(
+                        file_name,
+                        format!(
+                            "Another sheet already has this name (names ignore case); \
+                             this sheet was renamed to \"{}\".",
+                            name
+                        ),
+                    ));
+                }
+                workbook
+                    .add_sheet_with_name(name)
+                    .map_err(|e| SerializationError::WorkbookError(e.to_string()))?
             };
 
-            // Populate sheet with cells, column widths, and row heights
-            if let Some(wb_sheet) = workbook.get_sheet_mut(idx) {
-                for (addr_str, cell_data) in &sheet_data.cells {
-                    if let Ok(addr) = CellAddr::from_string(addr_str) {
-                        if let Ok(cell) = cell_data.to_cell() {
-                            wb_sheet.set(addr, cell).ok();
-                        }
+            let Some(wb_sheet) = workbook.get_sheet_mut(idx) else {
+                continue;
+            };
+
+            // Sorted so warnings come out in a stable order.
+            let mut cells: Vec<(&String, &CellData)> = sheet_data.cells.iter().collect();
+            cells.sort_by(|a, b| a.0.cmp(b.0));
+            for (addr_str, cell_data) in cells {
+                let addr = match CellAddr::from_string(addr_str) {
+                    Ok(addr) if addr.row > 0 => addr,
+                    _ => {
+                        warnings.push(LoadWarning::cell(
+                            file_name,
+                            addr_str,
+                            "Not a valid cell address; the cell was skipped.",
+                        ));
+                        continue;
                     }
+                };
+                if wb_sheet.get(&addr).is_some() {
+                    warnings.push(LoadWarning::cell(
+                        file_name,
+                        addr_str,
+                        format!(
+                            "Another entry in the file is also cell {}; this one was skipped.",
+                            addr
+                        ),
+                    ));
+                    continue;
                 }
+                match cell_data.to_cell() {
+                    Ok(cell) => wb_sheet.set_deferred(addr, cell),
+                    Err(e) => warnings.push(LoadWarning::cell(
+                        file_name,
+                        addr_str,
+                        format!("The cell could not be read ({}); it was skipped.", e),
+                    )),
+                }
+            }
 
-                // Restore column widths
-                for (col, width) in &sheet_data.column_widths {
-                    wb_sheet.set_column_width(col.to_string(), *width);
-                }
+            // Restore column widths
+            for (col, width) in &sheet_data.column_widths {
+                wb_sheet.set_column_width(col.to_string(), *width);
+            }
 
-                // Restore row heights
-                for (row, height) in &sheet_data.row_heights {
-                    wb_sheet.set_row_height(*row, *height);
-                }
+            // Restore row heights
+            for (row, height) in &sheet_data.row_heights {
+                wb_sheet.set_row_height(*row, *height);
             }
         }
 
         // Set active sheet
-        if self.active_sheet < workbook.sheet_count() {
-            workbook.set_active_sheet(self.active_sheet).ok();
+        if workbook.set_active_sheet(self.active_sheet).is_err() {
+            warnings.push(LoadWarning::workbook(format!(
+                "The active sheet index {} does not exist; the first sheet is active.",
+                self.active_sheet
+            )));
         }
 
         // Apply settings
-        workbook.set_display_preference(self.settings.to_display_preference());
+        let display_preference = self.settings.to_display_preference();
+        if display_preference.is_none() {
+            warnings.push(LoadWarning::workbook(format!(
+                "Unknown display preference \"{}\"; using As Entered.",
+                self.settings.display_preference
+            )));
+        }
+        workbook.set_display_preference(display_preference.unwrap_or_default());
         workbook.settings_mut().auto_recalculate = self.settings.auto_recalculate;
         workbook.settings_mut().show_warnings = self.settings.show_warnings;
 
-        // Restore named ranges
-        for (name, range_data) in &self.named_ranges {
-            if let Ok(addr) = CellAddr::from_string(&range_data.cell_address) {
-                workbook
-                    .set_named_range(name, range_data.sheet_index, addr)
-                    .ok();
+        // Restore named ranges before registering dependencies, so formulas
+        // that use a name depend on the named cell.
+        let mut names: Vec<(&String, &NamedRangeData)> = self.named_ranges.iter().collect();
+        names.sort_by(|a, b| a.0.cmp(b.0));
+        for (name, range_data) in names {
+            let skipped = |reason: String| {
+                LoadWarning::workbook(format!("Named range \"{}\" was skipped: {}", name, reason))
+            };
+            let addr = match CellAddr::from_string(&range_data.cell_address) {
+                Ok(addr) if addr.row > 0 => addr,
+                _ => {
+                    warnings.push(skipped(format!(
+                        "\"{}\" is not a valid cell address.",
+                        range_data.cell_address
+                    )));
+                    continue;
+                }
+            };
+            if let Err(e) = workbook.restore_named_range(name, range_data.sheet_index, addr) {
+                warnings.push(skipped(e.to_string()));
             }
         }
+
+        let sheet_names = workbook.sheet_names();
+        for (sheet, addr, error) in workbook.rebuild_dependencies() {
+            let sheet_name = self
+                .sheets
+                .get(sheet)
+                .map(|s| s.name.as_str())
+                .unwrap_or_else(|| sheet_names[sheet].as_str());
+            let what = match error {
+                crate::core::table::SheetError::CircularReference(_) => {
+                    "The formula refers to itself (a circular reference)".to_string()
+                }
+                other => format!("The formula could not be read ({})", other),
+            };
+            warnings.push(LoadWarning::cell(
+                sheet_name,
+                &addr.to_string(),
+                format!("{}; it was kept and shows an error.", what),
+            ));
+        }
+        workbook
+            .recalculate_all()
+            .map_err(|e| SerializationError::WorkbookError(e.to_string()))?;
 
         workbook.mark_clean();
 
         Ok(workbook)
     }
+}
+
+/// `name`, or `name (2)`, `name (3)`, ... if a sheet already has that name.
+fn unique_sheet_name(workbook: &Workbook, name: &str) -> String {
+    if !workbook.is_sheet_name_taken(name, None) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|n| format!("{} ({})", name, n))
+        .find(|candidate| !workbook.is_sheet_name_taken(candidate, None))
+        .unwrap_or_else(|| name.to_string())
 }
 
 impl WorkbookSettingsData {
@@ -288,11 +588,12 @@ impl WorkbookSettingsData {
         }
     }
 
-    fn to_display_preference(&self) -> DisplayPreference {
+    fn to_display_preference(&self) -> Option<DisplayPreference> {
         match self.display_preference.as_str() {
-            "Metric" => DisplayPreference::Metric,
-            "Imperial" => DisplayPreference::Imperial,
-            _ => DisplayPreference::AsEntered,
+            "AsEntered" => Some(DisplayPreference::AsEntered),
+            "Metric" => Some(DisplayPreference::Metric),
+            "Imperial" => Some(DisplayPreference::Imperial),
+            _ => None,
         }
     }
 }
@@ -384,87 +685,17 @@ impl CellValueData {
     }
 }
 
-/// Parse a unit from its canonical form
-/// This handles simple units, compound units with powers, and units with division
+/// The unit a stored unit text stands for.
+///
+/// Uses the engine's one unit parser, in its lenient mode, so a unit read
+/// from a file is the same unit as one typed into a cell: exponents and
+/// several terms are understood, and an unknown symbol is a custom unit.
 fn parse_unit_from_canonical(canonical: &str) -> Unit {
+    static LIBRARY: std::sync::OnceLock<UnitLibrary> = std::sync::OnceLock::new();
     if canonical.is_empty() {
         return Unit::dimensionless();
     }
-
-    // Check if it's a compound unit with division (e.g., "USD/ft", "mi/hr", "$/ft^2")
-    if let Some(pos) = canonical.find('/') {
-        let numerator_str = &canonical[..pos];
-        let denominator_str = &canonical[pos + 1..];
-
-        let (num_dim, num_power) = parse_dimension_with_power(numerator_str);
-        let (den_dim, den_power) = parse_dimension_with_power(denominator_str);
-
-        return Unit::compound(
-            canonical.to_string(),
-            vec![(num_dim, num_power)],
-            vec![(den_dim, den_power)],
-        );
-    }
-
-    // Check if it's a compound unit with multiplication (e.g., "ft*ft", "kg*m")
-    if let Some(pos) = canonical.find('*') {
-        let left_str = &canonical[..pos];
-        let right_str = &canonical[pos + 1..];
-
-        let (left_dim, left_power) = parse_dimension_with_power(left_str);
-        let (right_dim, right_power) = parse_dimension_with_power(right_str);
-
-        return Unit::compound(
-            canonical.to_string(),
-            vec![(left_dim.clone(), left_power), (right_dim, right_power)],
-            vec![],
-        );
-    }
-
-    // Check if it's a unit with power (e.g., "ft^2", "m^3")
-    if let Some(pos) = canonical.find('^') {
-        let base_str = &canonical[..pos];
-        let power_str = &canonical[pos + 1..];
-
-        if let Ok(power) = power_str.parse::<i32>() {
-            let dimension = get_base_dimension_for_json(base_str);
-            return Unit::compound(canonical.to_string(), vec![(dimension, power)], vec![]);
-        }
-    }
-
-    // Simple unit
-    let dimension = get_base_dimension_for_json(canonical);
-    Unit::simple(canonical, dimension)
-}
-
-/// Parse a unit string and extract dimension with power (e.g., "ft^2" -> (Length, 2))
-fn parse_dimension_with_power(unit_str: &str) -> (BaseDimension, i32) {
-    if let Some(pos) = unit_str.find('^') {
-        let base_str = &unit_str[..pos];
-        let power_str = &unit_str[pos + 1..];
-
-        if let Ok(power) = power_str.parse::<i32>() {
-            return (get_base_dimension_for_json(base_str), power);
-        }
-    }
-
-    (get_base_dimension_for_json(unit_str), 1)
-}
-
-/// Get base dimension for a unit string (helper for JSON parsing)
-fn get_base_dimension_for_json(unit_str: &str) -> BaseDimension {
-    match unit_str {
-        "m" | "cm" | "mm" | "km" | "in" | "ft" | "yd" | "mi" => BaseDimension::Length,
-        "g" | "kg" | "mg" | "oz" | "lb" => BaseDimension::Mass,
-        "s" | "min" | "hr" | "h" | "hour" | "day" | "month" | "quarter" | "year" | "yr" => {
-            BaseDimension::Time
-        }
-        "C" | "F" | "K" => BaseDimension::Temperature,
-        "USD" | "EUR" | "GBP" | "$" => BaseDimension::Currency,
-        "B" | "KB" | "MB" | "GB" | "TB" | "PB" | "Kb" | "Mb" | "Gb" | "Tb" | "Pb" | "Tok"
-        | "MTok" => BaseDimension::DigitalStorage,
-        _ => BaseDimension::Custom(unit_str.to_string()),
-    }
+    parse_unit_lenient(canonical, LIBRARY.get_or_init(UnitLibrary::new))
 }
 
 #[cfg(test)]
@@ -545,8 +776,8 @@ mod tests {
     #[test]
     fn test_multiple_sheets() {
         let mut workbook = Workbook::new("Multi-Sheet");
-        workbook.add_sheet_with_name("Sheet2");
-        workbook.add_sheet_with_name("Sheet3");
+        workbook.add_sheet_with_name("Sheet2").unwrap();
+        workbook.add_sheet_with_name("Sheet3").unwrap();
 
         // Round trip
         let file = WorkbookFile::from_workbook(&workbook);

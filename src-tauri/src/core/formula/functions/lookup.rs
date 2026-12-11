@@ -384,11 +384,15 @@ fn offset(
 /// The value a lookup returns for the cell it found.
 fn cell_value(scope: &CallScope<'_>, cell: Option<&CellContent>) -> Result<EvalResult, EvalError> {
     match cell {
-        Some(CellContent::Error(message)) => Err(EvalError::InvalidOperation(format!(
-            "{}: the cell found has error: {}",
-            scope.name(),
-            message
-        ))),
+        // The found cell's own error, with its kind (`#N/A` stays `#N/A`).
+        Some(CellContent::Error(message)) => Err(match EvalError::from_cell_error(message) {
+            EvalError::InvalidOperation(_) => EvalError::InvalidOperation(format!(
+                "{}: the cell found has error: {}",
+                scope.name(),
+                message
+            )),
+            same_kind => same_kind,
+        }),
         Some(cell) => Ok(cell.as_value().unwrap_or_else(|| EvalResult::scalar(0.0))),
         None => Err(EvalError::InvalidOperation(format!(
             "{}: position is outside the range",

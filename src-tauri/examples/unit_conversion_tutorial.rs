@@ -18,42 +18,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     create_intro_sheet(&mut workbook)?;
 
     // Sheet 2: Length Conversions
-    workbook.add_sheet_with_name("Length Conversions");
+    workbook.add_sheet_with_name("Length Conversions")?;
     workbook.set_active_sheet(1).expect("sheet exists");
     create_length_sheet(&mut workbook, &unit_library)?;
 
     // Sheet 3: Mass/Weight Conversions
-    workbook.add_sheet_with_name("Mass & Weight");
+    workbook.add_sheet_with_name("Mass & Weight")?;
     workbook.set_active_sheet(2).expect("sheet exists");
     create_mass_sheet(&mut workbook, &unit_library)?;
 
     // Sheet 4: Temperature Conversions
-    workbook.add_sheet_with_name("Temperature");
+    workbook.add_sheet_with_name("Temperature")?;
     workbook.set_active_sheet(3).expect("sheet exists");
     create_temperature_sheet(&mut workbook, &unit_library)?;
 
     // Sheet 5: Time Conversions
-    workbook.add_sheet_with_name("Time");
+    workbook.add_sheet_with_name("Time")?;
     workbook.set_active_sheet(4).expect("sheet exists");
     create_time_sheet(&mut workbook, &unit_library)?;
 
     // Sheet 6: Digital Storage
-    workbook.add_sheet_with_name("Digital Storage");
+    workbook.add_sheet_with_name("Digital Storage")?;
     workbook.set_active_sheet(5).expect("sheet exists");
     create_storage_sheet(&mut workbook, &unit_library)?;
 
     // Sheet 7: Currency Conversions
-    workbook.add_sheet_with_name("Currency");
+    workbook.add_sheet_with_name("Currency")?;
     workbook.set_active_sheet(6).expect("sheet exists");
     create_currency_sheet(&mut workbook, &unit_library)?;
 
     // Sheet 8: Compound Units
-    workbook.add_sheet_with_name("Compound Units");
+    workbook.add_sheet_with_name("Compound Units")?;
     workbook.set_active_sheet(7).expect("sheet exists");
     create_compound_sheet(&mut workbook, &unit_library)?;
 
     // Sheet 9: Unit Cancellation
-    workbook.add_sheet_with_name("Unit Cancellation");
+    workbook.add_sheet_with_name("Unit Cancellation")?;
     workbook.set_active_sheet(8).expect("sheet exists");
     create_cancellation_sheet(&mut workbook, &unit_library)?;
 

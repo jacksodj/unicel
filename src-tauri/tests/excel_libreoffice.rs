@@ -132,6 +132,10 @@ fn lo_number(text: &str) -> Option<(f64, f64)> {
     if let Ok(n) = text.parse::<f64>() {
         return Some((n, 0.0));
     }
+    // Rates (IRR, RATE) are shown as percentages.
+    if let Some(Ok(n)) = text.strip_suffix('%').map(str::parse::<f64>) {
+        return Some((n / 100.0, 0.0));
+    }
     let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?;
     let second = 1.0 / 86_400.0;
     let time = |t: &str| {
@@ -376,6 +380,14 @@ const KNOWN_LIBREOFFICE_DIFFERENCES: &[(&str, &str)] = &[
         "LibreOffice reads a year below 100 as 19xx/20xx; Excel and Unicel add it to 1900",
     ),
     (
+        "DAY",
+        "serials below 61: LibreOffice counts real days from 1899-12-30; Excel and Unicel include the fictitious 1900-02-29",
+    ),
+    (
+        "EDATE",
+        "serials below 61: LibreOffice counts real days from 1899-12-30; Excel and Unicel include the fictitious 1900-02-29",
+    ),
+    (
         "TIME",
         "Excel and Unicel truncate fractional parts; LibreOffice carries them over",
     ),
@@ -413,4 +425,67 @@ fn libreoffice_agrees_on_every_registered_function() {
         })
         .collect();
     assert!(unexplained.is_empty(), "{unexplained:#?}");
+}
+
+/// Date and money functions with realistic arguments, where LibreOffice
+/// and Excel agree: every one must be exported as a formula and
+/// recalculate to Unicel's value. (The all-functions test above feeds
+/// dates such as serial 3, where LibreOffice and Excel differ.)
+#[test]
+fn libreoffice_agrees_on_dates_and_money() {
+    let Some(soffice) = soffice() else {
+        println!("NOTICE: soffice is not on PATH; skipping the LibreOffice check");
+        return;
+    };
+    let mut book = Book::new();
+    book.num("A1", 45322.0, "") // 2024-01-31
+        .num("A2", 43845.0, "") // 2020-01-15
+        .num("B1", -70000.0, "")
+        .num("B2", 12000.0, "")
+        .num("B3", 15000.0, "")
+        .num("B4", 18000.0, "")
+        .num("B5", 21000.0, "")
+        .num("B6", 26000.0, "");
+    let formulas = [
+        "=YEAR(DATE(2024, 1, 31))",
+        "=MONTH(A1)",
+        "=DAY(A1)",
+        "=DAY(EDATE(A1, 1))",
+        "=MONTH(EDATE(A1, 13))",
+        "=EOMONTH(DATE(2024, 2, 10), 0) - DATE(2024, 2, 1)",
+        "=WEEKDAY(DATE(2024, 1, 1))",
+        "=WEEKDAY(A1, 2)",
+        "=DAYS(DATE(2024, 3, 1), DATE(2024, 2, 1))",
+        "=DATEDIF(A2, A1, \"Y\")",
+        "=DATEDIF(A2, A1, \"M\")",
+        "=DATEDIF(A2, A1, \"D\")",
+        "=HOUR(0.75)",
+        "=MINUTE(TIME(3, 45, 10))",
+        "=SECOND(TIME(3, 45, 10))",
+        "=YEAR(A1 + 366)",
+        "=PMT(0.05 / 12, 60, 20000)",
+        "=PV(0.08 / 12, 240, 500)",
+        "=FV(0.06 / 12, 10, -200, -500, 1)",
+        "=NPV(0.1, B1:B6)",
+        "=IRR(B1:B6)",
+        "=RATE(48, -200, 8000)",
+        "=NPER(0.01, -100, -1000, 10000, 1)",
+        "=IPMT(0.1 / 12, 1, 36, 8000)",
+        "=PPMT(0.1 / 12, 1, 24, 2000)",
+        "=SLN(30000, 7500, 10)",
+    ];
+    for (row, formula) in formulas.iter().enumerate() {
+        book.formula(&format!("D{}", row + 1), formula);
+    }
+    let plan = book.plan();
+    for row in 1..=formulas.len() {
+        // Fails, naming the reason, if a cell was exported as a value.
+        formula_of(&plan, 0, &format!("D{row}"));
+    }
+    assert_fidelity(&plan);
+
+    let plans = vec![("dates and money".to_string(), plan)];
+    let (compared, mismatches) = check_with_libreoffice(&soffice, "dates", &plans);
+    assert_eq!(compared, formulas.len());
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
 }

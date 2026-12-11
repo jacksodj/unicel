@@ -164,3 +164,77 @@ fn fixing_the_inputs_clears_the_warning() {
     assert_eq!(cell.storage_unit().canonical(), "m");
     assert!(!cell.has_warning());
 }
+
+#[test]
+fn an_error_keeps_its_kind_in_the_cells_that_refer_to_it() {
+    let mut sheet = Sheet::new();
+    let formulas = [
+        ("A", 1, "=1/0"),
+        ("A", 2, "=NA()"),
+        ("B", 1, "=A1 + 1"),
+        ("B", 2, "=A2 + 1"),
+        ("C", 1, "=IFNA(B1, \"caught\")"),
+        ("C", 2, "=IFNA(B2, \"caught\")"),
+        ("D", 1, "=ISERR(B1)"),
+        ("D", 2, "=ISNA(B2)"),
+    ];
+    let mut addresses = Vec::new();
+    for (col, row, formula) in formulas {
+        let addr = CellAddr::new(col, row);
+        sheet
+            .set(addr.clone(), Cell::with_formula(formula))
+            .unwrap();
+        addresses.push(addr);
+    }
+    sheet.recalculate(&addresses).unwrap();
+    let cell = |col: &str, row: usize| sheet.get(&CellAddr::new(col, row)).unwrap();
+
+    // Division by zero travels as #DIV/0!, not-available as #N/A.
+    assert_eq!(cell("A", 1).error_code(), Some("#DIV/0!"));
+    assert_eq!(cell("B", 1).error_code(), Some("#DIV/0!"));
+    assert_eq!(cell("A", 2).error_code(), Some("#N/A"));
+    assert_eq!(cell("B", 2).error_code(), Some("#N/A"));
+
+    // IFNA catches only the #N/A chain.
+    assert_eq!(cell("C", 1).error_code(), Some("#DIV/0!"));
+    assert_eq!(cell("C", 2).as_text(), Some("caught"));
+    assert_eq!(cell("D", 1).as_number(), Some(1.0));
+    assert_eq!(cell("D", 2).as_number(), Some(1.0));
+}
+
+#[test]
+fn every_error_kind_travels_and_lookups_keep_it() {
+    let mut sheet = Sheet::new();
+    let formulas = [
+        ("A", 1, "=NO_SUCH_FUNCTION(1)"),
+        ("A", 2, "=NA()"),
+        ("A", 3, "=1 + #REF!"),
+        ("B", 1, "=A1"),
+        ("B", 2, "=IFNA(INDEX(A2:A2, 1), 7)"),
+        ("B", 3, "=A3 * 2"),
+        ("C", 2, "=ISNA(INDEX(A2:A2, 1))"),
+        ("C", 3, "=IFNA(INDEX(A1:A1, 1), 7)"),
+    ];
+    let mut addresses = Vec::new();
+    for (col, row, formula) in formulas {
+        let addr = CellAddr::new(col, row);
+        sheet
+            .set(addr.clone(), Cell::with_formula(formula))
+            .unwrap();
+        addresses.push(addr);
+    }
+    sheet.recalculate(&addresses).unwrap();
+    let cell = |col: &str, row: usize| sheet.get(&CellAddr::new(col, row)).unwrap();
+
+    // #NAME? and #REF! travel like #N/A and #DIV/0!.
+    assert_eq!(cell("A", 1).error_code(), Some("#NAME?"));
+    assert_eq!(cell("B", 1).error_code(), Some("#NAME?"));
+    assert_eq!(cell("A", 3).error_code(), Some("#REF!"));
+    assert_eq!(cell("B", 3).error_code(), Some("#REF!"));
+
+    // A lookup that lands on a #N/A cell is #N/A, so IFNA and ISNA see it;
+    // one that lands on another error is not caught by IFNA.
+    assert_eq!(cell("B", 2).as_number(), Some(7.0));
+    assert_eq!(cell("C", 2).as_number(), Some(1.0));
+    assert_eq!(cell("C", 3).error_code(), Some("#NAME?"));
+}
