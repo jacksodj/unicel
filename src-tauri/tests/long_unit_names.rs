@@ -4,9 +4,10 @@
 // recognized and converted in display mode.
 
 use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_sheet_cells_impl, parse_cell_input, set_cell_impl, AppState,
-    CellValueData, DisplayMode,
+    create_workbook_impl, get_sheet_cells_impl, set_cell_impl, AppState, CellValueData, DisplayMode,
 };
+use unicel_lib::core::cell_input::parse_cell_entry;
+use unicel_lib::core::units::UnitLibrary;
 
 #[test]
 fn test_long_unit_name_recognition() {
@@ -35,7 +36,7 @@ fn test_long_unit_name_recognition() {
     ];
 
     for (input, expected_unit) in test_cases {
-        let cell = parse_cell_input(input).unwrap_or_else(|_| panic!("Failed to parse: {}", input));
+        let cell = parse_cell_entry(input, &UnitLibrary::new()).into_cell();
         let unit_str = cell.storage_unit().canonical();
         assert_eq!(
             unit_str, expected_unit,
@@ -227,7 +228,7 @@ fn test_singular_and_plural_forms() {
     ];
 
     for (input, expected_unit) in test_cases {
-        let cell = parse_cell_input(input).unwrap_or_else(|_| panic!("Failed to parse: {}", input));
+        let cell = parse_cell_entry(input, &UnitLibrary::new()).into_cell();
         let unit_str = cell.storage_unit().canonical();
         assert_eq!(
             unit_str, expected_unit,
@@ -250,7 +251,7 @@ fn test_mixed_case_temperature() {
     ];
 
     for (input, expected_unit) in test_cases {
-        let cell = parse_cell_input(input).unwrap_or_else(|_| panic!("Failed to parse: {}", input));
+        let cell = parse_cell_entry(input, &UnitLibrary::new()).into_cell();
         let unit_str = cell.storage_unit().canonical();
         assert_eq!(
             unit_str, expected_unit,

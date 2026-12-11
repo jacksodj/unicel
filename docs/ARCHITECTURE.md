@@ -35,7 +35,7 @@ address  (used by table, formula and formats)
 | Module | Owns |
 | --- | --- |
 | `address` | `CellAddr`, `CellRange`, column letter ↔ number conversion. The only place that parses A1 addresses. |
-| `units` | `Unit`, `Dimension`, `UnitLibrary` (units and conversion factors), `parse_unit`. |
+| `units` | `Unit`, `Dimension`, `UnitLibrary` (units and conversion factors). `units::parser` is the one unit parser: `parse_unit` (strict, for formulas and MCP), `parse_unit_lenient` (cell input; unknown symbols become custom units), `UnitTerms` (the shared tokenizer), `symbol_dimension`. |
 | `units::algebra` | Pure unit algebra: multiply, divide, cancel across scales, raise to a power, compound conversion. |
 | `cell` | `Cell` and `CellValue`: a value, its storage unit, optional display unit, formula text and warning. |
 | `formula::ast`, `formula::parser` | Formula text → `Expr` tree (pest grammar in `formula.pest`). |
@@ -48,7 +48,9 @@ address  (used by table, formula and formats)
 | `table::dependency` | `DependencyGraph`: which cells a formula reads, cycle detection, recalculation order. |
 | `table::sheet` | `Sheet`: cell storage, dependency maintenance, recalculation, row/column structure edits. |
 | `workbook` | `Workbook`: sheets, named ranges, settings. |
-| `settings`, `conversion`, `cell_input` | Unit preferences, display conversion, parsing what the user typed. |
+| `settings` | `UnitPreferences`: preferred units per dimension, rate period, currency. |
+| `conversion` | Display conversion: `display_unit`, `convert_value`, `display_value` (stored value → shown value and unit, storage untouched), `format_unit`. |
+| `cell_input` | Parsing what the user typed: `parse_cell_input` (inline `label:` definitions), `parse_cell_entry` (empty, formula, number with unit, percentage, currency amount, or text). |
 
 ## Contracts
 
