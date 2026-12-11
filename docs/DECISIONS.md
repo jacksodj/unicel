@@ -298,6 +298,42 @@ never give them valid input, so they are covered only by their own tests.
   date, as in Excel.
 - `ISODD` was not treated as a TRUE/FALSE function by the exporter.
 
+### D26. Dates use Excel's 1900 date system exactly
+
+**Decided.** The date functions counted real days from 1899-12-30, which
+put serials 1 to 59 one day off Excel, while `TEXT` already reproduced
+Excel. Both now use Excel's numbering, including its fictitious
+1900-02-29 (serial 60): `DATE(1900,1,1)` is 1, `DATE(1900,2,29)` is 60,
+`DAY(60)` is 29, and `WEEKDAY` counts from the serial as Excel does.
+Nothing changes from 1900-03-01 on. LibreOffice, which counts real days,
+differs below serial 61; the export test lists that as understood.
+
+### D27. An error keeps its kind in the cells that refer to it
+
+**Decided.** A cell in error now remembers its Excel error code (set by
+recalculation, not saved to files; a loaded workbook is recalculated). A
+formula that refers to a `#N/A` cell is `#N/A` and one that refers to a
+`#DIV/0!` cell is `#DIV/0!`, as in Excel, where both used to become a
+generic error. `ISNA`, `ISERR` and `IFNA` across cells no longer rely on
+matching message text.
+
+### D28. Numbers joined to text read as Excel writes them
+
+**Decided.** Text made from a number uses 15 significant digits
+(`"" & (0.1 + 0.2)` is `0.3`), and a percentage reads `15%`.
+
+### D29. Unit-layer corrections
+
+**Decided.**
+- Token counts (`Tok`, `MTok`) are their own dimension. They used to be
+  filed under digital storage, which made them "compatible" with bytes
+  although no conversion exists.
+- Loading a `.usheet` uses the engine's unit parser, so a unit read from a
+  file is the same unit as one typed into a cell. The loader's own table is
+  gone.
+- The search for a multi-step conversion now visits units in a fixed
+  order, so a result cannot differ in its last digits between runs.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -384,45 +420,49 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
 
 ### O5. Two date epochs before 1 March 1900
 
-**Open (to fix).** The date functions count from 1899-12-30, so serials
-below 61 are one day off Excel's, while `TEXT` reproduces Excel's 1900
-system including its fictitious 29 February 1900. They agree from
-1900-03-01 on. One of the two should change.
+**Resolved.** See D26.
 
 ### O6. Error kind is lost between cells
 
-**Open (to fix).** A cell stores its error as text, so `ISNA`/`IFNA` on a
-reference to a cell holding `#N/A` recognise it by message. `CellValue::Error`
-should carry the error kind.
+**Resolved.** See D27.
 
 ### O7. Text shown for numbers
 
-**Open.** A number joined to text uses the shortest round-trip form
-(`0.30000000000000004`) where Excel shows 15 significant digits, and a
-percentage reads `0.15 %` rather than `15%`.
+**Resolved.** See D28.
 
 ### O8. Loose ends in the unit layer
 
-**Open (to fix).**
-- `formats/json.rs` parses unit text with its own table; it should call
-  `parse_unit_lenient`.
-- `UnitLibrary::convert` searches conversion paths in hash-map order, so
-  multi-hop results can differ in the last digits between runs
-  (`mi` to `km` as 1.60934 or 1.609344).
-- `algebra::convert_compound_unit` (used by formula arithmetic) is weaker
-  than `conversion::convert_value` and should delegate to it.
+**Partly resolved** (D29). Still open:
+- `algebra::convert_compound_unit` (formula arithmetic and `CONVERT`) and
+  `conversion::convert_value` (display) are two compound converters. They
+  differ on purpose in one respect: display uses fixed rate periods for
+  denominators (a month is 730 hours), formulas use calendar factors (a
+  month is 365/12 days). Whether rates in formulas should use the fixed
+  periods too is an owner decision.
+- The CGS/MKS defaults sit in the command layer and belong on
+  `UnitPreferences`.
+- `UnitLibrary` cannot list its units, so the MCP server keeps a
+  hard-coded list for `list_compatible_units`.
 
-### O9. Found by the property checks, not yet fixed
+### O9. Found by the property checks
 
-**Open (to fix).**
-- Token units (`Tok`, `MTok`) share the digital-storage dimension with
-  bytes but have no conversion to them, so `1 Tok + 1 B` is reported as
-  compatible and then fails soft. Tokens should be their own dimension.
-- Structural edits do not recalculate: a formula that referred to a
-  deleted row keeps its old value, and a range that grew over an inserted
-  row shows a stale `COUNTBLANK`. The commands should recalculate after
-  the edit.
+**Partly resolved**: tokens are their own dimension (D29) and structural
+edits now recalculate the sheet. Still open:
 - A reference to a deleted cell is rewritten as the text `"#REF!"`, so
-  `=A1+<deleted>` concatenates instead of giving a reference error.
+  `=A1+<deleted>` concatenates instead of giving a reference error. A
+  proper fix needs an error node in the formula tree.
 - A range is expanded cell by cell (and gets one dependency edge per
-  cell), so a very large range such as `A1:ZZZ9999` is slow.
+  cell), so a very large range such as `A1:ZZZ9999` is slow. Whole-column
+  references are not in the grammar, which keeps this rare.
+
+### O10. Housekeeping
+
+**Open.**
+- `reqwest` and `rusqlite` are declared dependencies that nothing uses;
+  the newer toolchain warns about them. Removing them shortens builds.
+- `main` has no branch protection, so GitHub cannot auto-merge when
+  checks pass; merges are done by hand after the checks are green.
+- `main` carries one empty duplicate commit (`e804c01`) from a merge
+  request that was retried after an ambiguous response.
+- The Excel export has been verified by LibreOffice recalculation, not by
+  opening it in Microsoft Excel.

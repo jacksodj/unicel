@@ -272,19 +272,11 @@ fn dimension_matches_symbol(dim: &BaseDimension, symbol: &str) -> bool {
         BaseDimension::Currency => matches!(symbol, "USD" | "EUR" | "GBP" | "$" | "€" | "£"),
         BaseDimension::DigitalStorage => matches!(
             symbol,
-            "B" | "KB"
-                | "MB"
-                | "GB"
-                | "TB"
-                | "PB"
-                | "Kb"
-                | "Mb"
-                | "Gb"
-                | "Tb"
-                | "Pb"
-                | "Tok"
-                | "MTok"
+            "B" | "KB" | "MB" | "GB" | "TB" | "PB" | "Kb" | "Mb" | "Gb" | "Tb" | "Pb"
         ),
+        BaseDimension::Custom(name) if *dim == BaseDimension::tokens() => {
+            symbol == name || symbol == "MTok"
+        }
         BaseDimension::Custom(name) => symbol == name,
     }
 }

@@ -18,6 +18,14 @@ impl EvalContext for Cells {
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {
         Err(EvalError::NamedRefNotFound(name.to_string()))
     }
+
+    /// A failed cell is stored here as its Excel error code.
+    fn error_code(&self, addr: &CellAddr) -> Option<String> {
+        match self.0.get(addr) {
+            Some(CellContent::Error(code)) => Some(code.clone()),
+            _ => None,
+        }
+    }
 }
 
 /// Build cells from `(address, content)` pairs. Content is a formula literal
@@ -27,8 +35,7 @@ fn cells(entries: &[(&str, &str)]) -> Cells {
     let library = UnitLibrary::new();
     let content = |source: &str| match source {
         "" => CellContent::Empty,
-        "#N/A" => CellContent::Error(EvalError::NotAvailable("NA()".to_string()).to_string()),
-        "#DIV/0!" => CellContent::Error(EvalError::DivisionByZero.to_string()),
+        "#N/A" | "#DIV/0!" => CellContent::Error(source.to_string()),
         text if text.starts_with('\'') => CellContent::Text(text[1..].to_string()),
         literal => Evaluator::new(&library)
             .eval(&parse_formula(literal).expect("cell literal parses"))
@@ -291,7 +298,8 @@ fn ifna_catches_only_not_available() {
     // A cell whose own formula returned #N/A still counts as #N/A.
     assert_eq!(number(&c, "=IFNA(A2, 2)"), 2.0);
     assert_eq!(number(&c, "=IFNA(A2 + 1, 2)"), 2.0);
-    assert!(is_invalid(&c, "=IFNA(A1, 2)"));
+    // A cell that failed another way is not caught, and keeps its kind.
+    assert!(is_div0(&c, "=IFNA(A1, 2)"));
 }
 
 #[test]

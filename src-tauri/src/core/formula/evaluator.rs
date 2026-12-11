@@ -163,10 +163,13 @@ impl<'a> Evaluator<'a> {
                 "Cell {} is empty",
                 addr
             ))),
-            CellContent::Error(e) => Err(EvalError::InvalidOperation(format!(
-                "Cell {} has error: {}",
-                addr, e
-            ))),
+            // A reference to a failed cell fails the same way, so `#N/A` and
+            // `#DIV/0!` travel through formulas as they do in Excel.
+            CellContent::Error(e) => Err(match self.context.error_code(addr).as_deref() {
+                Some("#N/A") => EvalError::NotAvailable(format!("cell {} is #N/A", addr)),
+                Some("#DIV/0!") => EvalError::DivisionByZero,
+                _ => EvalError::InvalidOperation(format!("Cell {} has error: {}", addr, e)),
+            }),
         }
     }
 

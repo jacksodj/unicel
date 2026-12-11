@@ -303,13 +303,14 @@ fn builtin_dimension(symbol: &str) -> Option<BaseDimension> {
         // Currency
         "USD" | "EUR" | "GBP" | "$" => BaseDimension::Currency,
 
-        // Digital storage: bytes, bits and tokens
+        // Token counts are their own dimension: they do not convert to bytes.
+        "Tok" | "tok" | "KTok" | "Ktok" | "MTok" | "Mtok" => BaseDimension::tokens(),
+
+        // Digital storage: bytes and bits
         "B" | "b" | "KB" | "Kb" | "MB" | "Mb" | "GB" | "Gb" | "TB" | "Tb" | "PB" | "Pb"
         | "byte" | "bytes" | "kilobyte" | "kilobytes" | "megabyte" | "megabytes" | "gigabyte"
         | "gigabytes" | "terabyte" | "terabytes" | "petabyte" | "petabytes" | "bits" | "Kbits"
-        | "Mbits" | "Gbits" | "Tbits" | "Tok" | "tok" | "KTok" | "Ktok" | "MTok" | "Mtok" => {
-            BaseDimension::DigitalStorage
-        }
+        | "Mbits" | "Gbits" | "Tbits" => BaseDimension::DigitalStorage,
 
         _ => return None,
     };
@@ -549,7 +550,7 @@ mod tests {
             ("gigabytes", BaseDimension::DigitalStorage),
             ("b", BaseDimension::DigitalStorage),
             ("Kbits", BaseDimension::DigitalStorage),
-            ("tok", BaseDimension::DigitalStorage),
+            ("tok", BaseDimension::tokens()),
         ] {
             assert_eq!(symbol_dimension(text, &library), Some(base.clone()));
             assert_eq!(

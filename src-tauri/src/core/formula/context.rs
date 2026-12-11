@@ -136,6 +136,14 @@ pub trait EvalContext {
     /// Value of a named reference.
     fn named(&self, name: &str) -> Result<EvalResult, EvalError>;
 
+    /// For a cell whose content is [`CellContent::Error`], the Excel code of
+    /// that error (`#N/A`, `#DIV/0!`, ...) when the context knows it. A
+    /// formula that refers to the cell then fails with the same kind of
+    /// error, as in Excel. The default knows nothing.
+    fn error_code(&self, _addr: &CellAddr) -> Option<String> {
+        None
+    }
+
     /// The current local date and time, for `TODAY()` and `NOW()`.
     ///
     /// The default reads the system clock. Tests override it to pin time.

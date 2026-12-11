@@ -134,12 +134,17 @@ impl EvalResult {
     }
 
     /// The value as display text: text as is, a bare number for a
-    /// dimensionless value, and `number unit` otherwise.
+    /// dimensionless value, `15%` for a percentage and `number unit`
+    /// otherwise. Numbers are written to 15 significant digits, as Excel
+    /// does, so `0.1 + 0.2` reads `0.3`.
     pub fn to_display_text(&self) -> String {
         match &self.value {
             EvalValue::Text(s) => s.clone(),
-            EvalValue::Number(n) if self.unit.is_dimensionless() => n.to_string(),
-            EvalValue::Number(n) => format!("{} {}", n, self.unit),
+            EvalValue::Number(n) if self.unit.is_dimensionless() => display_number(*n),
+            EvalValue::Number(n) if self.unit.canonical() == "%" => {
+                format!("{}%", display_number(n * 100.0))
+            }
+            EvalValue::Number(n) => format!("{} {}", display_number(*n), self.unit),
         }
     }
 
@@ -164,4 +169,16 @@ impl EvalResult {
             EvalValue::Text(_) => panic!("Expected number, got text"),
         }
     }
+}
+
+/// A number as text, to 15 significant digits (binary noise such as
+/// `0.30000000000000004` is not shown).
+pub fn display_number(n: f64) -> String {
+    if !n.is_finite() {
+        return n.to_string();
+    }
+    // Round to 15 significant digits, then print the shortest text for that.
+    format!("{:.14e}", n)
+        .parse::<f64>()
+        .map_or_else(|_| n.to_string(), |rounded| rounded.to_string())
 }

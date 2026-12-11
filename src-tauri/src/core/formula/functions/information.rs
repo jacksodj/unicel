@@ -162,23 +162,10 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
     );
 }
 
-/// Whether an error is Excel's `#N/A`.
-///
-/// Sheets store a failed cell as its error message, so a reference to a cell
-/// whose formula returned `#N/A` reaches a function as "Cell A1 has error:
-/// Value not available: ...". That still counts as `#N/A` here, so `ISNA` and
-/// `IFNA` work across cells as they do in Excel.
+/// Whether an error is `#N/A`. A reference to a cell whose formula
+/// returned `#N/A` is `#N/A` too (the evaluator carries the kind across).
 pub(super) fn is_not_available(error: &EvalError) -> bool {
-    const MARKER: &str = "has error: ";
-    match error {
-        EvalError::NotAvailable(_) => true,
-        EvalError::InvalidOperation(message) => message.rfind(MARKER).is_some_and(|at| {
-            let cause = &message[at + MARKER.len()..];
-            cause.starts_with("Value not available")
-                || cause.starts_with("Evaluation error: Value not available")
-        }),
-        _ => false,
-    }
+    error.is_not_available()
 }
 
 /// What an argument turned out to be.

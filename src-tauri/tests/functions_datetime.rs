@@ -38,6 +38,11 @@ fn eval_at(moment: NaiveDateTime, formula: &str) -> Result<EvalResult, EvalError
 }
 
 /// Value of a formula that must return a dimensionless number.
+fn text(formula: &str) -> String {
+    let result = eval(formula).unwrap_or_else(|e| panic!("{formula}: {e}"));
+    result.as_text().expect("text").to_string()
+}
+
 fn number(formula: &str) -> f64 {
     let result = eval(formula).unwrap_or_else(|e| panic!("{formula}: {e}"));
     assert!(
@@ -119,13 +124,47 @@ fn leap_years_follow_the_real_calendar() {
     assert_eq!(number("=DATE(2000, 3, 1)"), 36586.0);
     // 2100 is not.
     assert_eq!(number("=DATE(2100, 2, 29)"), number("=DATE(2100, 3, 1)"));
-    // Nor is 1900: serial 61 is 1 March and the day before it is 28 February.
+}
+
+#[test]
+fn early_1900_serials_match_excel() {
+    // Excel's 1900 date system: serial 1 is 1 January 1900.
+    assert_eq!(number("=DATE(1900, 1, 1)"), 1.0);
+    assert_eq!(number("=DATE(1900, 2, 28)"), 59.0);
+    assert_eq!(number("=DATE(1900, 3, 1)"), 61.0);
+    assert_eq!(number("=YEAR(1)"), 1900.0);
+    assert_eq!(number("=MONTH(1)"), 1.0);
+    assert_eq!(number("=DAY(1)"), 1.0);
+    assert_eq!(number("=DAY(59)"), 28.0);
     assert_eq!(number("=DAY(61)"), 1.0);
     assert_eq!(number("=MONTH(61)"), 3.0);
-    assert_eq!(number("=YEAR(61)"), 1900.0);
-    assert_eq!(number("=DAY(60)"), 28.0);
+
+    // Excel pretends 29 February 1900 existed and calls it serial 60.
+    assert_eq!(number("=DATE(1900, 2, 29)"), 60.0);
+    assert_eq!(number("=DATE(1900, 1, 60)"), 60.0);
+    assert_eq!(number("=DATE(1900, 3, 0)"), 60.0);
+    assert_eq!(number("=DAY(60)"), 29.0);
     assert_eq!(number("=MONTH(60)"), 2.0);
-    assert_eq!(number("=DATE(1900, 2, 29)"), 61.0);
+    assert_eq!(number("=YEAR(60)"), 1900.0);
+
+    // Weekdays count from the serial, as in Excel: serial 1 is a Sunday.
+    assert_eq!(number("=WEEKDAY(1)"), 1.0);
+    assert_eq!(number("=WEEKDAY(2)"), 2.0);
+    assert_eq!(number("=WEEKDAY(61)"), 5.0);
+    // A modern date is unaffected: 1 January 2024 was a Monday.
+    assert_eq!(number("=WEEKDAY(DATE(2024, 1, 1))"), 2.0);
+
+    // TEXT and the date functions agree on every early serial.
+    assert_eq!(text("=TEXT(1, \"yyyy-mm-dd\")"), "1900-01-01");
+    assert_eq!(
+        text("=TEXT(DATE(1900, 2, 28), \"yyyy-mm-dd\")"),
+        "1900-02-28"
+    );
+    assert_eq!(text("=TEXT(60, \"yyyy-mm-dd\")"), "1900-02-29");
+    assert_eq!(
+        text("=TEXT(DATE(1900, 3, 1), \"yyyy-mm-dd\")"),
+        "1900-03-01"
+    );
 }
 
 #[test]

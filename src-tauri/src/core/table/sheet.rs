@@ -279,7 +279,13 @@ impl Sheet {
                         Err(e) => {
                             let mut updated_cell = cell;
                             updated_cell.set_warning(None);
-                            updated_cell.set_value(CellValue::Error(e.to_string()));
+                            let code = match &e {
+                                SheetError::EvalError(error) => error.excel_code(),
+                                SheetError::InvalidCellRef(_)
+                                | SheetError::CircularReference(_) => "#REF!",
+                                SheetError::ParseError(_) => "#NAME?",
+                            };
+                            updated_cell.set_error(code, e.to_string());
                             self.cells.insert(addr, updated_cell);
                         }
                     }
@@ -769,6 +775,13 @@ impl EvalContext for SheetContext<'_> {
             Some(CellValue::Text(text)) => CellContent::Text(text.clone()),
             Some(CellValue::Error(e)) => CellContent::Error(e.clone()),
         })
+    }
+
+    fn error_code(&self, addr: &CellAddr) -> Option<String> {
+        self.sheet
+            .get(addr)
+            .and_then(Cell::error_code)
+            .map(str::to_string)
     }
 
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {

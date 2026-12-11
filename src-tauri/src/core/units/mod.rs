@@ -55,6 +55,15 @@ pub enum BaseDimension {
     Custom(String),
 }
 
+impl BaseDimension {
+    /// The dimension of token counts (`Tok`, `MTok`). Tokens are counted,
+    /// not stored: they do not convert to bytes, so they are their own
+    /// dimension rather than digital storage.
+    pub fn tokens() -> Self {
+        BaseDimension::Custom("Tok".to_string())
+    }
+}
+
 impl Unit {
     /// Create a dimensionless unit (no units)
     pub fn dimensionless() -> Self {

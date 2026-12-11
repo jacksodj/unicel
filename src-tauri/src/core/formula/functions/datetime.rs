@@ -1,16 +1,16 @@
 //! Date and time functions. Dates are Excel serial day numbers.
 //!
-//! A date is a plain dimensionless number: the count of days since
-//! 1899-12-30 (Excel's 1900 date system). A time of day is the fractional
-//! part, so 0.5 is noon and 45292.75 is 2024-01-01 18:00.
+//! A date is a plain dimensionless number in Excel's 1900 date system:
+//! serial 1 is 1900-01-01. A time of day is the fractional part, so 0.5 is
+//! noon and 45292.75 is 2024-01-01 18:00.
 //!
 //! # The 1900 leap-year quirk
-//! Excel pretends 1900-02-29 existed (serial 60). This module does not: it
-//! counts real days from 1899-12-30, which agrees with Excel for every date
-//! from 1900-03-01 (serial 61) on. For serials 1 to 59 the date shown here is
-//! one day earlier than the one Excel displays (serial 1 is 1899-12-31 here
-//! and 1900-01-01 in Excel), and serial 60 is 1900-02-28. Weekdays agree
-//! with Excel for every serial.
+//! Excel pretends 1900-02-29 existed and gives it serial 60, so that serial
+//! 61 is 1900-03-01. This module numbers days the same way, so every serial
+//! means the date Excel shows for it, and `TEXT` formats it identically.
+//! `YEAR`, `MONTH`, `DAY` and `WEEKDAY` of serial 60 report that fictitious
+//! day as Excel does; date arithmetic (`EDATE`, `EOMONTH`, `DATEDIF`)
+//! treats it as 1900-02-28, the nearest real date.
 //!
 //! Serials below 1 or beyond 9999-12-31 (2958465) are rejected.
 //!
@@ -88,7 +88,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             "Year of a date.",
             DATE_PART,
         ),
-        |scope, args| date_part(scope, args, |d| f64::from(d.year())),
+        |scope, args| date_part(scope, args, |(year, _, _)| f64::from(year)),
     );
     registry.builtin(
         spec(
@@ -98,7 +98,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             "Month of a date, 1 to 12.",
             DATE_PART,
         ),
-        |scope, args| date_part(scope, args, |d| f64::from(d.month())),
+        |scope, args| date_part(scope, args, |(_, month, _)| f64::from(month)),
     );
     registry.builtin(
         spec(
@@ -108,7 +108,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             "Day of the month of a date, 1 to 31.",
             DATE_PART,
         ),
-        |scope, args| date_part(scope, args, |d| f64::from(d.day())),
+        |scope, args| date_part(scope, args, |(_, _, day)| f64::from(day)),
     );
     registry.builtin(
         spec(
@@ -202,9 +202,30 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
     );
 }
 
-/// Day zero of the serial numbering.
+/// Day zero of the serial numbering from 1900-03-01 (serial 61) on.
 fn epoch() -> NaiveDate {
     NaiveDate::from_ymd_opt(1899, 12, 30).unwrap_or(NaiveDate::MIN)
+}
+
+/// The serial Excel gives its fictitious 1900-02-29.
+const LEAP_1900: i64 = 60;
+
+/// Year, month and day of a whole serial in Excel's 1900 date system,
+/// including its two fictions: day 0 is "January 0, 1900" and day 60 is
+/// the non-existent February 29, 1900. `None` outside 0 to 9999-12-31.
+pub(super) fn serial_to_ymd(day: i64) -> Option<(i32, u32, u32)> {
+    let from = |days: i64| {
+        let date = epoch().checked_add_signed(Duration::try_days(days)?)?;
+        Some((date.year(), date.month(), date.day()))
+    };
+    match day {
+        0 => Some((1900, 1, 0)),
+        // Before the fictitious day, serials run one ahead of real days.
+        1..LEAP_1900 => from(day + 1),
+        LEAP_1900 => Some((1900, 2, 29)),
+        _ if day <= MAX_SERIAL => from(day),
+        _ => None,
+    }
 }
 
 /// Excel's `#NUM!`.
@@ -221,7 +242,10 @@ fn out_of_range(what: impl std::fmt::Display) -> EvalError {
 
 /// Whole serial of a calendar date, checked against the supported range.
 fn date_to_serial(date: NaiveDate) -> Result<f64, EvalError> {
-    let serial = date.signed_duration_since(epoch()).num_days();
+    let days = date.signed_duration_since(epoch()).num_days();
+    // Real days before 1900-03-01 sit one serial below the day count,
+    // because Excel's serial 60 is a day that never happened.
+    let serial = if days <= LEAP_1900 { days - 1 } else { days };
     if (1..=MAX_SERIAL).contains(&serial) {
         Ok(serial as f64)
     } else {
@@ -242,8 +266,12 @@ fn serial_to_date(serial: f64) -> Result<NaiveDate, EvalError> {
     if !serial.is_finite() || serial < 1.0 || serial >= (MAX_SERIAL + 1) as f64 {
         return Err(out_of_range(serial));
     }
+    let day = serial.floor() as i64;
+    // Serial 60 is not a real date; it reads as the day before it,
+    // 1900-02-28, which is also where day 60 from the epoch falls.
+    let days = if day < LEAP_1900 { day + 1 } else { day };
     epoch()
-        .checked_add_signed(Duration::days(serial.floor() as i64))
+        .checked_add_signed(Duration::days(days))
         .ok_or_else(|| out_of_range(serial))
 }
 
@@ -335,27 +363,42 @@ fn date(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
         // Excel reads years 0 to 1899 as offsets from 1900.
         year += 1900;
     }
-    let date = month_start(year, month - 1)
-        .and_then(|first| first.checked_add_signed(Duration::days(day - 1)))
-        .ok_or_else(|| out_of_range(format!("DATE({}, {}, {})", year, month, day)))?;
-    Ok(EvalResult::scalar(date_to_serial(date)?))
+    let invalid = || out_of_range(format!("DATE({}, {}, {})", year, month, day));
+    // The first of the month as a serial, then the day counted on in
+    // serials, so a day that overflows across Excel's fictitious
+    // 1900-02-29 lands where Excel puts it (`DATE(1900, 2, 29)` is 60).
+    let first = month_start(year, month - 1).ok_or_else(invalid)?;
+    let days = first.signed_duration_since(epoch()).num_days();
+    let first_serial = if days <= LEAP_1900 { days - 1 } else { days };
+    let serial = first_serial.checked_add(day - 1).ok_or_else(invalid)?;
+    if (1..=MAX_SERIAL).contains(&serial) {
+        Ok(EvalResult::scalar(serial as f64))
+    } else {
+        Err(invalid())
+    }
 }
 
 fn date_part(
     scope: &CallScope<'_>,
     args: &[Expr],
-    part: fn(NaiveDate) -> f64,
+    part: fn((i32, u32, u32)) -> f64,
 ) -> Result<EvalResult, EvalError> {
-    Ok(EvalResult::scalar(part(date_arg(scope, &args[0])?)))
+    let serial = serial_arg(scope, &args[0])?;
+    serial_to_date(serial)?;
+    let ymd = serial_to_ymd(serial.floor() as i64).ok_or_else(|| out_of_range(serial))?;
+    Ok(EvalResult::scalar(part(ymd)))
 }
 
 fn weekday(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let date = date_arg(scope, &args[0])?;
+    let serial = serial_arg(scope, &args[0])?;
+    serial_to_date(serial)?;
     let return_type = match args.get(1) {
         Some(expr) => truncated(scope, expr, "return_type")?,
         None => 1,
     };
-    let from_monday = i64::from(date.weekday().num_days_from_monday());
+    // Counted from the serial, as Excel does: serial 1 is a Sunday there
+    // (the real 1900-01-01 was a Monday; the fictitious day shifts it).
+    let from_monday = (serial.floor() as i64 + 5).rem_euclid(7);
     // Types 11 to 17 number the week from 1, starting on Monday to Sunday.
     let result = match return_type {
         1 => (from_monday + 1) % 7 + 1,

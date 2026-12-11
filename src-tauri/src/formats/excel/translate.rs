@@ -449,6 +449,13 @@ impl Translator<'_, '_> {
         let x = numeric_booleans(x);
         if value.unit.is_dimensionless() {
             Ok(x)
+        } else if value.unit.canonical() == "%" {
+            // Unicel writes the fraction 0.15 as "15%".
+            Ok(XExpr::binary(
+                BinOp::Concat,
+                XExpr::binary(BinOp::Mul, x, XExpr::Number(100.0)),
+                XExpr::Text("%".to_string()),
+            ))
         } else {
             Ok(XExpr::binary(
                 BinOp::Concat,

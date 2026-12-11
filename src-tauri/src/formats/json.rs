@@ -2,7 +2,7 @@
 
 use crate::core::cell::{Cell, CellValue};
 use crate::core::table::{CellAddr, Sheet};
-use crate::core::units::{BaseDimension, Unit};
+use crate::core::units::{parse_unit_lenient, Unit, UnitLibrary};
 use crate::core::workbook::{DisplayPreference, Workbook, WorkbookSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -384,87 +384,17 @@ impl CellValueData {
     }
 }
 
-/// Parse a unit from its canonical form
-/// This handles simple units, compound units with powers, and units with division
+/// The unit a stored unit text stands for.
+///
+/// Uses the engine's one unit parser, in its lenient mode, so a unit read
+/// from a file is the same unit as one typed into a cell: exponents and
+/// several terms are understood, and an unknown symbol is a custom unit.
 fn parse_unit_from_canonical(canonical: &str) -> Unit {
+    static LIBRARY: std::sync::OnceLock<UnitLibrary> = std::sync::OnceLock::new();
     if canonical.is_empty() {
         return Unit::dimensionless();
     }
-
-    // Check if it's a compound unit with division (e.g., "USD/ft", "mi/hr", "$/ft^2")
-    if let Some(pos) = canonical.find('/') {
-        let numerator_str = &canonical[..pos];
-        let denominator_str = &canonical[pos + 1..];
-
-        let (num_dim, num_power) = parse_dimension_with_power(numerator_str);
-        let (den_dim, den_power) = parse_dimension_with_power(denominator_str);
-
-        return Unit::compound(
-            canonical.to_string(),
-            vec![(num_dim, num_power)],
-            vec![(den_dim, den_power)],
-        );
-    }
-
-    // Check if it's a compound unit with multiplication (e.g., "ft*ft", "kg*m")
-    if let Some(pos) = canonical.find('*') {
-        let left_str = &canonical[..pos];
-        let right_str = &canonical[pos + 1..];
-
-        let (left_dim, left_power) = parse_dimension_with_power(left_str);
-        let (right_dim, right_power) = parse_dimension_with_power(right_str);
-
-        return Unit::compound(
-            canonical.to_string(),
-            vec![(left_dim.clone(), left_power), (right_dim, right_power)],
-            vec![],
-        );
-    }
-
-    // Check if it's a unit with power (e.g., "ft^2", "m^3")
-    if let Some(pos) = canonical.find('^') {
-        let base_str = &canonical[..pos];
-        let power_str = &canonical[pos + 1..];
-
-        if let Ok(power) = power_str.parse::<i32>() {
-            let dimension = get_base_dimension_for_json(base_str);
-            return Unit::compound(canonical.to_string(), vec![(dimension, power)], vec![]);
-        }
-    }
-
-    // Simple unit
-    let dimension = get_base_dimension_for_json(canonical);
-    Unit::simple(canonical, dimension)
-}
-
-/// Parse a unit string and extract dimension with power (e.g., "ft^2" -> (Length, 2))
-fn parse_dimension_with_power(unit_str: &str) -> (BaseDimension, i32) {
-    if let Some(pos) = unit_str.find('^') {
-        let base_str = &unit_str[..pos];
-        let power_str = &unit_str[pos + 1..];
-
-        if let Ok(power) = power_str.parse::<i32>() {
-            return (get_base_dimension_for_json(base_str), power);
-        }
-    }
-
-    (get_base_dimension_for_json(unit_str), 1)
-}
-
-/// Get base dimension for a unit string (helper for JSON parsing)
-fn get_base_dimension_for_json(unit_str: &str) -> BaseDimension {
-    match unit_str {
-        "m" | "cm" | "mm" | "km" | "in" | "ft" | "yd" | "mi" => BaseDimension::Length,
-        "g" | "kg" | "mg" | "oz" | "lb" => BaseDimension::Mass,
-        "s" | "min" | "hr" | "h" | "hour" | "day" | "month" | "quarter" | "year" | "yr" => {
-            BaseDimension::Time
-        }
-        "C" | "F" | "K" => BaseDimension::Temperature,
-        "USD" | "EUR" | "GBP" | "$" => BaseDimension::Currency,
-        "B" | "KB" | "MB" | "GB" | "TB" | "PB" | "Kb" | "Mb" | "Gb" | "Tb" | "Pb" | "Tok"
-        | "MTok" => BaseDimension::DigitalStorage,
-        _ => BaseDimension::Custom(unit_str.to_string()),
-    }
+    parse_unit_lenient(canonical, LIBRARY.get_or_init(UnitLibrary::new))
 }
 
 #[cfg(test)]

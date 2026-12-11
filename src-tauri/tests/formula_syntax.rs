@@ -219,3 +219,15 @@ fn unit_literals_with_exponents_and_several_terms_evaluate() {
     assert_eq!(root.as_number(), Some(3.0));
     assert_eq!(root.unit.canonical(), "ft");
 }
+
+#[test]
+fn numbers_joined_to_text_read_as_a_person_would_write_them() {
+    // Binary noise is not shown: 15 significant digits, as in Excel.
+    assert_eq!(text("=\"\" & (0.1 + 0.2)"), "0.3");
+    assert_eq!(text("=\"x\" & 1/3"), "x0.333333333333333");
+    assert_eq!(text("=\"n=\" & 42"), "n=42");
+    // A percentage reads as a percentage, a quantity with its unit.
+    assert_eq!(text("=\"rate: \" & 15%"), "rate: 15%");
+    assert_eq!(text("=\"\" & 12.5%"), "12.5%");
+    assert_eq!(text("=\"length: \" & 5m"), "length: 5 m");
+}

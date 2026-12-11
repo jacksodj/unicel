@@ -10,7 +10,6 @@ use crate::core::formula::ast::Expr;
 use crate::core::formula::context::CellContent;
 use crate::core::formula::value::{EvalError, EvalResult};
 use crate::core::units::{parse_unit, BaseDimension, Unit};
-use chrono::{Datelike, Duration, NaiveDate};
 
 /// Longest text a function may build, as in Excel.
 const MAX_TEXT_CHARS: usize = 32_767;
@@ -1351,22 +1350,7 @@ fn parse_date_section(section: &[FormatChar]) -> Result<Vec<DatePiece>, String> 
     Ok(pieces)
 }
 
-/// Year, month and day of an Excel serial day in the 1900 date system,
-/// including Excel's two fictions: day 0 is "January 0, 1900" and day 60 is
-/// the non-existent February 29, 1900.
-fn serial_to_ymd(day: i64) -> Option<(i32, u32, u32)> {
-    let from = |epoch: Option<NaiveDate>| {
-        let date = epoch?.checked_add_signed(Duration::try_days(day)?)?;
-        Some((date.year(), date.month(), date.day()))
-    };
-    match day {
-        0 => Some((1900, 1, 0)),
-        1..=59 => from(NaiveDate::from_ymd_opt(1899, 12, 31)),
-        60 => Some((1900, 2, 29)),
-        61..=MAX_SERIAL_DAY => from(NaiveDate::from_ymd_opt(1899, 12, 30)),
-        _ => None,
-    }
-}
+use super::datetime::serial_to_ymd;
 
 fn format_date(serial: f64, section: &[FormatChar]) -> Result<String, String> {
     let pieces = parse_date_section(section)?;
