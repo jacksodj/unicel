@@ -409,8 +409,9 @@ pub fn extract_unit_symbols(unit: &Unit) -> (HashMap<String, i32>, HashMap<Strin
 
     // Parse denominator part (if exists)
     if parts.len() > 1 {
-        // Join remaining parts (in case there are multiple / symbols)
-        let denom_part = parts[1..].join("/");
+        // Everything after the first `/` is denominator, as the unit parser
+        // reads it: `USD/GB/month` is USD per (GB * month).
+        let denom_part = parts[1..].join("*");
         if !denom_part.is_empty() {
             parse_unit_part(&denom_part, &mut denominator);
         }

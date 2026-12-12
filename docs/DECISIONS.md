@@ -528,6 +528,31 @@ are enforced there without a workflow change. A release build takes about
 fifteen seconds longer. *To reverse:* delete the `prebuild` line in
 `package.json`.
 
+### D42. What a cell displays and what a formula computes agree
+
+**Decided.** Display conversion (`core::conversion`) and formula
+arithmetic (`Arithmetic`) are separate code paths. A new test
+(`tests/conversion_agreement.rs`) converts 25 pairs of simple and compound
+units both ways through both paths and requires the same number. It found
+two defects, both fixed:
+- **The unit library's two directions were not inverses.** Metres to feet
+  was stored as 3.28084 while feet to metres was 0.3048, and likewise for
+  inches, yards, miles, pounds and ounces, so a result depended on which
+  direction a calculation used (a 3-in-a-million difference for pounds).
+  The imperial units now use their exact definitions as fractions (1 in =
+  0.0254 m, 1 mi = 1609.344 m, 1 lb = 0.45359237 kg) and each direction is
+  the exact inverse of the other; a test checks every two-way pair.
+  *Behaviour change:* converted values move in about the sixth significant
+  digit (`1 mi` is 1.609344 km where it was 1.60934 km).
+- **Formula arithmetic could not convert a unit with two denominators.**
+  `USD/GB/month + USD/GB/hr` failed soft as "incompatible" although
+  display converted it. Unit text is now split the way the unit parser
+  reads it (everything after the first `/` is denominator).
+
+This also settles the first item of O8: the rate periods the display code
+hard-codes (a month is 730 hours, a year 8,760) are the library's own
+values now, so the two converters no longer differ on purpose.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -627,12 +652,10 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
 ### O8. Loose ends in the unit layer
 
 **Partly resolved** (D29). Still open:
-- `algebra::convert_compound_unit` (formula arithmetic and `CONVERT`) and
-  `conversion::convert_value` (display) are two compound converters. They
-  differ on purpose in one respect: display uses fixed rate periods for
-  denominators (a month is 730 hours), formulas use calendar factors (a
-  month is 365/12 days). Whether rates in formulas should use the fixed
-  periods too is an owner decision.
+- Display conversion and formula arithmetic are still two
+  implementations. They are now tested to agree (D42); folding them into
+  one would remove the duplicated table of rate periods in
+  `core::conversion`.
 - The CGS/MKS defaults sit in the command layer and belong on
   `UnitPreferences`.
 - `UnitLibrary` cannot list its units, so the MCP server keeps a
