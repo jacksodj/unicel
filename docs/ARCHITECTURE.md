@@ -141,6 +141,9 @@ workbooks, the example workbooks and every registered function, and that
 the important cases really are formulas. `tests/excel_libreoffice.rs`
 exports, lets LibreOffice recalculate with cached results off, and compares
 every formula cell; it skips with a notice where `soffice` is not installed.
+`tests/excel_gnumeric.rs` does the same with Gnumeric (`ssconvert`), an
+unrelated implementation, with its five known departures from Excel named
+and counted (D44).
 
 **Portability.** Where spreadsheet applications disagree (`XLOOKUP`
 support, two-digit years, dates before March 1900, tied modes, fractional

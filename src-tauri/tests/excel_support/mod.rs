@@ -2,6 +2,7 @@
 //! fidelity invariant every exported formula must satisfy.
 #![allow(dead_code)]
 
+use std::path::PathBuf;
 use unicel_lib::core::cell::Cell;
 use unicel_lib::core::formula::{Arity, FunctionRegistry};
 use unicel_lib::core::table::CellAddr;
@@ -400,4 +401,136 @@ pub fn registry_workbook() -> (Book, Vec<(String, &'static str)>) {
         }
     }
     (b, cells)
+}
+
+/// An executable of this name on PATH, if there is one.
+pub fn program_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// A fresh directory for one run of an external spreadsheet program
+/// (LibreOffice profiles must not be shared between concurrent runs).
+pub fn scratch_dir(label: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "unicel-oracle-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Rows and fields of a CSV text (quoted fields, doubled quotes).
+pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, quoted) {
+            ('"', true) if chars.peek() == Some(&'"') => {
+                field.push('"');
+                chars.next();
+            }
+            ('"', true) => quoted = false,
+            ('"', false) if field.is_empty() => quoted = true,
+            (',', false) => row.push(std::mem::take(&mut field)),
+            ('\n', false) => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+            }
+            ('\r', false) => {}
+            (c, _) => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+/// Load, recalculate and plan the example workbooks.
+pub fn example_plans() -> Vec<(String, ExportPlan)> {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let mut paths: Vec<_> = std::fs::read_dir(&examples)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "usheet"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let mut workbook = unicel_lib::formats::WorkbookFile::load_from_file(&path)
+                .unwrap()
+                .to_workbook()
+                .unwrap();
+            recalculate(&mut workbook);
+            let name = path.file_stem().unwrap().to_string_lossy().to_string();
+            (name, unicel_lib::formats::excel::plan_export(&workbook))
+        })
+        .collect()
+}
+
+/// Date and money functions with realistic arguments, planned for export:
+/// every one is exported as a formula (this fails, naming the reason, if
+/// one became a value) and satisfies the fidelity invariant. Returns the
+/// plan and the number of formulas, which are in D1 downwards.
+pub fn dates_and_money_plan() -> (ExportPlan, usize) {
+    let mut book = Book::new();
+    book.num("A1", 45322.0, "") // 2024-01-31
+        .num("A2", 43845.0, "") // 2020-01-15
+        .num("B1", -70000.0, "")
+        .num("B2", 12000.0, "")
+        .num("B3", 15000.0, "")
+        .num("B4", 18000.0, "")
+        .num("B5", 21000.0, "")
+        .num("B6", 26000.0, "");
+    let formulas = [
+        "=YEAR(DATE(2024, 1, 31))",
+        "=MONTH(A1)",
+        "=DAY(A1)",
+        "=DAY(EDATE(A1, 1))",
+        "=MONTH(EDATE(A1, 13))",
+        "=EOMONTH(DATE(2024, 2, 10), 0) - DATE(2024, 2, 1)",
+        "=WEEKDAY(DATE(2024, 1, 1))",
+        "=WEEKDAY(A1, 2)",
+        "=DAYS(DATE(2024, 3, 1), DATE(2024, 2, 1))",
+        "=DATEDIF(A2, A1, \"Y\")",
+        "=DATEDIF(A2, A1, \"M\")",
+        "=DATEDIF(A2, A1, \"D\")",
+        "=HOUR(0.75)",
+        "=MINUTE(TIME(3, 45, 10))",
+        "=SECOND(TIME(3, 45, 10))",
+        "=YEAR(A1 + 366)",
+        "=PMT(0.05 / 12, 60, 20000)",
+        "=PV(0.08 / 12, 240, 500)",
+        "=FV(0.06 / 12, 10, -200, -500, 1)",
+        "=NPV(0.1, B1:B6)",
+        "=IRR(B1:B6)",
+        "=RATE(48, -200, 8000)",
+        "=NPER(0.01, -100, -1000, 10000, 1)",
+        "=IPMT(0.1 / 12, 1, 36, 8000)",
+        "=PPMT(0.1 / 12, 1, 24, 2000)",
+        "=SLN(30000, 7500, 10)",
+    ];
+    for (row, formula) in formulas.iter().enumerate() {
+        book.formula(&format!("D{}", row + 1), formula);
+    }
+    let plan = book.plan();
+    for row in 1..=formulas.len() {
+        // Fails, naming the reason, if a cell was exported as a value.
+        formula_of(&plan, 0, &format!("D{row}"));
+    }
+    assert_fidelity(&plan);
+
+    (plan, formulas.len())
 }

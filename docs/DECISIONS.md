@@ -588,6 +588,32 @@ values now, so the two converters no longer differ on purpose.
 - Undo and Redo are shown disabled: there is no undo yet, and the buttons
   used to do nothing silently.
 
+### D44. A second independent check of the Excel export: Gnumeric
+
+**Decided.** `tests/excel_gnumeric.rs` exports the fidelity workbook, the
+example workbooks, the date and money formulas and every registered
+function, has Gnumeric (`ssconvert --recalc`) recalculate them, and
+compares every formula cell with Unicel's value, as the LibreOffice test
+does. Gnumeric shares no code with LibreOffice, so agreement means three
+separate implementations of the formula language give the same numbers.
+It skips with a notice where `ssconvert` is not installed.
+
+- Examples (141 formulas), fidelity workbook (89, with and without cached
+  results) and date and money formulas (26): every cell agrees.
+- All registered functions with awkward arguments (1,668 formulas): 1,627
+  agree. The other 41 are five places where Gnumeric 1.12 does not follow
+  what Microsoft documents for Excel, and where Unicel and LibreOffice do:
+  `MAXIFS`/`MINIFS` with no match (Excel 0, Gnumeric `#DIV/0!`), `FACT` of
+  a fraction (Excel truncates), `GCD`/`LCM` of a fraction below 1 (Excel
+  0), `RANK` of a number not in the list (Excel `#N/A`), and `INDEX` into
+  a single cell with one index. The test names each rule, matches only
+  that function with that specific Gnumeric answer, and asserts the count,
+  so a new disagreement cannot hide behind one. The export is not bent to
+  suit these: Excel is the target.
+- One export change came out of it: the `DATEDIF` unit is written in
+  lower case (`"y"`, not `"Y"`). Excel and LibreOffice accept either;
+  Gnumeric only lower case.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -708,9 +734,9 @@ edits recalculate the sheet, and deleted references are real errors
   checks pass; merges are done by hand after the checks are green.
 - `main` carries one empty duplicate commit (`e804c01`) from a merge
   request that was retried after an ambiguous response.
-- The Excel export has been verified by LibreOffice recalculation (D39),
-  not by opening it in Microsoft Excel, which is not available where this
-  work was done.
+- The Excel export has been verified by recalculation in LibreOffice
+  (D39) and Gnumeric (D44), not by opening it in Microsoft Excel, which
+  is not available where this work was done.
 - CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
   `--all-targets`, so tests and examples are not linted there. They are
   clean today (checked locally on the toolchain CI uses). Adding the flag
