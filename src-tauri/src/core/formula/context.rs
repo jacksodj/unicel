@@ -57,23 +57,82 @@ impl From<EvalResult> for CellContent {
     }
 }
 
-/// A rectangle of cell contents, stored row by row. Lookup functions work on
-/// grids; a single value is a 1 x 1 grid.
+/// What every position of a [`Grid`] that holds nothing reads as.
+static MISSING: CellContent = CellContent::Missing;
+
+/// A rectangle of cell contents. Lookup functions work on grids; a single
+/// value is a 1 x 1 grid.
+///
+/// # Representation and cost
+/// A grid is sparse: its dimensions plus the positions that hold something
+/// (any content other than [`CellContent::Missing`]), in row-major order.
+/// Every other position is `Missing`, a blank. `SUM(A1:ZZZ9999)` over a
+/// sheet of ten cells is a grid of about 180 million positions holding ten
+/// entries, and costs ten entries to build and to read.
+///
+/// - [`Grid::entries`] visits the occupied positions only, in row-major
+///   order: use it wherever blanks contribute nothing, or can be counted
+///   arithmetically ([`Grid::len`] minus the entries).
+/// - [`Grid::get`] and [`Grid::at`] answer any position (a binary search).
+/// - [`Grid::row`] and [`Grid::column`] materialise one line, blanks
+///   included: their cost is the line's length. The `_entries` variants
+///   cost the grid's entries instead.
+///
+/// No method materialises the whole rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grid {
     width: usize,
     height: usize,
-    cells: Vec<CellContent>,
+    /// Occupied positions as `(row * width + col, content)`, sorted by
+    /// position, no duplicates, never `Missing`.
+    entries: Vec<(usize, CellContent)>,
 }
 
 impl Grid {
     /// Build a grid from row-major cells. `cells.len()` must be
     /// `width * height`; otherwise the grid is rejected.
     pub fn new(width: usize, height: usize, cells: Vec<CellContent>) -> Option<Self> {
-        (width > 0 && cells.len() == width * height).then_some(Self {
+        (width > 0 && Some(cells.len()) == width.checked_mul(height)).then(|| Self {
             width,
             height,
-            cells,
+            entries: cells
+                .into_iter()
+                .enumerate()
+                .filter(|(_, content)| *content != CellContent::Missing)
+                .collect(),
+        })
+    }
+
+    /// Build a grid from the positions that hold something, given as
+    /// 0-based `(row, col, content)` in any order. Positions not listed are
+    /// `Missing`; listed `Missing` contents are dropped, and when a position
+    /// is listed twice the first wins. Rejected when a dimension is zero,
+    /// the area does not fit in a `usize`, or a position is outside.
+    pub fn sparse(
+        width: usize,
+        height: usize,
+        cells: impl IntoIterator<Item = (usize, usize, CellContent)>,
+    ) -> Option<Self> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        width.checked_mul(height)?;
+        let mut entries = Vec::new();
+        for (row, col, content) in cells {
+            if row >= height || col >= width {
+                return None;
+            }
+            if content != CellContent::Missing {
+                entries.push((row * width + col, content));
+            }
+        }
+        // Stable, so the first of two duplicates stays first.
+        entries.sort_by_key(|(index, _)| *index);
+        entries.dedup_by_key(|(index, _)| *index);
+        Some(Self {
+            width,
+            height,
+            entries,
         })
     }
 
@@ -82,7 +141,11 @@ impl Grid {
         Self {
             width: 1,
             height: 1,
-            cells: vec![content],
+            entries: if content == CellContent::Missing {
+                Vec::new()
+            } else {
+                vec![(0, content)]
+            },
         }
     }
 
@@ -96,27 +159,78 @@ impl Grid {
         self.height
     }
 
-    /// Content at a 0-based row and column.
+    /// Number of positions (`width * height`), blank or not.
+    pub fn len(&self) -> usize {
+        self.width * self.height
+    }
+
+    /// Whether the grid has no positions at all.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Content at a 0-based row and column (`Missing` where nothing is
+    /// stored); `None` outside the grid.
     pub fn get(&self, row: usize, col: usize) -> Option<&CellContent> {
-        (row < self.height && col < self.width).then(|| &self.cells[row * self.width + col])
+        (row < self.height && col < self.width).then(|| self.lookup(row * self.width + col))
     }
 
-    /// All cells in row-major order.
-    pub fn cells(&self) -> &[CellContent] {
-        &self.cells
+    /// Content at a 0-based row-major position (`row * width + col`);
+    /// `None` outside the grid.
+    pub fn at(&self, index: usize) -> Option<&CellContent> {
+        (index < self.len()).then(|| self.lookup(index))
     }
 
-    /// One row, left to right.
+    fn lookup(&self, index: usize) -> &CellContent {
+        match self.entries.binary_search_by_key(&index, |(i, _)| *i) {
+            Ok(found) => &self.entries[found].1,
+            Err(_) => &MISSING,
+        }
+    }
+
+    /// The occupied positions, row by row: `(row * width + col, content)`.
+    /// Every position not visited is `Missing`.
+    pub fn entries(&self) -> impl DoubleEndedIterator<Item = (usize, &CellContent)> + '_ {
+        self.entries
+            .iter()
+            .map(|(index, content)| (*index, content))
+    }
+
+    /// One row, left to right, blanks included (cost: the grid's width).
     pub fn row(&self, row: usize) -> Vec<&CellContent> {
         (0..self.width)
             .filter_map(|col| self.get(row, col))
             .collect()
     }
 
-    /// One column, top to bottom.
+    /// One column, top to bottom, blanks included (cost: the grid's
+    /// height).
     pub fn column(&self, col: usize) -> Vec<&CellContent> {
         (0..self.height)
             .filter_map(|row| self.get(row, col))
+            .collect()
+    }
+
+    /// The occupied positions of one row, as `(column, content)`, left to
+    /// right (cost: the grid's entries).
+    pub fn row_entries(&self, row: usize) -> Vec<(usize, &CellContent)> {
+        let start = row.saturating_mul(self.width);
+        let end = start.saturating_add(self.width);
+        self.entries()
+            .filter(|(index, _)| (start..end).contains(index))
+            .map(|(index, content)| (index - start, content))
+            .collect()
+    }
+
+    /// The occupied positions of one column, as `(row, content)`, top to
+    /// bottom (cost: the grid's entries).
+    pub fn column_entries(&self, col: usize) -> Vec<(usize, &CellContent)> {
+        if col >= self.width {
+            return Vec::new();
+        }
+        self.entries()
+            .filter(|(index, _)| index % self.width == col)
+            .map(|(index, content)| (index / self.width, content))
             .collect()
     }
 }
@@ -143,18 +257,36 @@ pub trait EvalContext {
         chrono::Local::now().naive_local()
     }
 
-    /// Content of every cell in a rectangle, in row-major order.
+    /// The cells of a rectangle that hold something, in row-major order.
     ///
-    /// The default asks `cell` for each address. Implementations backed by
-    /// sparse storage may override it, provided the order and length match.
+    /// # Contract
+    /// - Lists the cells inside `range` whose content is not
+    ///   [`CellContent::Missing`] (stored cells, `Empty` ones included),
+    ///   each with its address, ordered by row and then by column, each
+    ///   address at most once. Every address not listed is `Missing`, that
+    ///   is blank. (A `Missing` entry may be listed; callers ignore it.)
+    /// - The cost should follow the number of cells listed, not the
+    ///   rectangle's area: `SUM(A1:ZZZ9999)` over a sheet of ten cells must
+    ///   not visit 180 million addresses. A function that needs positions
+    ///   builds a sparse [`Grid`] from this list, and counts blanks as the
+    ///   area minus the cells listed.
+    /// - Pure for the length of one evaluation, like `cell`, and consistent
+    ///   with it: a listed cell has the content `cell` returns for it.
+    ///
+    /// The default cannot know which cells exist, so it asks `cell` for
+    /// every address of the rectangle and keeps those that are not
+    /// `Missing`: its cost is the area. It suits small map-backed contexts;
+    /// a context backed by real storage overrides it (the sheet's does, with
+    /// an ordered index).
     fn range(&self, range: &CellRange) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
-        range
-            .addresses()
-            .map(|addr| {
-                let content = self.cell(&addr)?;
-                Ok((addr, content))
-            })
-            .collect()
+        let mut cells = Vec::new();
+        for addr in range.addresses() {
+            match self.cell(&addr)? {
+                CellContent::Missing => {}
+                content => cells.push((addr, content)),
+            }
+        }
+        Ok(cells)
     }
 }
 
@@ -175,5 +307,75 @@ impl EvalContext for NoContext {
             "Named reference '{}' not supported in standalone evaluation",
             name
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn number(n: f64) -> CellContent {
+        CellContent::Number(n, Unit::dimensionless())
+    }
+
+    #[test]
+    fn a_sparse_grid_reads_like_the_dense_one() {
+        let dense = Grid::new(
+            3,
+            2,
+            vec![
+                number(1.0),
+                CellContent::Missing,
+                CellContent::Empty,
+                CellContent::Missing,
+                CellContent::Text("x".into()),
+                number(2.0),
+            ],
+        )
+        .unwrap();
+        let sparse = Grid::sparse(
+            3,
+            2,
+            vec![
+                (1, 2, number(2.0)),
+                (0, 0, number(1.0)),
+                (1, 1, CellContent::Text("x".into())),
+                (0, 2, CellContent::Empty),
+                (1, 0, CellContent::Missing),
+            ],
+        )
+        .unwrap();
+        assert_eq!(dense, sparse);
+        assert_eq!(sparse.len(), 6);
+        assert_eq!(sparse.get(0, 1), Some(&CellContent::Missing));
+        assert_eq!(sparse.get(1, 2), Some(&number(2.0)));
+        assert_eq!(sparse.get(2, 0), None);
+        assert_eq!(sparse.at(4), Some(&CellContent::Text("x".into())));
+        assert_eq!(sparse.at(6), None);
+        let order: Vec<usize> = sparse.entries().map(|(i, _)| i).collect();
+        assert_eq!(order, [0, 2, 4, 5]);
+        assert_eq!(sparse.row(0).len(), 3);
+        assert_eq!(sparse.column(2), vec![&CellContent::Empty, &number(2.0)]);
+        assert_eq!(
+            sparse.row_entries(1),
+            vec![(1, &CellContent::Text("x".into())), (2, &number(2.0))]
+        );
+        assert_eq!(
+            sparse.column_entries(0),
+            vec![(0, &number(1.0))],
+            "the Missing entry was dropped"
+        );
+    }
+
+    #[test]
+    fn a_huge_grid_holds_only_its_entries() {
+        let grid = Grid::sparse(18_278, 9_999, vec![(9_000, 18_000, number(5.0))]).unwrap();
+        assert_eq!(grid.len(), 18_278 * 9_999);
+        assert_eq!(grid.entries().count(), 1);
+        assert_eq!(grid.get(9_000, 18_000), Some(&number(5.0)));
+        assert_eq!(grid.get(0, 0), Some(&CellContent::Missing));
+        assert!(Grid::sparse(2, 2, vec![(2, 0, number(1.0))]).is_none());
+        assert!(Grid::sparse(0, 2, Vec::new()).is_none());
+        assert!(Grid::sparse(usize::MAX, 2, Vec::new()).is_none());
     }
 }

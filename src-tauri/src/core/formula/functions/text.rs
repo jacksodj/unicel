@@ -7,7 +7,7 @@
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
-use crate::core::formula::context::CellContent;
+use crate::core::formula::context::{CellContent, Grid};
 use crate::core::formula::value::{EvalError, EvalResult};
 use crate::core::units::{parse_unit, BaseDimension, Unit};
 
@@ -303,22 +303,46 @@ fn position_arg(scope: &CallScope<'_>, expr: &Expr, what: &str) -> Result<usize,
     Ok(usize::try_from(position - 1).unwrap_or(usize::MAX))
 }
 
-/// The text pieces the arguments stand for, one per value or range cell.
-/// `None` marks a blank cell. A range cell holding an error fails the call.
-fn pieces(scope: &CallScope<'_>, args: &[Expr]) -> Result<Vec<Option<String>>, EvalError> {
-    scope
-        .contents(args)?
-        .into_iter()
-        .map(|content| match content {
-            CellContent::Missing | CellContent::Empty => Ok(None),
-            CellContent::Error(message) => Err(invalid(format!(
-                "{} cannot join a cell with an error: {}",
-                scope.name(),
-                message
-            ))),
-            other => Ok(other.as_value().map(|value| value.to_display_text())),
-        })
-        .collect()
+/// The text pieces the arguments stand for: one per value or range cell,
+/// in order. Only the cells that hold something are listed, as
+/// `(argument, position in its grid, text)`; every other position is a
+/// blank cell, which stands for no text. A range cell holding an error
+/// fails the call. Also returns the grids, whose sizes say how many
+/// positions there are in all.
+fn pieces(scope: &CallScope<'_>, args: &[Expr]) -> Result<(Vec<Grid>, Vec<JoinPiece>), EvalError> {
+    let grids = scope.grids(args)?;
+    let mut pieces = Vec::new();
+    for (arg, grid) in grids.iter().enumerate() {
+        for (position, content) in grid.entries() {
+            let text = match content {
+                CellContent::Missing | CellContent::Empty => continue,
+                CellContent::Error(message) => {
+                    return Err(invalid(format!(
+                        "{} cannot join a cell with an error: {}",
+                        scope.name(),
+                        message
+                    )))
+                }
+                other => match other.as_value() {
+                    Some(value) => value.to_display_text(),
+                    None => continue,
+                },
+            };
+            pieces.push(JoinPiece {
+                arg,
+                position,
+                text,
+            });
+        }
+    }
+    Ok((grids, pieces))
+}
+
+/// The text of one cell that holds something (see [`pieces`]).
+struct JoinPiece {
+    arg: usize,
+    position: usize,
+    text: String,
 }
 
 fn check_length(scope: &CallScope<'_>, chars: usize) -> Result<(), EvalError> {
@@ -351,7 +375,8 @@ fn concatenate(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalE
 }
 
 fn concat(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let joined: String = pieces(scope, args)?.into_iter().flatten().collect();
+    let (_, pieces) = pieces(scope, args)?;
+    let joined: String = pieces.iter().map(|piece| piece.text.as_str()).collect();
     check_length(scope, joined.chars().count())?;
     Ok(EvalResult::text(joined))
 }
@@ -359,13 +384,52 @@ fn concat(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError>
 fn textjoin(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     let delimiter = text_arg(scope, &args[0])?;
     let ignore_empty = scope.eval(&args[1])?.is_truthy("TEXTJOIN ignore_empty")?;
-    let parts: Vec<String> = pieces(scope, &args[2..])?
-        .into_iter()
-        .map(Option::unwrap_or_default)
-        .filter(|part| !(ignore_empty && part.is_empty()))
-        .collect();
-    let joined = parts.join(&delimiter);
-    check_length(scope, joined.chars().count())?;
+    let (grids, pieces) = pieces(scope, &args[2..])?;
+    if ignore_empty || delimiter.is_empty() {
+        // Blank cells add nothing: with ignore_empty they are dropped, and
+        // with no delimiter an empty part joins as nothing.
+        let parts: Vec<&str> = pieces
+            .iter()
+            .map(|piece| piece.text.as_str())
+            .filter(|part| !(ignore_empty && part.is_empty()))
+            .collect();
+        let joined = parts.join(&delimiter);
+        check_length(scope, joined.chars().count())?;
+        return Ok(EvalResult::text(joined));
+    }
+
+    // Every position is a part, blank or not, and adjacent parts are
+    // separated by the delimiter. Check the length arithmetically before
+    // building anything, so a huge range fails at once.
+    let parts = grids
+        .iter()
+        .map(Grid::len)
+        .fold(0usize, usize::saturating_add);
+    let text_chars = pieces
+        .iter()
+        .map(|piece| piece.text.chars().count())
+        .fold(0usize, usize::saturating_add);
+    let length = parts
+        .saturating_sub(1)
+        .saturating_mul(delimiter.chars().count())
+        .saturating_add(text_chars);
+    check_length(scope, length)?;
+
+    // Within the limit, so there are at most about MAX_TEXT_CHARS parts.
+    let mut joined = String::new();
+    let mut next = pieces.iter().peekable();
+    let mut first = true;
+    for (arg, grid) in grids.iter().enumerate() {
+        for position in 0..grid.len() {
+            if !first {
+                joined.push_str(&delimiter);
+            }
+            first = false;
+            if let Some(piece) = next.next_if(|p| (p.arg, p.position) == (arg, position)) {
+                joined.push_str(&piece.text);
+            }
+        }
+    }
     Ok(EvalResult::text(joined))
 }
 

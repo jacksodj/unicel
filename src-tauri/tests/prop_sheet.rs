@@ -211,20 +211,30 @@ proptest! {
     #![proptest_config(cases(64))]
 
     /// The recalculation order holds exactly the changed cells and their
-    /// transitive dependents, each after all of its precedents.
+    /// transitive dependents, each after all of its precedents. A `SUM`
+    /// is registered either cell by cell or as one rectangle; the order is
+    /// the same either way.
     #[test]
     fn calculation_order_respects_dependencies(
         (model, changed) in model(20).prop_flat_map(|m| {
             let n = m.len();
             (Just(m), proptest::collection::btree_set(0..n, 1..=n.min(4)))
         }),
+        as_rectangles in any::<bool>(),
     ) {
         let mut graph = DependencyGraph::new();
         for (i, spec) in model.iter().enumerate() {
-            if let Spec::Formula(f) = spec {
-                for r in f.reads() {
-                    graph.add_dependency(address(i), address(r));
+            match spec {
+                Spec::Formula(Formula::Sum(a, b)) if as_rectangles => {
+                    let range = CellRange::new(&address(*a), &address(*b)).unwrap();
+                    graph.add_range_dependency(address(i), range);
                 }
+                Spec::Formula(f) => {
+                    for r in f.reads() {
+                        graph.add_dependency(address(i), address(r));
+                    }
+                }
+                Spec::Literal(..) => {}
             }
         }
         let changed_addrs: Vec<CellAddr> = changed.iter().map(|&i| address(i)).collect();
@@ -392,6 +402,143 @@ proptest! {
                 let addr = CellAddr::new(number_to_column(col).unwrap(), row);
                 prop_assert!(!range.contains(&addr), "{} wrongly contained", addr);
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Aggregates over sparse sheets and large ranges, against a naive oracle
+// ---------------------------------------------------------------------------
+
+/// What a stored cell of a sparse sheet holds.
+#[derive(Debug, Clone)]
+enum Stored {
+    Number(i32),
+    Text(&'static str),
+    EmptyText,
+    Empty,
+    Error,
+}
+
+/// Stored cells by `(column, row)`.
+type SparseCells = Vec<((usize, usize), Stored)>;
+
+/// A sparse sheet: cells scattered over A1:AN80, every number in one unit
+/// (plain or metres, so the oracle needs no conversion).
+fn sparse_sheet() -> impl Strategy<Value = (SparseCells, bool)> {
+    let stored = prop_oneof![
+        6 => (-50i32..50).prop_map(Stored::Number),
+        1 => proptest::sample::select(vec!["a", "b", "x y"]).prop_map(Stored::Text),
+        1 => Just(Stored::EmptyText),
+        1 => Just(Stored::Empty),
+        1 => Just(Stored::Error),
+    ];
+    (
+        proptest::collection::btree_map((1usize..=40, 1usize..=80), stored, 0..60),
+        any::<bool>(),
+    )
+        .prop_map(|(cells, metres)| (cells.into_iter().collect(), metres))
+}
+
+/// A range corner: usually near the data, sometimes anywhere up to column
+/// ZZZ and row 1,000,000.
+fn corner() -> impl Strategy<Value = (usize, usize)> {
+    prop_oneof![
+        3 => (1usize..=45, 1usize..=90),
+        1 => (1usize..=18_278, 1usize..=1_000_000),
+    ]
+}
+
+proptest! {
+    #![proptest_config(cases(64))]
+
+    /// Every aggregate over a range equals the same aggregate computed
+    /// naively from the stored cells inside the rectangle, however large
+    /// the rectangle.
+    #[test]
+    fn aggregates_over_any_range_match_a_naive_oracle(
+        (cells, metres) in sparse_sheet(),
+        a in corner(),
+        b in corner(),
+    ) {
+        let number_unit = if metres { unit("m") } else { unicel_lib::core::units::Unit::dimensionless() };
+        let mut sheet = Sheet::new();
+        for ((col, row), stored) in &cells {
+            let cell = match stored {
+                Stored::Number(n) => Cell::new(f64::from(*n), number_unit.clone()),
+                Stored::Text(t) => Cell::with_text(*t),
+                Stored::EmptyText => Cell::with_text(""),
+                Stored::Empty => Cell::empty(),
+                Stored::Error => {
+                    let mut cell = Cell::empty();
+                    cell.set_error("#DIV/0!", "Division by zero".to_string());
+                    cell
+                }
+            };
+            sheet.set(CellAddr::new(number_to_column(*col).unwrap(), *row), cell).unwrap();
+        }
+
+        let addr = |(col, row): (usize, usize)| CellAddr::new(number_to_column(col).unwrap(), row);
+        let range = CellRange::new(&addr(a), &addr(b)).unwrap();
+        let text = format!("{}:{}", addr(a), addr(b));
+
+        // The oracle: the stored cells inside, row by row.
+        let mut inside: Vec<(&(usize, usize), &Stored)> = cells
+            .iter()
+            .filter(|((col, row), _)| range.contains_position(*row, *col))
+            .map(|(position, stored)| (position, stored))
+            .collect();
+        inside.sort_by_key(|((col, row), _)| (*row, *col));
+        let numbers: Vec<f64> = inside
+            .iter()
+            .filter_map(|(_, s)| match s { Stored::Number(n) => Some(f64::from(*n)), _ => None })
+            .collect();
+        let filled = inside
+            .iter()
+            .filter(|(_, s)| !matches!(s, Stored::Empty | Stored::EmptyText))
+            .count();
+        let counted = inside.iter().filter(|(_, s)| !matches!(s, Stored::Empty)).count();
+        let blanks = range.area().unwrap() - filled;
+        let numbers_unit = if numbers.is_empty() || !metres { "" } else { "m" };
+
+        let eval = |formula: String| sheet.evaluate_formula_result(&formula, None);
+        let number = |formula: String| -> Result<(f64, String), String> {
+            let result = eval(formula.clone()).map_err(|e| e.to_string())?;
+            match result.value {
+                unicel_lib::core::formula::EvalValue::Number(n) => {
+                    Ok((n, result.unit.canonical().to_string()))
+                }
+                other => Err(format!("{formula} gave {other:?}")),
+            }
+        };
+        let expect = |formula: String, value: f64, unit: &str| -> Result<(), TestCaseError> {
+            let actual = number(formula.clone());
+            prop_assert_eq!(actual, Ok((value, unit.to_string())), "{}", formula);
+            Ok(())
+        };
+
+        expect(format!("=SUM({text})"), numbers.iter().sum(), numbers_unit)?;
+        expect(format!("=COUNT({text})"), numbers.len() as f64, "")?;
+        expect(format!("=COUNTA({text})"), counted as f64, "")?;
+        expect(format!("=COUNTBLANK({text})"), blanks as f64, "")?;
+        expect(format!("=COUNTIF({text}, \"\")"), blanks as f64, "")?;
+        let positive: Vec<f64> = numbers.iter().copied().filter(|n| *n > 0.0).collect();
+        expect(format!("=SUMIF({text}, \">0\")"), positive.iter().sum(), numbers_unit)?;
+        expect(format!("=COUNTIF({text}, \">0\")"), positive.len() as f64, "")?;
+        if numbers.is_empty() {
+            let failed = number(format!("=MIN({text})")).is_err();
+            prop_assert!(failed, "MIN over no numbers");
+            let failed = number(format!("=MAX({text})")).is_err();
+            prop_assert!(failed, "MAX over no numbers");
+            let failed = number(format!("=AVERAGE({text})")).is_err();
+            prop_assert!(failed, "AVERAGE over no numbers");
+        } else {
+            let min = numbers.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mean = numbers.iter().sum::<f64>() / numbers.len() as f64;
+            expect(format!("=MIN({text})"), min, numbers_unit)?;
+            expect(format!("=MAX({text})"), max, numbers_unit)?;
+            expect(format!("=AVERAGE({text})"), mean, numbers_unit)?;
         }
     }
 }

@@ -24,6 +24,7 @@ use crate::core::formula::context::CellContent;
 use crate::core::formula::value::{EvalError, EvalResult, EvalValue};
 use crate::core::units::{parse_unit, BaseDimension, Unit, UnitLibrary};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
     registry.builtin(
@@ -382,11 +383,20 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 }
 
 /// The cells selected by `(criteria_range, criterion)` argument pairs.
+///
+/// Kept sparse, so a huge criteria range costs the cells it holds: a
+/// position that holds something in some criteria range has its own flag,
+/// and every other position is blank in every criteria range, so one flag
+/// (`blank`) answers for all of them.
 struct Selection {
     width: usize,
     height: usize,
-    /// One flag per cell, row by row: whether it meets every criterion.
-    selected: Vec<bool>,
+    /// Whether a position blank in every criteria range meets every
+    /// criterion.
+    blank: bool,
+    /// Row-major position to whether it meets every criterion, for the
+    /// positions that hold something in at least one criteria range.
+    flags: BTreeMap<usize, bool>,
 }
 
 impl Selection {
@@ -402,23 +412,36 @@ impl Selection {
         for pair in pairs.as_chunks::<2>().0 {
             let grid = scope.grid(&pair[0])?;
             let criterion = Criterion::from_arg(scope, &pair[1])?;
-            let matches = grid
-                .cells()
-                .iter()
-                .map(|cell| criterion.matches(cell, scope.arithmetic()));
+            let matches = |cell: &CellContent| criterion.matches(cell, scope.arithmetic());
+            let blank = matches(&CellContent::Missing);
             match &mut selection {
                 None => {
                     selection = Some(Selection {
                         width: grid.width(),
                         height: grid.height(),
-                        selected: matches.collect(),
+                        blank,
+                        flags: grid
+                            .entries()
+                            .map(|(index, cell)| (index, matches(cell)))
+                            .collect(),
                     });
                 }
                 Some(selection) => {
                     selection.require_shape(scope, grid.width(), grid.height())?;
-                    for (flag, matched) in selection.selected.iter_mut().zip(matches) {
-                        *flag &= matched;
+                    let cells: BTreeMap<usize, &CellContent> = grid.entries().collect();
+                    for (index, flag) in selection.flags.iter_mut() {
+                        *flag &= match cells.get(index) {
+                            Some(cell) => matches(cell),
+                            None => blank,
+                        };
                     }
+                    for (index, cell) in cells {
+                        if !selection.flags.contains_key(&index) {
+                            let flag = selection.blank && matches(cell);
+                            selection.flags.insert(index, flag);
+                        }
+                    }
+                    selection.blank &= blank;
                 }
             }
         }
@@ -446,9 +469,20 @@ impl Selection {
         )))
     }
 
-    /// Number of selected cells.
+    /// Whether the cell at a row-major position is selected.
+    fn selected(&self, index: usize) -> bool {
+        self.flags.get(&index).copied().unwrap_or(self.blank)
+    }
+
+    /// Number of selected cells, counted without visiting the blanks.
     fn count(&self) -> usize {
-        self.selected.iter().filter(|flag| **flag).count()
+        let flagged = self.flags.values().filter(|flag| **flag).count();
+        let blanks = if self.blank {
+            self.width * self.height - self.flags.len()
+        } else {
+            0
+        };
+        flagged + blanks
     }
 
     /// The numbers in the selected cells of `values`, in the unit of the
@@ -457,18 +491,16 @@ impl Selection {
     fn numbers(&self, scope: &CallScope<'_>, values: &Expr) -> Result<(Vec<f64>, Unit), EvalError> {
         let grid = scope.grid(values)?;
         self.require_shape(scope, grid.width(), grid.height())?;
+        // Only cells that hold something can be numbers.
         let chosen: Vec<EvalResult> = grid
-            .cells()
-            .iter()
-            .zip(&self.selected)
-            .filter(|(_, flag)| **flag)
-            .filter_map(|(cell, _)| cell.as_number())
+            .entries()
+            .filter(|(index, _)| self.selected(*index))
+            .filter_map(|(_, cell)| cell.as_number())
             .collect();
         if chosen.is_empty() {
             let unit = grid
-                .cells()
-                .iter()
-                .find_map(CellContent::as_number)
+                .entries()
+                .find_map(|(_, cell)| cell.as_number())
                 .map_or_else(Unit::dimensionless, |first| first.unit);
             return Ok((Vec::new(), unit));
         }

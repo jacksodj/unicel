@@ -7,6 +7,7 @@ mod prop_support;
 use prop_support::*;
 use proptest::prelude::*;
 use std::collections::HashMap;
+use unicel_lib::core::address::CellRange;
 use unicel_lib::core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, EvalValue, Evaluator, Expr,
     NoContext,
@@ -47,6 +48,21 @@ impl EvalContext for MapContext {
         Ok(self.0.get(addr).cloned().unwrap_or(CellContent::Missing))
     }
 
+    /// The stored cells inside the rectangle, row by row, as the contract
+    /// asks (and as a sheet answers): the cost is the map's size, not the
+    /// rectangle's area, so the generated ranges can be as wide as any
+    /// reference.
+    fn range(&self, range: &CellRange) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        let mut cells: Vec<(CellAddr, CellContent)> = self
+            .0
+            .iter()
+            .filter(|(addr, _)| range.contains(addr))
+            .map(|(addr, content)| (addr.clone(), content.clone()))
+            .collect();
+        cells.sort_by_key(|(addr, _)| (addr.row, addr.col_number().unwrap_or(0)));
+        Ok(cells)
+    }
+
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {
         match name {
             "x" => Ok(EvalResult::new(2.0, unit("m"))),
@@ -74,12 +90,10 @@ fn cell_ref() -> impl Strategy<Value = Expr> {
         .prop_map(|(c, r)| Expr::cell_ref(c, r))
 }
 
+/// A range corner: anywhere a cell reference can point (up to column ZZZ
+/// and row 9,999), so ranges span up to about 180 million cells.
 fn range_corner() -> impl Strategy<Value = Expr> {
-    (
-        proptest::sample::select(vec!["A", "B", "C", "D", "E"]),
-        1usize..=20,
-    )
-        .prop_map(|(c, r)| Expr::cell_ref(c, r))
+    cell_ref()
 }
 
 /// A literal that prints as itself (numbers are non-negative: `-3` reads
@@ -110,8 +124,8 @@ fn expr() -> impl Strategy<Value = Expr> {
     leaf().prop_recursive(5, 48, 4, |inner| {
         let argument = prop_oneof![
             4 => inner.clone(),
-            // Corners stay within A1:E20. (Ranges are expanded cell by cell,
-            // so `A1:ZZZ9999` would take minutes; see the report.)
+            // Corners range as widely as references do: a range costs the
+            // cells it holds, not its area (decision O9 resolved).
             1 => (range_corner(), range_corner()).prop_map(|(a, b)| Expr::range(a, b)),
         ];
         prop_oneof![

@@ -439,19 +439,19 @@ impl Pairs {
     fn read(scope: &CallScope<'_>, ys: &Expr, xs: &Expr) -> Result<Self, EvalError> {
         let ys = scope.grid(ys)?;
         let xs = scope.grid(xs)?;
-        if ys.cells().len() != xs.cells().len() {
+        if ys.len() != xs.len() {
             return Err(EvalError::NotAvailable(format!(
                 "{} requires ranges of the same size, got {} and {} cells",
                 scope.name(),
-                ys.cells().len(),
-                xs.cells().len()
+                ys.len(),
+                xs.len()
             )));
         }
+        // A pair needs a number on both sides, so only the positions where
+        // `ys` holds something are visited, in order.
         let (ys, xs): (Vec<EvalResult>, Vec<EvalResult>) = ys
-            .cells()
-            .iter()
-            .zip(xs.cells())
-            .filter_map(|(y, x)| Some((y.as_number()?, x.as_number()?)))
+            .entries()
+            .filter_map(|(index, y)| Some((y.as_number()?, xs.at(index)?.as_number()?)))
             .unzip();
         let (ys, unit_y) = scope.arithmetic().align_all(&ys, scope.name())?;
         let (xs, unit_x) = scope.arithmetic().align_all(&xs, scope.name())?;

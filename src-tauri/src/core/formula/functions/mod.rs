@@ -244,11 +244,9 @@ impl<'e> CallScope<'e> {
         value.require_number(self.name)
     }
 
-    /// Content of every cell an argument refers to, when it is a range.
-    pub fn range_cells(
-        &self,
-        expr: &Expr,
-    ) -> Result<Option<Vec<(CellAddr, CellContent)>>, EvalError> {
+    /// The rectangle a range argument spans, or `None` for any other
+    /// argument.
+    fn range_of(expr: &Expr) -> Result<Option<CellRange>, EvalError> {
         let Expr::Range { start, end } = expr else {
             return Ok(None);
         };
@@ -258,9 +256,23 @@ impl<'e> CallScope<'e> {
                 "Range must use cell references".to_string(),
             )),
         };
-        let range = CellRange::new(&corner(start)?, &corner(end)?)
-            .map_err(|e| EvalError::InvalidOperation(e.to_string()))?;
-        self.context().range(&range).map(Some)
+        CellRange::new(&corner(start)?, &corner(end)?)
+            .map(Some)
+            .map_err(|e| EvalError::InvalidOperation(e.to_string()))
+    }
+
+    /// The cells of a range argument that hold something, in row-major
+    /// order (see [`EvalContext::range`]); `None` for any other argument.
+    /// Addresses not listed are blank. The cost follows the cells listed,
+    /// not the rectangle's area.
+    pub fn range_cells(
+        &self,
+        expr: &Expr,
+    ) -> Result<Option<Vec<(CellAddr, CellContent)>>, EvalError> {
+        match Self::range_of(expr)? {
+            Some(range) => self.context().range(&range).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Evaluate one argument as display text (numbers are formatted, with
@@ -294,25 +306,33 @@ impl<'e> CallScope<'e> {
 
     /// An argument as a grid: the cells of a range, or a 1 x 1 grid holding
     /// the value of any other expression (blank for a blank cell reference).
+    ///
+    /// A range's grid is sparse (see [`Grid`]): building it costs the cells
+    /// the range holds, not its area.
     pub fn grid(&self, expr: &Expr) -> Result<Grid, EvalError> {
-        if let Expr::Range { start, end } = expr {
-            let corner = |e: &Expr| match e {
-                Expr::CellRef { col, row } => Ok(CellAddr::new(col.clone(), *row)),
-                _ => Err(EvalError::InvalidOperation(
-                    "Range must use cell references".to_string(),
-                )),
+        if let Some(range) = Self::range_of(expr)? {
+            let too_large = || {
+                EvalError::InvalidOperation(format!(
+                    "{}: the range has too many cells to address",
+                    self.name
+                ))
             };
-            let range = CellRange::new(&corner(start)?, &corner(end)?)
-                .map_err(|e| EvalError::InvalidOperation(e.to_string()))?;
-            let cells = self
-                .context()
-                .range(&range)?
-                .into_iter()
-                .map(|(_, content)| content)
-                .collect();
-            return Grid::new(range.width(), range.height(), cells).ok_or_else(|| {
-                EvalError::InvalidOperation("Range has an unexpected shape".to_string())
-            });
+            range.area().ok_or_else(too_large)?;
+            let (top, left) = (range.first_row(), range.first_col());
+            let mut cells = Vec::new();
+            for (addr, content) in self.context().range(&range)? {
+                let col = addr
+                    .col_number()
+                    .map_err(|e| EvalError::InvalidOperation(e.to_string()))?;
+                if !range.contains_position(addr.row, col) {
+                    return Err(EvalError::InvalidOperation(format!(
+                        "{}: the context returned {} for a range that does not contain it",
+                        self.name, addr
+                    )));
+                }
+                cells.push((addr.row - top, col - left, content));
+            }
+            return Grid::sparse(range.width(), range.height(), cells).ok_or_else(too_large);
         }
         // A single cell reference is read as it is stored, so a failed or
         // blank cell reaches the function as content rather than as an error.
@@ -329,14 +349,12 @@ impl<'e> CallScope<'e> {
         Ok(Grid::single(self.eval(expr)?.into()))
     }
 
-    /// Every cell the arguments cover, blanks, text and errors included.
-    /// A non-range argument contributes its evaluated value.
-    pub fn contents(&self, args: &[Expr]) -> Result<Vec<CellContent>, EvalError> {
-        let mut contents = Vec::new();
-        for arg in args {
-            contents.extend(self.grid(arg)?.cells().iter().cloned());
-        }
-        Ok(contents)
+    /// Every argument as a grid (see [`CallScope::grid`]): the cells each
+    /// covers, blanks, text and errors included. A non-range argument is a
+    /// 1 x 1 grid holding its evaluated value. Blanks inside a range are not
+    /// materialised: count them as `grid.len()` minus the grid's entries.
+    pub fn grids(&self, args: &[Expr]) -> Result<Vec<Grid>, EvalError> {
+        args.iter().map(|arg| self.grid(arg)).collect()
     }
 
     /// The current local date and time, from the evaluation context.

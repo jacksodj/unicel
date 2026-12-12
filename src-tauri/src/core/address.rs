@@ -72,6 +72,21 @@ impl CellAddr {
     }
 }
 
+impl CellAddr {
+    /// The address as a 1-based `(row, column number)` pair, when the
+    /// column is written in canonical form (upper-case letters only).
+    ///
+    /// Rectangles are enumerated with canonical letters, so only a
+    /// canonical address can be found by one; an address built with
+    /// lower-case or other letters (see [`CellAddr::new`]) has no position.
+    pub fn position(&self) -> Option<(usize, usize)> {
+        if self.col.is_empty() || !self.col.bytes().all(|b| b.is_ascii_uppercase()) {
+            return None;
+        }
+        column_to_number(&self.col).ok().map(|col| (self.row, col))
+    }
+}
+
 impl fmt::Display for CellAddr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}{}", self.col, self.row)
@@ -89,7 +104,11 @@ pub fn column_to_number(col: &str) -> Result<usize, AddressError> {
         if !ch.is_ascii_alphabetic() {
             return Err(AddressError(format!("Invalid column letter: {}", col)));
         }
-        result = result * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+        let digit = ch.to_ascii_uppercase() as usize - 'A' as usize + 1;
+        result = result
+            .checked_mul(26)
+            .and_then(|r| r.checked_add(digit))
+            .ok_or_else(|| AddressError(format!("Column letters too long: {}", col)))?;
     }
 
     Ok(result)
@@ -112,7 +131,7 @@ pub fn number_to_column(mut num: usize) -> Result<String, AddressError> {
 }
 
 /// A rectangular block of cells, normalised so `start` is the top-left corner.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellRange {
     first_col: usize,
     last_col: usize,
@@ -132,6 +151,39 @@ impl CellRange {
         })
     }
 
+    /// 1-based number of the leftmost column.
+    pub fn first_col(&self) -> usize {
+        self.first_col
+    }
+
+    /// 1-based number of the rightmost column.
+    pub fn last_col(&self) -> usize {
+        self.last_col
+    }
+
+    /// 1-based number of the top row.
+    pub fn first_row(&self) -> usize {
+        self.first_row
+    }
+
+    /// 1-based number of the bottom row.
+    pub fn last_row(&self) -> usize {
+        self.last_row
+    }
+
+    /// Whether the cell at a 1-based row and column number lies inside the
+    /// rectangle.
+    pub fn contains_position(&self, row: usize, col: usize) -> bool {
+        (self.first_row..=self.last_row).contains(&row)
+            && (self.first_col..=self.last_col).contains(&col)
+    }
+
+    /// Number of cells in the rectangle, or `None` when that number does
+    /// not fit in a `usize` (rows have no upper limit in the grammar).
+    pub fn area(&self) -> Option<usize> {
+        self.width().checked_mul(self.height())
+    }
+
     /// Number of columns in the rectangle.
     pub fn width(&self) -> usize {
         self.last_col - self.first_col + 1
@@ -142,9 +194,10 @@ impl CellRange {
         self.last_row - self.first_row + 1
     }
 
-    /// Number of cells in the rectangle.
+    /// Number of cells in the rectangle (saturating at `usize::MAX`; see
+    /// [`CellRange::area`] for the checked form).
     pub fn len(&self) -> usize {
-        self.width() * self.height()
+        self.width().saturating_mul(self.height())
     }
 
     /// A range always holds at least one cell.
@@ -164,6 +217,11 @@ impl CellRange {
     }
 
     /// Every address in the rectangle, row by row (row-major order).
+    ///
+    /// This visits the whole rectangle, so its cost is the rectangle's area.
+    /// To read the cells a sheet actually holds, use
+    /// [`EvalContext::range`](crate::core::formula::EvalContext::range) or
+    /// `Sheet::get_range`, which cost what the rectangle contains.
     pub fn addresses(&self) -> impl Iterator<Item = CellAddr> + '_ {
         (self.first_row..=self.last_row).flat_map(move |row| {
             (self.first_col..=self.last_col).map(move |col| {
