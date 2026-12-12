@@ -208,19 +208,19 @@ Every value is a number with a unit. The Units column says how a function's resu
 
 | Function | Description | Units | Arguments | Excel export |
 | --- | --- | --- | --- | --- |
-| `DATE(year, month, day)` | Serial number of a date; months and days outside their normal range roll over. | Dimensionless serial day number. Year, month and day must be dimensionless. | exactly 3 arguments | Same function |
+| `DATE(year, month, day)` | Serial number of a date; months and days outside their normal range roll over. | Dimensionless serial day number, shown as a date. Year, month and day must be dimensionless. | exactly 3 arguments | Same function |
 | `DATEDIF(start_date, end_date, unit)` | Difference between two dates in complete years ("Y"), months ("M") or days ("D"), or the remainder in days ("MD", "YD") or months ("YM"). | A time unit matching the request: year for "Y", month for "M" and "YM", day for "D", "MD" and "YD"; Excel returns a bare number. | exactly 3 arguments | Same function |
 | `DAY(date)` | Day of the month of a date, 1 to 31. | Dimensionless. The date is a dimensionless serial number or ISO date text. | exactly 1 argument | Same function |
 | `DAYS(end_date, start_date)` | Number of whole days from the start date to the end date. | Days (the day time unit), so the result converts to weeks or hours; Excel returns a bare number. Dates are dimensionless serial numbers or ISO date text. | exactly 2 arguments | Same function |
-| `EDATE(start_date, months)` | The date a number of months after (or before) a date, kept within the month's last day. | Dimensionless serial day number. Months must be dimensionless. | exactly 2 arguments | Same function |
-| `EOMONTH(start_date, months)` | The last day of the month a number of months after (or before) a date. | Dimensionless serial day number. Months must be dimensionless. | exactly 2 arguments | Same function |
+| `EDATE(start_date, months)` | The date a number of months after (or before) a date, kept within the month's last day. | Dimensionless serial day number, shown as a date. Months must be dimensionless. | exactly 2 arguments | Same function |
+| `EOMONTH(start_date, months)` | The last day of the month a number of months after (or before) a date. | Dimensionless serial day number, shown as a date. Months must be dimensionless. | exactly 2 arguments | Same function |
 | `HOUR(time)` | Hour of a time, 0 to 23. | Dimensionless. The time is a dimensionless serial number or ISO date-time text. | exactly 1 argument | Same function |
 | `MINUTE(time)` | Minute of a time, 0 to 59. | Dimensionless. The time is a dimensionless serial number or ISO date-time text. | exactly 1 argument | Same function |
 | `MONTH(date)` | Month of a date, 1 to 12. | Dimensionless. The date is a dimensionless serial number or ISO date text. | exactly 1 argument | Same function |
-| `NOW()` | Serial number of the current date and time. | Dimensionless serial day number; the fraction is the time of day. | exactly 0 arguments | Same function |
+| `NOW()` | Serial number of the current date and time. | Dimensionless serial day number; the fraction is the time of day. Shown as a date and time. | exactly 0 arguments | Same function |
 | `SECOND(time)` | Second of a time, 0 to 59. | Dimensionless. The time is a dimensionless serial number or ISO date-time text. | exactly 1 argument | Same function |
-| `TIME(hour, minute, second)` | Fraction of a day for a time; values past 24 hours wrap around. | Dimensionless fraction of a day. Hour, minute and second must be dimensionless. | exactly 3 arguments | Same function |
-| `TODAY()` | Serial number of the current date. | Dimensionless serial day number. | exactly 0 arguments | Same function |
+| `TIME(hour, minute, second)` | Fraction of a day for a time; values past 24 hours wrap around. | Dimensionless fraction of a day, shown as a time (hh:mm:ss). Hour, minute and second must be dimensionless. | exactly 3 arguments | Same function |
+| `TODAY()` | Serial number of the current date. | Dimensionless serial day number, shown as a date (yyyy-mm-dd). | exactly 0 arguments | Same function |
 | `WEEKDAY(date, [return_type])` | Day of the week as a number; return_type 1 counts Sunday as 1, 2 counts Monday as 1, 3 counts Monday as 0. | Dimensionless. The date is a dimensionless serial number or ISO date text; return_type is dimensionless. | 1 to 2 arguments | Same function |
 | `YEAR(date)` | Year of a date. | Dimensionless. The date is a dimensionless serial number or ISO date text. | exactly 1 argument | Same function |
 

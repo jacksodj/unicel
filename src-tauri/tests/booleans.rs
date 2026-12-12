@@ -15,7 +15,7 @@ use unicel_lib::commands::workbook::{
     create_workbook_impl, get_sheet_cells_impl, load_workbook_impl, redo_impl, save_workbook_impl,
     set_cell_impl, undo_impl, AppState, CellValueData,
 };
-use unicel_lib::core::cell::{Cell, CellValue};
+use unicel_lib::core::cell::{Cell, CellValue, NumberFormat};
 use unicel_lib::core::cell_input::{parse_cell_entry, CellEntry};
 use unicel_lib::core::display::{display_text, edit_text};
 use unicel_lib::core::formula::{parse_formula, EvalError, EvalResult, EvalValue};
@@ -398,11 +398,23 @@ fn a_formula_cell_stores_its_boolean() {
 fn display_and_edit_text() {
     let library = UnitLibrary::new();
     assert_eq!(
-        display_text(&CellValue::Boolean(true), "", &library, None),
+        display_text(
+            &CellValue::Boolean(true),
+            "",
+            NumberFormat::General,
+            &library,
+            None
+        ),
         "TRUE"
     );
     assert_eq!(
-        display_text(&CellValue::Boolean(false), "", &library, None),
+        display_text(
+            &CellValue::Boolean(false),
+            "",
+            NumberFormat::General,
+            &library,
+            None
+        ),
         "FALSE"
     );
     let typed = Cell::with_boolean(false);

@@ -79,8 +79,10 @@ fn recalculated_sheet(
 
 /// A number as LibreOffice writes it, with the resolution it was written
 /// at. LibreOffice formats the results of date and time functions as dates
-/// and times (Excel does not when it loads a file); those are read back as
-/// serial numbers (days since 1899-12-30) to the second.
+/// and times, in its own format (`01/31/2024`) or, where the export gave
+/// the cell a date or time number format, in that one (`2024-01-31`,
+/// `2024-01-31 14:30:00`, `14:30:00`); those are read back as serial
+/// numbers (days since 1899-12-30) to the second.
 fn lo_number(text: &str) -> Option<(f64, f64)> {
     let text = text.trim();
     if let Ok(n) = text.parse::<f64>() {
@@ -101,11 +103,16 @@ fn lo_number(text: &str) -> Option<(f64, f64)> {
                 f64::from(t.num_seconds_from_midnight()) / 86_400.0
             })
     };
-    if let Ok(date) = chrono::NaiveDate::parse_from_str(text, "%m/%d/%Y") {
+    let day = |t: &str| {
+        chrono::NaiveDate::parse_from_str(t, "%m/%d/%Y")
+            .or_else(|_| chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d"))
+            .ok()
+    };
+    if let Some(date) = day(text) {
         return Some(((date - epoch).num_days() as f64, 0.0));
     }
     if let Some((date, clock)) = text.split_once(' ') {
-        if let Ok(date) = chrono::NaiveDate::parse_from_str(date, "%m/%d/%Y") {
+        if let Some(date) = day(date) {
             return Some(((date - epoch).num_days() as f64 + time(clock)?, second));
         }
     }

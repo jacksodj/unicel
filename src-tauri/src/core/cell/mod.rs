@@ -7,7 +7,7 @@
 // - Warning System: Incompatible operations are flagged but not blocked.
 
 use super::units::Unit;
-pub use super::value_format::boolean_text;
+pub use super::value_format::{boolean_text, NumberFormat};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -35,6 +35,11 @@ pub struct Cell {
     /// kind of error. Set by recalculation; not saved to files.
     #[serde(skip)]
     error_code: Option<String>,
+
+    /// How the number is shown: General, or a date or time. Typed ISO
+    /// dates and the results of date functions set it.
+    #[serde(default, skip_serializing_if = "NumberFormat::is_general")]
+    format: NumberFormat,
 }
 
 /// The value of a cell
@@ -67,6 +72,7 @@ impl Cell {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -79,6 +85,7 @@ impl Cell {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -91,6 +98,7 @@ impl Cell {
             formula: Some(formula.into()),
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -116,6 +124,7 @@ impl Cell {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -138,6 +147,7 @@ impl Cell {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -209,14 +219,31 @@ impl Cell {
     pub fn set_error(&mut self, code: &str, message: String) {
         self.value = CellValue::Error(message);
         self.error_code = Some(code.to_string());
-        // An error has no unit: do not keep the last good value's.
+        // An error has no unit or format: do not keep the last good value's.
         self.storage_unit = Unit::dimensionless();
         self.display_unit = None;
+        self.format = NumberFormat::General;
     }
 
     /// The Excel error code of a cell in error, when recalculation set it.
     pub fn error_code(&self) -> Option<&str> {
         self.error_code.as_deref()
+    }
+
+    /// How the cell's number is shown.
+    pub fn format(&self) -> NumberFormat {
+        self.format
+    }
+
+    /// Show the cell's number as a date or a time (or General).
+    pub fn set_format(&mut self, format: NumberFormat) {
+        self.format = format;
+    }
+
+    /// The same cell, its number shown with `format`.
+    pub fn with_format(mut self, format: NumberFormat) -> Self {
+        self.format = format;
+        self
     }
 
     /// Set the storage unit (when value is computed)
@@ -448,6 +475,7 @@ mod tests {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         };
         assert_eq!(format!("{}", error_cell), "ERROR: Test error");
     }

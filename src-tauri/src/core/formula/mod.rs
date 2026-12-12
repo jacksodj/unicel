@@ -28,4 +28,4 @@ pub use functions::{
     Arity, CallScope, Category, ExcelExport, FormulaFunction, FunctionRegistry, FunctionSpec,
 };
 pub use parser::{parse_formula, ParseError};
-pub use value::{EvalError, EvalResult, EvalValue};
+pub use value::{EvalError, EvalResult, EvalValue, NumberFormat};

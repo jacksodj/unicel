@@ -1,6 +1,7 @@
 //! Values produced by formula evaluation, and the errors it can raise.
 
 use crate::core::units::Unit;
+pub use crate::core::value_format::NumberFormat;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -84,6 +85,11 @@ pub struct EvalResult {
 
     /// Optional warning message (for incompatible but allowed operations)
     pub warning: Option<String>,
+
+    /// How the number is shown: General, or a date or time for a serial
+    /// that a date function returned or that came from a date cell (see
+    /// [`NumberFormat`]). Only meaningful for numbers.
+    pub format: NumberFormat,
 }
 
 /// The value type for evaluation results
@@ -103,6 +109,7 @@ impl EvalResult {
             value: EvalValue::Number(value),
             unit,
             warning: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -111,7 +118,19 @@ impl EvalResult {
             value: EvalValue::Text(value),
             unit: Unit::dimensionless(),
             warning: None,
+            format: NumberFormat::General,
         }
+    }
+
+    /// The same value shown with `format` (for a number; anything else
+    /// keeps General).
+    pub fn with_format(mut self, format: NumberFormat) -> Self {
+        self.format = if self.is_number() {
+            format
+        } else {
+            NumberFormat::General
+        };
+        self
     }
 
     pub fn with_warning(mut self, warning: String) -> Self {
@@ -217,6 +236,7 @@ impl EvalResult {
             value: EvalValue::Boolean(value),
             unit: Unit::dimensionless(),
             warning: None,
+            format: NumberFormat::General,
         }
     }
 

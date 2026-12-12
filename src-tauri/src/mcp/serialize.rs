@@ -6,6 +6,7 @@
 
 use crate::core::{
     cell::{Cell, CellValue},
+    display::{date_text, display_text},
     table::{CellAddr, Sheet},
     units::{BaseDimension, Dimension, UnitLibrary},
     workbook::{DisplayPreference, Workbook},
@@ -14,12 +15,17 @@ use serde_json::{json, Map, Value};
 
 /// A cell as `read_cell` returns it:
 /// `{cell_ref, value, unit: {canonical, dimension, display}, formula,
-/// warnings, is_empty, is_number, is_text, is_error, is_boolean}`.
+/// warnings, is_empty, is_number, is_text, is_error, is_boolean,
+/// display_text}`, plus `format` (`date`, `datetime` or `time`) and `iso`
+/// (the value as ISO text, `2024-01-31`) for a number shown as a date or
+/// time.
 ///
-/// `value` is a number, a string, a boolean (`true`/`false`), `null` for
-/// an empty cell, or `{"error": message}`.
+/// `value` is a number (a date is its serial number), a string, a boolean
+/// (`true`/`false`), `null` for an empty cell, or `{"error": message}`.
+/// `display_text` is what the app's grid shows for the stored value.
 pub fn cell_json(addr: &CellAddr, cell: &Cell) -> Value {
-    json!({
+    let unit = cell.storage_unit().canonical();
+    let mut json = json!({
         "cell_ref": addr.to_string(),
         "value": cell_value_json(cell.value()),
         "unit": {
@@ -34,7 +40,22 @@ pub fn cell_json(addr: &CellAddr, cell: &Cell) -> Value {
         "is_text": cell.is_text(),
         "is_error": cell.is_error(),
         "is_boolean": cell.is_boolean(),
-    })
+        "display_text": display_text(cell.value(), unit, cell.format(), library(), None),
+    });
+    let iso = cell
+        .as_number()
+        .and_then(|n| date_text(n, unit, cell.format(), library()));
+    if let (Some(iso), Some(fields)) = (iso, json.as_object_mut()) {
+        fields.insert("format".to_string(), json!(cell.format().name()));
+        fields.insert("iso".to_string(), json!(iso));
+    }
+    json
+}
+
+/// The unit library used to show values.
+fn library() -> &'static UnitLibrary {
+    static LIBRARY: std::sync::OnceLock<UnitLibrary> = std::sync::OnceLock::new();
+    LIBRARY.get_or_init(UnitLibrary::new)
 }
 
 fn cell_value_json(value: &CellValue) -> Value {

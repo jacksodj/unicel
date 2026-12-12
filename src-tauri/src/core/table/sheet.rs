@@ -6,7 +6,7 @@ use super::dependency::DependencyGraph;
 use super::references::{references, Reference};
 use super::store::CellStore;
 use crate::core::address::{column_to_number, number_to_column, AddressError, CellRange};
-use crate::core::cell::{Cell, CellValue};
+use crate::core::cell::{Cell, CellValue, NumberFormat};
 use crate::core::formula::ast::sheet_names_match;
 use crate::core::formula::rewrite::{
     delete_column_on, delete_row_on, shift_columns_on, shift_rows_on, EditedSheet,
@@ -360,6 +360,7 @@ impl Sheet {
         }
         match result {
             Ok(result) => {
+                cell.set_format(result.format);
                 cell.set_value(match result.value {
                     EvalValue::Number(n) => CellValue::Number(n),
                     EvalValue::Text(s) => CellValue::Text(s),
@@ -388,6 +389,11 @@ impl Sheet {
     /// A cell's content as a formula reading it sees it.
     pub(crate) fn content(&self, addr: &CellAddr) -> CellContent {
         self.get(addr).map_or(CellContent::Missing, cell_content)
+    }
+
+    /// How a cell's number is shown (General for a missing cell).
+    pub(crate) fn format_of(&self, addr: &CellAddr) -> NumberFormat {
+        self.get(addr).map_or(NumberFormat::General, Cell::format)
     }
 
     /// The stored cells inside a rectangle, as formulas see them, in row
@@ -767,6 +773,7 @@ impl Sheet {
             let mut updated = Cell::with_formula(formula);
             updated.set_value(cell.value().clone());
             updated.set_storage_unit(cell.storage_unit().clone());
+            updated.set_format(cell.format());
             if cell.display_unit() != cell.storage_unit() {
                 updated.set_display_unit(Some(cell.display_unit().clone()));
             }
@@ -917,6 +924,17 @@ impl SheetContext<'_> {
 impl EvalContext for SheetContext<'_> {
     fn cell(&self, addr: &CellAddr) -> Result<CellContent, EvalError> {
         Ok(self.sheet.content(addr))
+    }
+
+    fn cell_format(&self, addr: &CellAddr) -> NumberFormat {
+        self.sheet.format_of(addr)
+    }
+
+    fn sheet_cell_format(&self, sheet: &str, addr: &CellAddr) -> NumberFormat {
+        match self.own(sheet) {
+            Ok(()) => self.sheet.format_of(addr),
+            Err(_) => NumberFormat::General,
+        }
     }
 
     /// Only the stored cells inside the rectangle, found through the

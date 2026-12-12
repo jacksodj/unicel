@@ -680,3 +680,65 @@ fn booleans_round_trip_through_a_file() {
     ));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---------------------------------------------------------------------------
+// Format 1.1: number formats (dates)
+// ---------------------------------------------------------------------------
+
+/// A cell's date format is saved (absent for General) and loads back; an
+/// unknown format from a newer file shows the number as General.
+#[test]
+fn date_formats_round_trip_through_a_file() {
+    let dir = temp_dir("date_formats");
+    let path = dir.join("dates.usheet");
+    let state = AppState::default();
+    create_workbook_impl(&state, "t".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "2024-01-31".into()).unwrap();
+    set_cell_impl(&state, None, "A2".into(), "=A1 + 1".into()).unwrap();
+    set_cell_impl(&state, None, "A3".into(), "08:15".into()).unwrap();
+    set_cell_impl(&state, None, "A4".into(), "7".into()).unwrap();
+    save_workbook_impl(&state, path_string(&path)).unwrap();
+
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let cells = &json["workbook"]["sheets"][0]["cells"];
+    assert_eq!(cells["A1"]["format"], "date");
+    assert_eq!(cells["A2"]["format"], "date");
+    assert_eq!(cells["A3"]["format"], "time");
+    assert!(cells["A4"].get("format").is_none());
+
+    let loaded = AppState::default();
+    load_workbook_impl(&loaded, path_string(&path)).unwrap();
+    let shown: BTreeMap<String, String> = get_sheet_cells_impl(&loaded, None)
+        .unwrap()
+        .into_iter()
+        .map(|(a, d)| (a, d.display_text))
+        .collect();
+    assert_eq!(shown["A1"], "2024-01-31");
+    assert_eq!(shown["A2"], "2024-02-01");
+    assert_eq!(shown["A3"], "08:15:00");
+    assert_eq!(shown["A4"], "7");
+
+    let newer = file_json(
+        "1.4",
+        r#"{"name": "S", "cells": {"A1": {"value": {"type": "Number", "value": 45322.0}, "storage_unit": "", "display_unit": null, "formula": null, "warning": null, "format": "fancy"}}}"#,
+        "",
+    );
+    let (wb, warnings) = WorkbookFile::from_json(&newer)
+        .unwrap()
+        .to_workbook_with_warnings()
+        .unwrap();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "only the newer-version warning: {warnings:?}"
+    );
+    let cell = wb
+        .get_sheet(0)
+        .unwrap()
+        .get(&CellAddr::parse("A1").unwrap())
+        .unwrap();
+    assert_eq!(cell.as_number(), Some(45322.0));
+    assert!(cell.format().is_general());
+    let _ = std::fs::remove_dir_all(dir);
+}

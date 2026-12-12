@@ -6,7 +6,7 @@
 //! and tools can implement it over a plain map; [`NoContext`] serves formulas
 //! that contain literals only.
 
-use super::value::{EvalError, EvalResult, EvalValue};
+use super::value::{EvalError, EvalResult, EvalValue, NumberFormat};
 use crate::core::address::{CellAddr, CellRange};
 use crate::core::units::Unit;
 
@@ -266,6 +266,24 @@ pub trait EvalContext {
 
     /// Value of a named reference.
     fn named(&self, name: &str) -> Result<EvalResult, EvalError>;
+
+    /// How the number in one cell is shown (a date, a time, or General).
+    ///
+    /// A formula that is a reference to a cell gives that cell's number
+    /// with its format, so `=A1` of a date is a date. The default knows no
+    /// formats: every cell is General.
+    fn cell_format(&self, addr: &CellAddr) -> NumberFormat {
+        let _ = addr;
+        NumberFormat::General
+    }
+
+    /// [`EvalContext::cell_format`] for a cell on the sheet called `sheet`
+    /// (found as [`EvalContext::sheet_cell`] finds it; General when there
+    /// is no such sheet).
+    fn sheet_cell_format(&self, sheet: &str, addr: &CellAddr) -> NumberFormat {
+        let _ = (sheet, addr);
+        NumberFormat::General
+    }
 
     /// The current local date and time, for `TODAY()` and `NOW()`.
     ///

@@ -14,7 +14,7 @@ use super::conversions::{ConversionEntry, ConversionTable};
 use super::plain::{self, PlainError, PlainWorkbook};
 use super::translate::{self, numbers_agree, TranslateContext, Translation};
 use crate::core::address::{column_to_number, number_to_column, CellAddr};
-use crate::core::cell::boolean_text;
+use crate::core::cell::{boolean_text, NumberFormat};
 use crate::core::cell::{Cell, CellValue};
 use crate::core::formula::{parse_formula, EvalResult, EvalValue, Expr, FunctionRegistry};
 use crate::core::units::UnitLibrary;
@@ -58,6 +58,9 @@ pub struct PlannedCell {
     pub translation: Option<Translation>,
     /// A fail-soft warning Unicel shows on the cell.
     pub warning: Option<String>,
+    /// How Unicel shows the number (a date or time is written with the
+    /// matching Excel number format).
+    pub format: NumberFormat,
 }
 
 impl PlannedCell {
@@ -327,6 +330,11 @@ fn plan_cell(
         }
         _ => String::new(),
     };
+    // Only a plain serial is shown as a date in Excel.
+    let format = match &value {
+        ExportValue::Number(_) if cell.storage_unit().is_dimensionless() => cell.format(),
+        _ => NumberFormat::General,
+    };
     let excel_col = u16::try_from(2 * col - 2).ok()?;
     let excel_ref = translate::excel_ref(&address.col, row)?;
     Some(PlannedCell {
@@ -338,6 +346,7 @@ fn plan_cell(
         formula: cell.formula().map(str::to_string),
         translation: None,
         warning: cell.warning().map(str::to_string),
+        format,
         address,
     })
 }

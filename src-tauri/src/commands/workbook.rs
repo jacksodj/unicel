@@ -113,6 +113,7 @@ fn cell_to_stored_data(cell: &Cell, preferences: Option<&UnitPreferences>) -> Ce
         display_text: display::display_text(
             cell.value(),
             storage_unit,
+            cell.format(),
             unit_library(),
             preferences,
         ),
@@ -147,6 +148,7 @@ pub fn cell_to_data_with_mode(
             display::display_text(
                 &CellValue::Number(shown.value),
                 &shown.unit,
+                cell.format(),
                 unit_library(),
                 Some(preferences),
             ),
@@ -157,6 +159,7 @@ pub fn cell_to_data_with_mode(
             display::display_text(
                 cell.value(),
                 storage_unit,
+                cell.format(),
                 unit_library(),
                 Some(preferences),
             ),

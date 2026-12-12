@@ -24,7 +24,7 @@ use crate::core::formula::rewrite::{
     shift_rows_on, EditedSheet,
 };
 use crate::core::formula::{
-    parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator, Expr,
+    parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator, Expr, NumberFormat,
 };
 use crate::core::settings::{MetricSystem, SettingsError, UnitPreferences};
 use crate::core::table::{
@@ -1312,6 +1312,15 @@ impl EvalContext for WorkbookContext<'_> {
         Ok(self.sheet().content(addr))
     }
 
+    fn cell_format(&self, addr: &CellAddr) -> NumberFormat {
+        self.sheet().format_of(addr)
+    }
+
+    fn sheet_cell_format(&self, sheet: &str, addr: &CellAddr) -> NumberFormat {
+        self.named_sheet(sheet)
+            .map_or(NumberFormat::General, |sheet| sheet.format_of(addr))
+    }
+
     fn range(&self, range: &CellRange) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
         Ok(self.sheet().contents_in(range))
     }
@@ -1338,9 +1347,9 @@ impl EvalContext for WorkbookContext<'_> {
             .and_then(|(sheet, addr)| self.workbook.sheets.get(*sheet)?.get(addr))
             .and_then(|cell| match cell.as_bool() {
                 Some(b) => Some(EvalResult::boolean(b)),
-                None => cell
-                    .as_number()
-                    .map(|value| EvalResult::new(value, cell.storage_unit().clone())),
+                None => cell.as_number().map(|value| {
+                    EvalResult::new(value, cell.storage_unit().clone()).with_format(cell.format())
+                }),
             })
             .ok_or_else(|| {
                 EvalError::NamedRefNotFound(format!("Named reference '{}' not found", name))
