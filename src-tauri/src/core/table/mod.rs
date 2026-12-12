@@ -1,10 +1,12 @@
 //! Sheets: cell storage, dependencies and recalculation.
 
 pub mod dependency;
-mod positions;
+pub(crate) mod positions;
+mod references;
 pub mod sheet;
 mod store;
 
 pub use crate::core::address::CellAddr;
-pub use dependency::DependencyGraph;
+pub use dependency::{DependencyGraph, GraphNode, SheetCell};
+pub(crate) use references::{references, Reference};
 pub use sheet::{Sheet, SheetError};

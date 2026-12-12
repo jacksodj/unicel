@@ -34,6 +34,21 @@ pub enum Expr {
         end: Box<Expr>,
     },
 
+    /// A reference to another sheet: `Sheet2!A1`, `'My Sheet'!A1:B3`.
+    ///
+    /// `reference` is a [`Expr::CellRef`] or a [`Expr::Range`] of two cell
+    /// references, read on the sheet called `sheet` (matched ignoring
+    /// case). `sheet` is kept as written, without quotes.
+    ///
+    /// The node is a leaf: [`Expr::children`], [`Expr::walk`] and
+    /// [`Expr::map_cell_refs`] do not look inside it, so code that only
+    /// knows same-sheet references never mistakes `Sheet2!A1` for this
+    /// sheet's `A1`. Code that handles references matches this variant.
+    SheetRef {
+        sheet: String,
+        reference: Box<Expr>,
+    },
+
     /// Addition
     Add(Box<Expr>, Box<Expr>),
 
@@ -119,6 +134,15 @@ impl Expr {
         Self::Range {
             start: Box::new(start),
             end: Box::new(end),
+        }
+    }
+
+    /// Create a reference to a cell or range (`reference`) on the sheet
+    /// called `sheet`.
+    pub fn sheet_ref(sheet: impl Into<String>, reference: Expr) -> Self {
+        Self::SheetRef {
+            sheet: sheet.into(),
+            reference: Box::new(reference),
         }
     }
 
@@ -225,6 +249,7 @@ impl Expr {
             | Expr::String(_)
             | Expr::CellRef { .. }
             | Expr::NamedRef { .. }
+            | Expr::SheetRef { .. }
             | Expr::Boolean(_)
             | Expr::RefError => Vec::new(),
             Expr::Range { start, end } => vec![start, end],
@@ -257,6 +282,7 @@ impl Expr {
             | Expr::String(_)
             | Expr::CellRef { .. }
             | Expr::NamedRef { .. }
+            | Expr::SheetRef { .. }
             | Expr::Boolean(_)
             | Expr::RefError => self.clone(),
             Expr::Range { start, end } => {
@@ -346,6 +372,65 @@ impl Expr {
     }
 }
 
+/// Whether a sheet name must be quoted in a reference (`'My Sheet'!A1`).
+///
+/// A name may stand bare only when it is a plain identifier (an ASCII
+/// letter or `_`, then letters, digits and `_`) that Excel cannot read as
+/// something else: a cell reference (`A1`, `XFD12`; up to three letters, so
+/// `Sheet2` stands bare), an R1C1 reference
+/// (`R`, `C`, `R1C1`) or `TRUE`/`FALSE`. Every other name is quoted, which
+/// Excel, LibreOffice and Gnumeric all accept, so the same text serves
+/// formulas and the Excel export.
+pub fn sheet_name_needs_quotes(name: &str) -> bool {
+    let mut chars = name.chars();
+    let identifier = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !identifier {
+        return true;
+    }
+    let upper = name.to_ascii_uppercase();
+    if upper == "TRUE" || upper == "FALSE" {
+        return true;
+    }
+    // One to three letters then digits: an A1 reference (Excel's columns
+    // end at XFD, so `Sheet2` is a name).
+    let letters = upper.chars().take_while(char::is_ascii_alphabetic).count();
+    let rest = &upper[letters..];
+    if (1..=3).contains(&letters) && !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    // R, C, R1, C1, RC, R1C1, ...: an R1C1 reference.
+    let r1c1 = upper
+        .strip_prefix('R')
+        .map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit()))
+        .unwrap_or(&upper);
+    let r1c1 = r1c1
+        .strip_prefix('C')
+        .map(|s| s.trim_start_matches(|c: char| c.is_ascii_digit()))
+        .unwrap_or(r1c1);
+    r1c1.is_empty()
+}
+
+/// Whether two sheet names name the same sheet. Sheet names are compared
+/// ignoring case, as Excel compares them and as the workbook's
+/// unique-name rule does.
+pub fn sheet_names_match(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
+/// A sheet name as written before `!` in a reference: bare when it can be,
+/// otherwise in single quotes with each `'` doubled
+/// (see [`sheet_name_needs_quotes`]).
+pub fn quote_sheet_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if sheet_name_needs_quotes(name) {
+        std::borrow::Cow::Owned(format!("'{}'", name.replace('\'', "''")))
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}
+
 // Formula text (without the leading `=`) that parses back to an equal
 // tree: strings escape `"` as `""`, and the logical nodes are written as
 // the `AND`, `OR` and `NOT` functions.
@@ -414,6 +499,9 @@ impl std::fmt::Display for Expr {
             Expr::CellRef { col, row } => write!(f, "{}{}", col, row),
             Expr::NamedRef { name } => write!(f, "{}", name),
             Expr::Range { start, end } => write!(f, "{}:{}", start, end),
+            Expr::SheetRef { sheet, reference } => {
+                write!(f, "{}!{}", quote_sheet_name(sheet), reference)
+            }
             Expr::Add(l, r) => self.fmt_binary(f, l, "+", r),
             Expr::Subtract(l, r) => self.fmt_binary(f, l, "-", r),
             Expr::Multiply(l, r) => self.fmt_binary(f, l, "*", r),
@@ -467,6 +555,36 @@ mod tests {
 
         let expr = Expr::cell_ref("A", 1);
         assert_eq!(format!("{}", expr), "A1");
+    }
+
+    #[test]
+    fn sheet_names_are_quoted_exactly_when_needed() {
+        let cell = |sheet: &str| Expr::sheet_ref(sheet, Expr::cell_ref("A", 1)).to_string();
+        assert_eq!(cell("Sheet2"), "Sheet2!A1");
+        assert_eq!(cell("_data"), "_data!A1");
+        assert_eq!(cell("Data_2024x"), "Data_2024x!A1");
+        assert_eq!(cell("Sheet10"), "Sheet10!A1");
+        assert_eq!(cell("Q1"), "'Q1'!A1");
+        assert_eq!(cell("My Sheet"), "'My Sheet'!A1");
+        assert_eq!(cell("Bob's"), "'Bob''s'!A1");
+        assert_eq!(cell("2024"), "'2024'!A1");
+        assert_eq!(cell("A1"), "'A1'!A1");
+        assert_eq!(cell("xfd99"), "'xfd99'!A1");
+        assert_eq!(cell("R1C1"), "'R1C1'!A1");
+        assert_eq!(cell("r"), "'r'!A1");
+        assert_eq!(cell("RC"), "'RC'!A1");
+        assert_eq!(cell("TRUE"), "'TRUE'!A1");
+        assert_eq!(cell("Données"), "'Données'!A1");
+        assert_eq!(cell("a.b"), "'a.b'!A1");
+        // Not references, so bare.
+        assert_eq!(cell("Rate"), "Rate!A1");
+        assert_eq!(cell("Cost"), "Cost!A1");
+        assert_eq!(cell("A1B"), "A1B!A1");
+        let range = Expr::sheet_ref(
+            "My Sheet",
+            Expr::range(Expr::cell_ref("A", 1), Expr::cell_ref("B", 3)),
+        );
+        assert_eq!(range.to_string(), "'My Sheet'!A1:B3");
     }
 
     #[test]

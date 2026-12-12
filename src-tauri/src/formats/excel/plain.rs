@@ -15,6 +15,7 @@
 use super::conversions::ConversionEntry;
 use super::plan::{ExportPlan, ExportValue};
 use crate::core::address::{column_to_number, CellAddr};
+use crate::core::formula::ast::sheet_names_match;
 use crate::core::formula::{
     parse_formula, CallScope, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
     ExcelExport, Expr, FormulaFunction, FunctionRegistry, FunctionSpec,
@@ -47,6 +48,8 @@ impl fmt::Display for PlainError {
 pub struct PlainWorkbook {
     /// Per sheet: (1-based Excel column, row) to content.
     sheets: Vec<HashMap<(usize, usize), CellContent>>,
+    /// The sheets' names, in the same order.
+    sheet_names: Vec<String>,
     /// Defined names of the workbook's own named ranges.
     names: HashMap<String, (usize, (usize, usize))>,
 }
@@ -73,6 +76,7 @@ impl PlainWorkbook {
                 }
             }
             workbook.sheets.push(cells);
+            workbook.sheet_names.push(sheet.name.clone());
         }
         for name in &plan.defined_names {
             workbook.names.insert(
@@ -93,6 +97,15 @@ impl PlainWorkbook {
             .cloned()
             .unwrap_or(CellContent::Missing)
     }
+
+    /// The index of the sheet a reference names, matched ignoring case as
+    /// Excel does.
+    fn sheet_index(&self, name: &str) -> Result<usize, EvalError> {
+        self.sheet_names
+            .iter()
+            .position(|sheet| sheet_names_match(sheet, name))
+            .ok_or_else(|| EvalError::CellNotFound(format!("there is no sheet named '{name}'")))
+    }
 }
 
 struct PlainContext<'a> {
@@ -106,6 +119,15 @@ impl EvalContext for PlainContext<'_> {
         let col =
             column_to_number(&addr.col).map_err(|e| EvalError::InvalidOperation(e.to_string()))?;
         Ok(self.workbook.content(self.sheet, col, addr.row))
+    }
+
+    /// `Data!C3` and `'My Sheet'!C3:E9` read the named sheet's exported
+    /// cells (blank where nothing was exported).
+    fn sheet_cell(&self, sheet: &str, addr: &CellAddr) -> Result<CellContent, EvalError> {
+        let sheet = self.workbook.sheet_index(sheet)?;
+        let col =
+            column_to_number(&addr.col).map_err(|e| EvalError::InvalidOperation(e.to_string()))?;
+        Ok(self.workbook.content(sheet, col, addr.row))
     }
 
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {

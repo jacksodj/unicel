@@ -244,11 +244,17 @@ impl<'e> CallScope<'e> {
         value.require_number(self.name)
     }
 
-    /// The rectangle a range argument spans, or `None` for any other
-    /// argument.
-    fn range_of(expr: &Expr) -> Result<Option<CellRange>, EvalError> {
-        let Expr::Range { start, end } = expr else {
-            return Ok(None);
+    /// The rectangle a range argument spans, with the sheet it names when
+    /// it is a range on another sheet (`Sheet2!A1:B3`), or `None` for any
+    /// other argument.
+    fn range_of(expr: &Expr) -> Result<Option<(Option<&str>, CellRange)>, EvalError> {
+        let (sheet, start, end) = match expr {
+            Expr::Range { start, end } => (None, start, end),
+            Expr::SheetRef { sheet, reference } => match reference.as_ref() {
+                Expr::Range { start, end } => (Some(sheet.as_str()), start, end),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
         };
         let corner = |e: &Expr| match e {
             Expr::CellRef { col, row } => Ok(CellAddr::new(col.clone(), *row)),
@@ -257,8 +263,40 @@ impl<'e> CallScope<'e> {
             )),
         };
         CellRange::new(&corner(start)?, &corner(end)?)
-            .map(Some)
+            .map(|range| Some((sheet, range)))
             .map_err(|e| EvalError::InvalidOperation(e.to_string()))
+    }
+
+    /// The occupied cells of a rectangle, on the formula's sheet or on the
+    /// named one.
+    fn read_range(
+        &self,
+        sheet: Option<&str>,
+        range: &CellRange,
+    ) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        match sheet {
+            None => self.context().range(range),
+            Some(sheet) => self.context().sheet_range(sheet, range),
+        }
+    }
+
+    /// The stored content of a single cell reference (`A1` or
+    /// `Sheet2!A1`), or `None` for any other argument.
+    fn referenced_cell(&self, expr: &Expr) -> Result<Option<CellContent>, EvalError> {
+        match expr {
+            Expr::CellRef { col, row } => self
+                .context()
+                .cell(&CellAddr::new(col.clone(), *row))
+                .map(Some),
+            Expr::SheetRef { sheet, reference } => match reference.as_ref() {
+                Expr::CellRef { col, row } => self
+                    .context()
+                    .sheet_cell(sheet, &CellAddr::new(col.clone(), *row))
+                    .map(Some),
+                _ => Ok(None),
+            },
+            _ => Ok(None),
+        }
     }
 
     /// The cells of a range argument that hold something, in row-major
@@ -270,7 +308,7 @@ impl<'e> CallScope<'e> {
         expr: &Expr,
     ) -> Result<Option<Vec<(CellAddr, CellContent)>>, EvalError> {
         match Self::range_of(expr)? {
-            Some(range) => self.context().range(&range).map(Some),
+            Some((sheet, range)) => self.read_range(sheet, &range).map(Some),
             None => Ok(None),
         }
     }
@@ -295,13 +333,9 @@ impl<'e> CallScope<'e> {
 
     /// Whether an argument is a reference to a blank cell.
     pub fn is_blank(&self, expr: &Expr) -> Result<bool, EvalError> {
-        match expr {
-            Expr::CellRef { col, row } => Ok(self
-                .context()
-                .cell(&CellAddr::new(col.clone(), *row))?
-                .is_blank()),
-            _ => Ok(false),
-        }
+        Ok(self
+            .referenced_cell(expr)?
+            .is_some_and(|content| content.is_blank()))
     }
 
     /// An argument as a grid: the cells of a range, or a 1 x 1 grid holding
@@ -310,7 +344,7 @@ impl<'e> CallScope<'e> {
     /// A range's grid is sparse (see [`Grid`]): building it costs the cells
     /// the range holds, not its area.
     pub fn grid(&self, expr: &Expr) -> Result<Grid, EvalError> {
-        if let Some(range) = Self::range_of(expr)? {
+        if let Some((sheet, range)) = Self::range_of(expr)? {
             let too_large = || {
                 EvalError::InvalidOperation(format!(
                     "{}: the range has too many cells to address",
@@ -320,7 +354,7 @@ impl<'e> CallScope<'e> {
             range.area().ok_or_else(too_large)?;
             let (top, left) = (range.first_row(), range.first_col());
             let mut cells = Vec::new();
-            for (addr, content) in self.context().range(&range)? {
+            for (addr, content) in self.read_range(sheet, &range)? {
                 let col = addr
                     .col_number()
                     .map_err(|e| EvalError::InvalidOperation(e.to_string()))?;
@@ -336,15 +370,12 @@ impl<'e> CallScope<'e> {
         }
         // A single cell reference is read as it is stored, so a failed or
         // blank cell reaches the function as content rather than as an error.
-        if let Expr::CellRef { col, row } = expr {
-            let content = match self.context().cell(&CellAddr::new(col.clone(), *row))? {
+        if let Some(content) = self.referenced_cell(expr)? {
+            let content = match content {
                 CellContent::Missing => CellContent::Empty,
                 other => other,
             };
             return Ok(Grid::single(content));
-        }
-        if self.is_blank(expr)? {
-            return Ok(Grid::single(CellContent::Empty));
         }
         Ok(Grid::single(self.eval(expr)?.into()))
     }

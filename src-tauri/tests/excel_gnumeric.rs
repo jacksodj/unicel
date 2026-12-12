@@ -248,6 +248,27 @@ fn gnumeric_comparison_is_not_fooled_by_cached_results() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Formulas that read other sheets, recalculated by Gnumeric on every
+/// sheet, with and without cached results.
+#[test]
+fn gnumeric_agrees_on_cross_sheet_formulas() {
+    let Some(ssconvert) = ssconvert() else {
+        println!("{NOTICE}");
+        return;
+    };
+    let plans = vec![("cross-sheet".to_string(), cross_sheet_workbook().plan())];
+    let outcome = check_with_gnumeric(&ssconvert, "gn-cross-sheet", &plans, UNCACHED);
+    assert_eq!(outcome.compared, 19, "every exported formula was compared");
+    outcome.assert_exact();
+    check_with_gnumeric(
+        &ssconvert,
+        "gn-cross-sheet-cached",
+        &plans,
+        WriteOptions::default(),
+    )
+    .assert_exact();
+}
+
 #[test]
 fn gnumeric_agrees_on_the_example_workbooks() {
     let Some(ssconvert) = ssconvert() else {

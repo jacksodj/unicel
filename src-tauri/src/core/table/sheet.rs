@@ -3,11 +3,13 @@
 //! sheet only supplies cell values through [`EvalContext`].
 
 use super::dependency::DependencyGraph;
+use super::references::{references, Reference};
 use super::store::CellStore;
 use crate::core::address::{column_to_number, number_to_column, AddressError, CellRange};
 use crate::core::cell::{Cell, CellValue};
+use crate::core::formula::ast::sheet_names_match;
 use crate::core::formula::rewrite::{
-    delete_column_in_expr, delete_row_in_expr, shift_expr_columns, shift_expr_rows,
+    delete_column_on, delete_row_on, shift_columns_on, shift_rows_on, EditedSheet,
 };
 use crate::core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, EvalValue, Evaluator, Expr,
@@ -128,6 +130,12 @@ impl Sheet {
             .collect()
     }
 
+    /// The stored cells inside a rectangle, in row-major order. The cost
+    /// follows the cells returned, not the rectangle's area.
+    pub fn cells_in(&self, range: &CellRange) -> Vec<(&CellAddr, &Cell)> {
+        self.cells.in_rect(range)
+    }
+
     /// Remove a cell
     pub fn remove(&mut self, addr: &CellAddr) -> Option<Cell> {
         self.dependencies.remove_dependencies(addr);
@@ -216,7 +224,7 @@ impl Sheet {
         // Parse formula and extract cell references
         let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
 
-        let refs = extract_cell_refs(&expr, named_range_mapping);
+        let refs = extract_cell_refs(&expr, &self.name, named_range_mapping);
 
         // Replace the existing dependencies, remembering them in case the
         // new formula is rejected
@@ -283,10 +291,11 @@ impl Sheet {
         self.evaluate_expr(formula, named_refs)
     }
 
-    /// Evaluate an already parsed expression against this sheet, exactly as
-    /// a formula cell holding it would be evaluated. Tools that need the
-    /// engine's verdict on part of a formula (the Excel exporter asks for
-    /// the unit of each operand) use this.
+    /// Evaluate an already parsed expression against this sheet alone,
+    /// exactly as a formula cell holding it would be evaluated on a sheet
+    /// with no workbook: references to other sheets are `#REF!` (only the
+    /// sheet's own name resolves). Inside a workbook use
+    /// `Workbook::evaluate_expr`, which reads every sheet.
     pub fn evaluate_expr_result(
         &self,
         expr: &Expr,
@@ -322,47 +331,71 @@ impl Sheet {
         let order = self.dependencies.calculation_order(changed);
 
         for addr in order {
-            if let Some(cell) = self.cells.get(&addr).cloned() {
-                if self.circular.contains(&addr) {
-                    let mut updated_cell = cell;
-                    updated_cell.set_warning(None);
-                    updated_cell.set_error(
-                        "#REF!",
-                        SheetError::CircularReference(addr.to_string()).to_string(),
-                    );
-                    self.cells.insert(addr, updated_cell);
-                    continue;
-                }
-                if let Some(formula) = cell.formula() {
-                    match self.evaluate_formula_result(formula, named_refs) {
-                        Ok(result) => {
-                            let mut updated_cell = cell;
-                            updated_cell.set_value(match result.value {
-                                EvalValue::Number(n) => CellValue::Number(n),
-                                EvalValue::Text(s) => CellValue::Text(s),
-                            });
-                            updated_cell.set_storage_unit(result.unit);
-                            updated_cell.set_warning(result.warning);
-                            self.cells.insert(addr, updated_cell);
-                        }
-                        Err(e) => {
-                            let mut updated_cell = cell;
-                            updated_cell.set_warning(None);
-                            let code = match &e {
-                                SheetError::EvalError(error) => error.excel_code(),
-                                SheetError::InvalidCellRef(_)
-                                | SheetError::CircularReference(_) => "#REF!",
-                                SheetError::ParseError(_) => "#NAME?",
-                            };
-                            updated_cell.set_error(code, e.to_string());
-                            self.cells.insert(addr, updated_cell);
-                        }
-                    }
-                }
-            }
+            let Some(cell) = self.cells.get(&addr) else {
+                continue;
+            };
+            let result = if self.circular.contains(&addr) {
+                Err(SheetError::CircularReference(addr.to_string()))
+            } else if let Some(formula) = cell.formula() {
+                self.evaluate_formula_result(formula, named_refs)
+            } else {
+                continue;
+            };
+            self.store_result(&addr, result);
         }
 
         Ok(())
+    }
+
+    /// Store the outcome of evaluating a formula cell's formula: its value,
+    /// unit and warning, or its error with the error's Excel code. A cell
+    /// that is not there, or holds no formula, is left alone.
+    pub(crate) fn store_result(&mut self, addr: &CellAddr, result: Result<EvalResult, SheetError>) {
+        let Some(cell) = self.cells.get_mut(addr) else {
+            return;
+        };
+        if cell.formula().is_none() {
+            return;
+        }
+        match result {
+            Ok(result) => {
+                cell.set_value(match result.value {
+                    EvalValue::Number(n) => CellValue::Number(n),
+                    EvalValue::Text(s) => CellValue::Text(s),
+                });
+                cell.set_storage_unit(result.unit);
+                cell.set_warning(result.warning);
+            }
+            Err(e) => {
+                cell.set_warning(None);
+                let code = match &e {
+                    SheetError::EvalError(error) => error.excel_code(),
+                    SheetError::InvalidCellRef(_) | SheetError::CircularReference(_) => "#REF!",
+                    SheetError::ParseError(_) => "#NAME?",
+                };
+                cell.set_error(code, e.to_string());
+            }
+        }
+    }
+
+    /// The unit library the sheet evaluates with.
+    pub(crate) fn library(&self) -> &UnitLibrary {
+        &self.library
+    }
+
+    /// A cell's content as a formula reading it sees it.
+    pub(crate) fn content(&self, addr: &CellAddr) -> CellContent {
+        self.get(addr).map_or(CellContent::Missing, cell_content)
+    }
+
+    /// The stored cells inside a rectangle, as formulas see them, in row
+    /// order. The cost follows the cells returned, not the area.
+    pub(crate) fn contents_in(&self, range: &CellRange) -> Vec<(CellAddr, CellContent)> {
+        self.cells
+            .in_rect(range)
+            .into_iter()
+            .map(|(addr, cell)| (addr.clone(), cell_content(cell)))
+            .collect()
     }
 
     // Column and row sizing methods
@@ -635,24 +668,16 @@ impl Sheet {
         from_col: usize,
         offset: isize,
     ) -> Result<(), String> {
-        let cells_with_formulas: Vec<(CellAddr, String)> = self
-            .cells
-            .iter()
-            .filter_map(|(addr, cell)| {
-                cell.formula()
-                    .map(|formula| (addr.clone(), formula.to_string()))
-            })
-            .collect();
-
-        for (addr, formula) in cells_with_formulas {
-            if let Ok(expr) = parse_formula(&formula) {
-                let updated_expr = shift_expr_columns(&expr, from_col, offset);
-                let updated_formula = format!("={}", updated_expr);
-
-                self.replace_formula(&addr, updated_formula);
-            }
-        }
-
+        // Unqualified references, and ones qualified with this sheet's name.
+        let name = self.name.clone();
+        let target = EditedSheet {
+            name: &name,
+            formula_is_on_it: true,
+        };
+        self.rewrite_formulas(
+            |expr| shift_columns_on(expr, target, from_col, offset),
+            true,
+        );
         Ok(())
     }
 
@@ -662,52 +687,51 @@ impl Sheet {
         from_row: usize,
         offset: isize,
     ) -> Result<(), String> {
-        let cells_with_formulas: Vec<(CellAddr, String)> = self
-            .cells
-            .iter()
-            .filter_map(|(addr, cell)| {
-                cell.formula()
-                    .map(|formula| (addr.clone(), formula.to_string()))
-            })
-            .collect();
-
-        for (addr, formula) in cells_with_formulas {
-            if let Ok(expr) = parse_formula(&formula) {
-                let updated_expr = shift_expr_rows(&expr, from_row, offset);
-                let updated_formula = format!("={}", updated_expr);
-
-                self.replace_formula(&addr, updated_formula);
-            }
-        }
-
+        // Unqualified references, and ones qualified with this sheet's name.
+        let name = self.name.clone();
+        let target = EditedSheet {
+            name: &name,
+            formula_is_on_it: true,
+        };
+        self.rewrite_formulas(|expr| shift_rows_on(expr, target, from_row, offset), true);
         Ok(())
     }
 
     /// Update formulas when a column is deleted
     fn update_formulas_for_column_delete(&mut self, deleted_col: usize) -> Result<(), String> {
-        let cells_with_formulas: Vec<(CellAddr, String)> = self
-            .cells
-            .iter()
-            .filter_map(|(addr, cell)| {
-                cell.formula()
-                    .map(|formula| (addr.clone(), formula.to_string()))
-            })
-            .collect();
-
-        for (addr, formula) in cells_with_formulas {
-            if let Ok(expr) = parse_formula(&formula) {
-                let updated_expr = delete_column_in_expr(&expr, deleted_col);
-                let updated_formula = format!("={}", updated_expr);
-
-                self.replace_formula(&addr, updated_formula);
-            }
-        }
-
+        // Unqualified references, and ones qualified with this sheet's name.
+        let name = self.name.clone();
+        let target = EditedSheet {
+            name: &name,
+            formula_is_on_it: true,
+        };
+        self.rewrite_formulas(|expr| delete_column_on(expr, target, deleted_col), true);
         Ok(())
     }
 
     /// Update formulas when a row is deleted
     fn update_formulas_for_row_delete(&mut self, deleted_row: usize) -> Result<(), String> {
+        // Unqualified references, and ones qualified with this sheet's name.
+        let name = self.name.clone();
+        let target = EditedSheet {
+            name: &name,
+            formula_is_on_it: true,
+        };
+        self.rewrite_formulas(|expr| delete_row_on(expr, target, deleted_row), true);
+        Ok(())
+    }
+
+    /// Pass every formula that parses through `rewrite` and store the result
+    /// as the cell's new formula text, keeping its value (see
+    /// [`Sheet::replace_formula`]). With `always` false, only formulas the
+    /// rewrite changes get new text, so other formulas keep the text they
+    /// were typed with. Dependencies are not updated: the caller rebuilds
+    /// them. Returns how many formulas were rewritten.
+    pub(crate) fn rewrite_formulas(
+        &mut self,
+        rewrite: impl Fn(&Expr) -> Expr,
+        always: bool,
+    ) -> usize {
         let cells_with_formulas: Vec<(CellAddr, String)> = self
             .cells
             .iter()
@@ -717,16 +741,17 @@ impl Sheet {
             })
             .collect();
 
+        let mut count = 0;
         for (addr, formula) in cells_with_formulas {
             if let Ok(expr) = parse_formula(&formula) {
-                let updated_expr = delete_row_in_expr(&expr, deleted_row);
-                let updated_formula = format!("={}", updated_expr);
-
-                self.replace_formula(&addr, updated_formula);
+                let updated_expr = rewrite(&expr);
+                if always || updated_expr != expr {
+                    self.replace_formula(&addr, format!("={}", updated_expr));
+                    count += 1;
+                }
             }
         }
-
-        Ok(())
+        count
     }
 
     /// Give a cell new formula text, keeping its value, units and warning.
@@ -810,43 +835,39 @@ struct References {
     ranges: Vec<CellRange>,
 }
 
-/// Extract cell references from an expression. A range is kept as one
-/// rectangle (decision D6 is met by containment in the dependency graph,
-/// not by listing every cell), and a single reference that lies inside one
-/// of the formula's rectangles, such as a range's own corners, is dropped
-/// as already covered.
+/// Extract the references a formula on the sheet called `own_name` makes
+/// to that sheet: unqualified ones and ones qualified with its own name.
+/// References to other sheets are not this sheet's business (the workbook
+/// registers them). A range is kept as one rectangle (decision D6 is met by
+/// containment in the dependency graph, not by listing every cell), and a
+/// single reference that lies inside one of the formula's rectangles, such
+/// as a range's own corners, is dropped as already covered.
 fn extract_cell_refs(
     expr: &Expr,
+    own_name: &str,
     named_range_mapping: Option<&HashMap<String, CellAddr>>,
 ) -> References {
     let mut cells = HashSet::new();
     let mut ranges: Vec<CellRange> = Vec::new();
-    expr.walk(&mut |node| match node {
-        Expr::CellRef { col, row } => {
-            cells.insert(CellAddr::new(col.clone(), *row));
-        }
-        Expr::NamedRef { name } => {
-            if let Some(addr) = named_range_mapping.and_then(|mapping| mapping.get(name)) {
-                cells.insert(addr.clone());
+    let local = |sheet: Option<&str>| sheet.is_none_or(|sheet| sheet_names_match(sheet, own_name));
+    for reference in references(expr) {
+        match reference {
+            Reference::Cell { sheet, addr } if local(sheet) => {
+                cells.insert(addr);
             }
-        }
-        Expr::Range { start, end } => {
-            if let (Expr::CellRef { col: c1, row: r1 }, Expr::CellRef { col: c2, row: r2 }) =
-                (start.as_ref(), end.as_ref())
-            {
-                let corners = (
-                    CellAddr::new(c1.clone(), *r1),
-                    CellAddr::new(c2.clone(), *r2),
-                );
-                if let Ok(range) = CellRange::new(&corners.0, &corners.1) {
-                    if !ranges.contains(&range) {
-                        ranges.push(range);
-                    }
+            Reference::Range { sheet, range } if local(sheet) => {
+                if !ranges.contains(&range) {
+                    ranges.push(range);
                 }
             }
+            Reference::Name(name) => {
+                if let Some(addr) = named_range_mapping.and_then(|mapping| mapping.get(name)) {
+                    cells.insert(addr.clone());
+                }
+            }
+            _ => {}
         }
-        _ => {}
-    });
+    }
     cells.retain(|cell| {
         !cell
             .position()
@@ -876,24 +897,47 @@ fn cell_content(cell: &Cell) -> CellContent {
     }
 }
 
+impl SheetContext<'_> {
+    /// A sheet on its own knows one sheet name: its own.
+    fn own(&self, sheet: &str) -> Result<(), EvalError> {
+        if sheet_names_match(sheet, self.sheet.name()) {
+            Ok(())
+        } else {
+            Err(EvalError::CellNotFound(format!(
+                "there is no sheet named '{}'",
+                sheet
+            )))
+        }
+    }
+}
+
 impl EvalContext for SheetContext<'_> {
     fn cell(&self, addr: &CellAddr) -> Result<CellContent, EvalError> {
-        Ok(self
-            .sheet
-            .get(addr)
-            .map_or(CellContent::Missing, cell_content))
+        Ok(self.sheet.content(addr))
     }
 
     /// Only the stored cells inside the rectangle, found through the
     /// sheet's ordered index: the cost follows the cells returned, not the
     /// rectangle's area.
     fn range(&self, range: &CellRange) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
-        self.sheet
-            .cells
-            .in_rect(range)
-            .into_iter()
-            .map(|(addr, cell)| Ok((addr.clone(), cell_content(cell))))
-            .collect()
+        Ok(self.sheet.contents_in(range))
+    }
+
+    /// A sheet evaluated on its own answers references qualified with its
+    /// own name; any other sheet is `#REF!` (the workbook's context answers
+    /// those).
+    fn sheet_cell(&self, sheet: &str, addr: &CellAddr) -> Result<CellContent, EvalError> {
+        self.own(sheet)?;
+        self.cell(addr)
+    }
+
+    fn sheet_range(
+        &self,
+        sheet: &str,
+        range: &CellRange,
+    ) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        self.own(sheet)?;
+        self.range(range)
     }
 
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {
