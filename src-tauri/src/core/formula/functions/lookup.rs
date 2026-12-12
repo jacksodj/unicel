@@ -634,6 +634,10 @@ fn reference(expr: &Expr) -> Result<Option<Rect>, EvalError> {
                 height: start_row.abs_diff(end_row) + 1,
             }))
         }
+        // The shape of `Sheet2!A1:B3` is that of `A1:B3`.
+        Expr::SheetRef {
+            reference: inner, ..
+        } => reference(inner),
         _ => Ok(None),
     }
 }

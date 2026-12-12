@@ -718,3 +718,27 @@ fn mcp_writes_recalculate_other_sheets_and_refuse_cycles_through_them() {
     assert_eq!(number(&wb, 1, "A1"), 4.0);
     assert_eq!(number(&wb, 2, "A1"), 13.0);
 }
+
+/// Functions that read a reference's shape or lend a cell's unit work on a
+/// qualified reference as on a local one.
+#[test]
+fn shape_functions_and_convert_take_qualified_references() {
+    let mut wb = Workbook::new("shapes");
+    wb.add_sheet_with_name("Data").unwrap();
+    put(&mut wb, 1, "B2", "3 ft");
+    put(&mut wb, 1, "C4", "km");
+    put(&mut wb, 0, "A1", "=ROWS(Data!B2:D5)");
+    put(&mut wb, 0, "A2", "=COLUMNS(Data!B2:D5)");
+    put(&mut wb, 0, "A3", "=ROW(Data!B2)");
+    put(&mut wb, 0, "A4", "=COLUMN(Data!C4)");
+    put(&mut wb, 0, "A5", "=CONVERT(1 m, Data!B2)");
+    put(&mut wb, 0, "A6", "=CONVERT(1500 m, Data!C4)");
+    assert_eq!(number(&wb, 0, "A1"), 4.0);
+    assert_eq!(number(&wb, 0, "A2"), 3.0);
+    assert_eq!(number(&wb, 0, "A3"), 2.0);
+    assert_eq!(number(&wb, 0, "A4"), 3.0);
+    assert!(close(number(&wb, 0, "A5"), 1.0 / 0.3048));
+    assert_eq!(unit(&wb, 0, "A5"), "ft");
+    assert!(close(number(&wb, 0, "A6"), 1.5));
+    assert_eq!(unit(&wb, 0, "A6"), "km");
+}
