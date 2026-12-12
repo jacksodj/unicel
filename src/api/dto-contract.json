@@ -1,0 +1,113 @@
+{
+  "enums": {
+    "CellValueData": [
+      "Empty",
+      "Error",
+      "Number",
+      "Text"
+    ],
+    "DisplayPreference": [
+      "AsEntered",
+      "Imperial",
+      "Metric"
+    ],
+    "ErrorKind": [
+      "circular_reference",
+      "export",
+      "file_format",
+      "internal",
+      "invalid_address",
+      "invalid_input",
+      "io",
+      "name_exists",
+      "name_not_found",
+      "no_workbook",
+      "sheet_exists",
+      "sheet_not_found"
+    ],
+    "MetricSystem": [
+      "CGS",
+      "MKS"
+    ],
+    "UnitSystem": [
+      "imperial",
+      "metric"
+    ]
+  },
+  "structs": {
+    "CellData": [
+      "display_text",
+      "display_unit",
+      "edit_text",
+      "formula",
+      "storage_unit",
+      "value",
+      "warning"
+    ],
+    "CellValueData.Empty": [
+      "type"
+    ],
+    "CellValueData.Error": [
+      "message",
+      "type"
+    ],
+    "CellValueData.Number": [
+      "type",
+      "value"
+    ],
+    "CellValueData.Text": [
+      "text",
+      "type"
+    ],
+    "CommandError": [
+      "kind",
+      "message"
+    ],
+    "HistoryState": [
+      "can_redo",
+      "can_undo",
+      "redo_label",
+      "undo_label"
+    ],
+    "LoadWarning": [
+      "cell",
+      "message",
+      "sheet"
+    ],
+    "NamedRangeInfo": [
+      "cell_address",
+      "name",
+      "sheet_index"
+    ],
+    "UnitGroup": [
+      "dimension",
+      "units"
+    ],
+    "UnitOption": [
+      "label",
+      "symbol",
+      "system"
+    ],
+    "UnitPreferences": [
+      "currency",
+      "currency_rates",
+      "digital_storage_unit",
+      "imperial_length",
+      "imperial_mass",
+      "imperial_temperature",
+      "imperial_time",
+      "metric_length",
+      "metric_mass",
+      "metric_system",
+      "metric_temperature",
+      "metric_time",
+      "time_rate_unit"
+    ],
+    "WorkbookInfo": [
+      "active_sheet_index",
+      "is_dirty",
+      "name",
+      "sheet_names"
+    ]
+  }
+}

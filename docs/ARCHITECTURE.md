@@ -36,7 +36,8 @@ address  (used by table, formula and formats)
 | --- | --- |
 | `address` | `CellAddr`, `CellRange`, column letter ↔ number conversion. The only place that parses A1 addresses. |
 | `units` | `Unit`, `Dimension`, `UnitLibrary` (units and conversion factors). `units::parser` is the one unit parser: `parse_unit` (strict, for formulas and MCP), `parse_unit_lenient` (cell input; unknown symbols become custom units), `UnitTerms` (the shared tokenizer), `symbol_dimension`. |
-| `units::algebra` | Pure unit algebra: multiply, divide, cancel across scales, raise to a power, compound conversion. |
+| `units::algebra` | Pure unit algebra: multiply, divide, cancel across scales, raise to a power. |
+| `units::convert` | `Converter`: the one place a value is converted between units (simple, compound, temperature, currency with an explicit `RateSource`). Every other layer calls it. |
 | `cell` | `Cell` and `CellValue`: a value, its storage unit, optional display unit, formula text and warning. |
 | `formula::ast`, `formula::parser` | Formula text → `Expr` tree (pest grammar in `formula.pest`). |
 | `formula::value` | `EvalResult` (`value`, `unit`, `warning`) and `EvalError`. |

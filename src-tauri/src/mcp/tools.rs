@@ -8,9 +8,9 @@ use crate::core::{
     address::{number_to_column, CellRange},
     cell::Cell,
     cell_input::parse_cell_entry,
-    conversion,
+    formula::arithmetic::formula_converter,
     table::CellAddr,
-    units::{algebra::convert_compound_unit, parse_unit, Unit, UnitLibrary},
+    units::{parse_unit, Unit, UnitLibrary},
     workbook::Workbook,
 };
 use serde_json::{json, Map, Value};
@@ -839,11 +839,9 @@ fn tidy(value: f64) -> String {
 }
 
 /// Work out how `from` converts to `to`, the way `=CONVERT` does: both are
-/// read with the strict unit parser and must have the same dimension; the
-/// value converts through the display conversion
-/// ([`conversion::convert_value`]: plain symbols, `$`/`€`/`£`, compound
-/// units term by term with the rate periods), then, failing that, through
-/// [`convert_compound_unit`], the compound conversion `CONVERT` uses.
+/// read with the strict unit parser and must have the same dimension, and
+/// the value converts through the unit conversion service with the
+/// formulas' choice of currency rates ([`formula_converter`]).
 fn conversion_rule(from: &str, to: &str, library: &UnitLibrary) -> Result<ConversionRule, String> {
     let from_unit =
         parse_unit(from, library).map_err(|e| format!("Invalid unit '{}': {}", from, e))?;
@@ -865,11 +863,11 @@ fn conversion_rule(from: &str, to: &str, library: &UnitLibrary) -> Result<Conver
             offset: 0.0,
         });
     }
+    let converter = formula_converter(library);
     let convert = |value: f64| {
-        conversion::convert_value(value, from_unit.canonical(), to_unit.canonical(), library)
-            .or_else(|| {
-                convert_compound_unit(value, from_unit.canonical(), to_unit.canonical(), library)
-            })
+        converter
+            .convert_unit(value, &from_unit, &to_unit)
+            .ok()
             .filter(|v| v.is_finite())
     };
     let offset = convert(0.0).ok_or_else(cannot)?;

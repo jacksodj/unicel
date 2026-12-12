@@ -4,7 +4,7 @@
 //! formula evaluator uses them to derive the unit of a result; nothing here
 //! knows about cells or formulas.
 
-use super::{BaseDimension, Dimension, Unit, UnitLibrary};
+use super::{BaseDimension, Converter, Dimension, Unit, UnitLibrary};
 use std::collections::HashMap;
 
 /// Whether the unit is the percentage unit (`%`).
@@ -133,7 +133,7 @@ fn build_unit_from_dimensions_with_originals(
                 return Unit::simple(symbol, base.clone());
             }
             // Fallback to standard symbol
-            let symbol = get_standard_symbol(base);
+            let symbol = standard_symbol(base);
             return Unit::simple(symbol, base.clone());
         }
     }
@@ -154,7 +154,7 @@ fn build_unit_from_dimensions_with_originals(
             if let Some(symbol) = find_original_symbol_for_dimension(base, left_unit, right_unit) {
                 Unit::simple(symbol, base.clone())
             } else {
-                let symbol = get_standard_symbol(base);
+                let symbol = standard_symbol(base);
                 Unit::simple(symbol, base.clone())
             }
         } else {
@@ -295,7 +295,7 @@ fn build_unit_symbol_with_originals(
         .iter()
         .map(|(d, p)| {
             let symbol = find_original_symbol_for_dimension(d, left, right)
-                .unwrap_or_else(|| get_standard_symbol(d));
+                .unwrap_or_else(|| standard_symbol(d));
             (symbol, p)
         })
         .collect();
@@ -320,7 +320,7 @@ fn build_unit_symbol_with_originals(
         .iter()
         .map(|(d, p)| {
             let symbol = find_original_symbol_for_dimension(d, left, right)
-                .unwrap_or_else(|| get_standard_symbol(d));
+                .unwrap_or_else(|| standard_symbol(d));
             (symbol, p)
         })
         .collect();
@@ -455,11 +455,15 @@ fn parse_unit_part(part: &str, map: &mut HashMap<String, i32>) {
 /// 1. Cancel exact symbol matches (e.g., GB/GB → 1)
 /// 2. Convert and cancel compatible units (e.g., TB/GB → apply ratio 1024/1)
 /// 3. Apply exponents to conversion ratios (e.g., ft^2/m^2 → (ft→m)^2)
+///
+/// The factor between two symbols comes from the conversion service
+/// ([`Converter::ratio`]), exact where the library's path is exact.
 pub fn cancel_and_convert_units(
     mut numerator: HashMap<String, i32>,
     mut denominator: HashMap<String, i32>,
-    library: &UnitLibrary,
+    converter: &Converter,
 ) -> (HashMap<String, i32>, HashMap<String, i32>, f64) {
+    let library = converter.library();
     let mut conversion_factor = 1.0;
 
     // Step 1: Cancel exact symbol matches
@@ -502,19 +506,9 @@ pub fn cancel_and_convert_units(
 
             // Check if units are compatible (can be converted)
             if library.can_convert(num_symbol, den_symbol) && num_symbol != den_symbol {
-                // Get conversion ratio: exact when the library has a rational
-                // path, otherwise the floating-point factor. A conversion with
-                // an offset (temperature) is not a ratio, so it never cancels.
-                let ratio = library
-                    .get_conversion_ratio(num_symbol, den_symbol)
-                    .map(|(n, d)| (n as f64, d as f64))
-                    .or_else(|| {
-                        (library.convert(0.0, num_symbol, den_symbol) == Some(0.0))
-                            .then(|| library.convert(1.0, num_symbol, den_symbol))
-                            .flatten()
-                            .map(|factor| (factor, 1.0))
-                    });
-                if let Some((ratio_num, ratio_den)) = ratio {
+                // A conversion with an offset (temperature) is not a ratio,
+                // so it never cancels.
+                if let Some(ratio) = converter.ratio(num_symbol, den_symbol) {
                     let num_power = *numerator.get(num_symbol).unwrap();
                     let den_power = *denominator.get(den_symbol).unwrap();
 
@@ -523,8 +517,7 @@ pub fn cancel_and_convert_units(
 
                     if cancel_power > 0 {
                         // Apply the conversion ratio raised to cancel_power
-                        conversion_factor *=
-                            ratio_num.powi(cancel_power) / ratio_den.powi(cancel_power);
+                        conversion_factor *= ratio.powi(cancel_power);
 
                         // Update powers
                         let new_num_power = num_power - cancel_power;
@@ -737,7 +730,7 @@ pub fn build_unit_from_dimensions(
         let (base, power) = numerator.iter().next().unwrap();
         if *power == 1 {
             // Get the standard symbol for this dimension
-            let symbol = get_standard_symbol(base);
+            let symbol = standard_symbol(base);
             return Unit::simple(symbol, base.clone());
         }
     }
@@ -755,7 +748,7 @@ pub fn build_unit_from_dimensions(
         // Simple unit (possibly with power)
         let (base, power) = &num_vec[0];
         if *power == 1 {
-            let symbol = get_standard_symbol(base);
+            let symbol = standard_symbol(base);
             Unit::simple(symbol, base.clone())
         } else {
             Unit::compound(symbol, num_vec, vec![])
@@ -775,7 +768,7 @@ fn build_unit_symbol(
     // Build numerator
     let mut num_symbols: Vec<_> = numerator
         .iter()
-        .map(|(d, p)| (get_standard_symbol(d), p))
+        .map(|(d, p)| (standard_symbol(d), p))
         .collect();
     num_symbols.sort();
 
@@ -796,7 +789,7 @@ fn build_unit_symbol(
     // Build denominator
     let mut den_symbols: Vec<_> = denominator
         .iter()
-        .map(|(d, p)| (get_standard_symbol(d), p))
+        .map(|(d, p)| (standard_symbol(d), p))
         .collect();
     den_symbols.sort();
 
@@ -821,8 +814,9 @@ fn build_unit_symbol(
     }
 }
 
-// Get standard symbol for a base dimension
-fn get_standard_symbol(base: &BaseDimension) -> String {
+/// The standard unit of a base dimension (`m`, `kg`, `s`, `USD`, `C`, `B`;
+/// a custom dimension is its own name).
+pub(crate) fn standard_symbol(base: &BaseDimension) -> String {
     match base {
         BaseDimension::Length => "m".to_string(),
         BaseDimension::Mass => "kg".to_string(),
@@ -832,116 +826,4 @@ fn get_standard_symbol(base: &BaseDimension) -> String {
         BaseDimension::DigitalStorage => "B".to_string(),
         BaseDimension::Custom(name) => name.clone(),
     }
-}
-
-/// Convert a value between any two units with the same dimension, symbol by
-/// symbol: each symbol is expressed in the standard unit of its dimension
-/// (`m`, `kg`, `s`, ...), so `B*cm` converts to `B*m` and `ft*m` to `m^2`.
-///
-/// Returns `None` when the dimensions differ, a symbol is not a simple
-/// library unit, or a conversion has an offset (temperature).
-pub fn convert_by_symbols(
-    value: f64,
-    from: &Unit,
-    to: &Unit,
-    library: &UnitLibrary,
-) -> Option<f64> {
-    if !from.is_compatible(to) {
-        return None;
-    }
-    let factor = |unit: &Unit| -> Option<f64> {
-        let (numerator, denominator) = extract_unit_symbols(unit);
-        let mut factor = 1.0;
-        for (symbols, sign) in [(numerator, 1), (denominator, -1)] {
-            for (symbol, power) in symbols {
-                let base = library.get(&symbol)?.dimension().as_simple()?;
-                let standard = get_standard_symbol(base);
-                if library.convert(0.0, &symbol, &standard)? != 0.0 {
-                    return None;
-                }
-                factor *= library.convert(1.0, &symbol, &standard)?.powi(sign * power);
-            }
-        }
-        Some(factor)
-    };
-    Some(value * factor(from)? / factor(to)?)
-}
-
-/// Convert a value between two compound units that share a shape
-/// (for example `$/quarter` to `$/year`, or `ft^2` to `m^2`).
-///
-/// Returns `None` when the units are not both `a/b` or both `a^n` forms the
-/// library can convert part by part.
-pub fn convert_compound_unit(
-    value: f64,
-    from_unit: &str,
-    to_unit: &str,
-    library: &UnitLibrary,
-) -> Option<f64> {
-    // Handle division (e.g., $/quarter -> $/year)
-    if let (Some(from_pos), Some(to_pos)) = (from_unit.find('/'), to_unit.find('/')) {
-        let from_left = &from_unit[..from_pos];
-        let from_right = &from_unit[from_pos + 1..];
-        let to_left = &to_unit[..to_pos];
-        let to_right = &to_unit[to_pos + 1..];
-
-        // Convert numerator (e.g., $ -> $, both are Currency)
-        let factor_left = if from_left == to_left {
-            1.0
-        } else {
-            library.convert(1.0, from_left, to_left)?
-        };
-
-        // Convert denominator (e.g., quarter -> year)
-        let factor_right = library.convert(1.0, from_right, to_right)?;
-
-        // For division, divide the factors
-        // Example: $/quarter -> $/year
-        // factor_left = 1.0 ($ -> $)
-        // factor_right = 0.25 (quarter -> year, since 1 quarter = 0.25 years)
-        // combined_factor = 1.0 / 0.25 = 4.0... wait, that's wrong
-        //
-        // Actually, let me think about this:
-        // 30000 $/quarter means $30000 per quarter
-        // To convert to $/year: how many $ per year?
-        // If you earn $30000 per quarter, you earn $30000 * 4 per year = $120000/year
-        //
-        // So the conversion is: value * (quarters per year) = value * 4
-        // But factor_right is quarter->year = 0.25 (1 quarter = 0.25 years)
-        // So we need: value / factor_right = value / 0.25 = value * 4
-        //
-        // Let me reconsider:
-        // $/quarter -> $/year means ($ / quarter) -> ($ / year)
-        // = $ * (1 / quarter) -> $ * (1 / year)
-        // = $ * (year / quarter)
-        // year/quarter = 1/0.25 = 4
-        //
-        // So: numerator_factor / denominator_factor
-        let combined_factor = factor_left / factor_right;
-        return Some(value * combined_factor);
-    }
-
-    // Handle power notation (e.g., ft^2 -> m^2)
-    if let (Some(from_pos), Some(to_pos)) = (from_unit.find('^'), to_unit.find('^')) {
-        let from_base = &from_unit[..from_pos];
-        let from_power_str = &from_unit[from_pos + 1..];
-        let to_base = &to_unit[..to_pos];
-        let to_power_str = &to_unit[to_pos + 1..];
-
-        // Parse the power
-        if let (Ok(from_power), Ok(to_power)) =
-            (from_power_str.parse::<i32>(), to_power_str.parse::<i32>())
-        {
-            if from_power == to_power {
-                // Get conversion factor for base unit
-                if let Some(base_factor) = library.convert(1.0, from_base, to_base) {
-                    // Raise to the power
-                    let combined_factor = base_factor.powi(from_power);
-                    return Some(value * combined_factor);
-                }
-            }
-        }
-    }
-
-    None
 }

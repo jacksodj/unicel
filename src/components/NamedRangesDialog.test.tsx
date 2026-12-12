@@ -111,3 +111,33 @@ describe('NamedRangesDialog', () => {
     expect(address).not.toHaveAttribute('aria-invalid');
   });
 });
+
+describe('NamedRangesDialog with an empty field', () => {
+  it('sends it to the backend and shows its error under that field', async () => {
+    createError = { kind: 'invalid_address', message: 'Invalid cell reference: ' };
+    const { name, address, create } = await renderDialog();
+    await userEvent.type(name, 'price');
+    await userEvent.click(create);
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('create_named_range', {
+        name: 'price',
+        sheetIndex: 2,
+        cellAddress: '',
+      })
+    );
+    expect(await screen.findByText('Invalid cell reference:')).toBeInTheDocument();
+    expect(address).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByText('Please enter both name and cell address')).not.toBeInTheDocument();
+  });
+
+  it('shows the backend error for an empty name under the name field', async () => {
+    createError = { kind: 'invalid_input', message: 'Invalid name: ' };
+    const { name, address, create } = await renderDialog();
+    await userEvent.type(address, 'A1');
+    await userEvent.click(create);
+
+    expect(await screen.findByText('Invalid name:')).toBeInTheDocument();
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+  });
+});

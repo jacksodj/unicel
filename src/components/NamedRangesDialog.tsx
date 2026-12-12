@@ -62,13 +62,8 @@ export default function NamedRangesDialog({
   }, [isOpen, loadNamedRanges]);
 
   const handleCreate = async () => {
-    if (!newName.trim() || !newAddress.trim()) {
-      setError('Please enter both name and cell address');
-      return;
-    }
-
-    // The backend checks the name and the address; its error says which
-    // one is wrong and why.
+    // The backend checks the name and the address, empty ones included;
+    // its error says which one is wrong and is shown under that field.
     try {
       setCreating(true);
       setError(null);

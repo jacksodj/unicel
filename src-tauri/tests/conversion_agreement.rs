@@ -1,11 +1,18 @@
 //! Display conversion (`core::conversion`) and formula arithmetic
-//! (`Arithmetic`, behind `+` and `CONVERT`) are separate code paths. They
-//! must give the same number for the same pair of units, or a cell would
-//! show one value and a formula over it would compute with another.
+//! (`Arithmetic`, behind `+` and `CONVERT`) must give the same number for
+//! the same pair of units, or a cell would show one value and a formula
+//! over it would compute with another.
+//!
+//! Both now convert through one service (`core::units::Converter`, tested
+//! directly in `conversion_service.rs`); these tests guard that every caller
+//! is wired to it: display (with the workbook's default rates), `+`,
+//! `CONVERT` and a cell's displayed value all agree.
 
-use unicel_lib::core::conversion::convert_value;
-use unicel_lib::core::formula::{Arithmetic, EvalResult};
+use unicel_lib::core::conversion::{convert_value, convert_value_for_display, display_value};
+use unicel_lib::core::formula::{parse_formula, Arithmetic, EvalResult, Evaluator};
+use unicel_lib::core::settings::UnitPreferences;
 use unicel_lib::core::units::{parse_unit, UnitLibrary};
+use unicel_lib::core::workbook::DisplayPreference;
 
 /// Pairs of units of one dimension, simple and compound, including the
 /// rate periods (`/month`, `/quarter`, `/year`) both paths treat specially.
@@ -97,4 +104,90 @@ fn every_two_way_conversion_is_an_exact_inverse() {
         }
     }
     assert!(drifting.is_empty(), "{}", drifting.join("\n"));
+}
+
+/// Every caller's wiring gives the same number: display at the workbook's
+/// default rates, `+` (which aligns the right operand to the left's unit)
+/// and `CONVERT`.
+#[test]
+fn display_addition_and_convert_agree() {
+    let library = UnitLibrary::new();
+    let preferences = UnitPreferences::default();
+    let arithmetic = Arithmetic::new(&library);
+    let evaluator = Evaluator::new(&library);
+    let mut disagreements = Vec::new();
+
+    for (from, to) in PAIRS {
+        for (from, to) in [(*from, *to), (*to, *from)] {
+            let from_unit = parse_unit(from, &library).unwrap();
+            let to_unit = parse_unit(to, &library).unwrap();
+            let displayed = convert_value_for_display(2.5, from, to, &preferences, &library);
+            // 0 in `to` plus 2.5 in `from` is 2.5 `from` expressed in `to`.
+            let added = arithmetic
+                .add(
+                    &EvalResult::new(0.0, to_unit.clone()),
+                    &EvalResult::new(2.5, from_unit.clone()),
+                )
+                .ok()
+                .filter(|sum| sum.unit == to_unit && sum.warning.is_none())
+                .and_then(|sum| sum.as_number());
+            // A unit literal cannot start with `1/` (`2.51/ft^2` reads as
+            // 2.51 per square foot), so those pairs are checked without it.
+            let converted = if from.starts_with("1/") || to.starts_with("1/") {
+                added
+            } else {
+                parse_formula(&format!("=CONVERT(2.5{from}, 1{to})"))
+                    .ok()
+                    .and_then(|expr| evaluator.eval(&expr).ok())
+                    .and_then(|result| result.as_number())
+            };
+            match (displayed, added, converted) {
+                (Some(d), Some(a), Some(c)) if close(d, a) && close(a, c) => {}
+                other => disagreements.push(format!("{from} -> {to}: {other:?}")),
+            }
+        }
+    }
+
+    assert!(
+        disagreements.is_empty(),
+        "display, + and CONVERT differ:\n{}",
+        disagreements.join("\n")
+    );
+}
+
+/// What a cell shows under Metric and Imperial is what a formula computes
+/// when it converts the stored value to the shown unit.
+#[test]
+fn a_cells_displayed_value_is_the_formula_conversion() {
+    let library = UnitLibrary::new();
+    let preferences = UnitPreferences::default();
+    let arithmetic = Arithmetic::new(&library);
+    let mut disagreements = Vec::new();
+
+    let storage_units = PAIRS.iter().flat_map(|(a, b)| [*a, *b]);
+    for storage in storage_units {
+        for mode in [DisplayPreference::Metric, DisplayPreference::Imperial] {
+            let Some(shown) = display_value(1234.5, storage, mode, &preferences, &library) else {
+                continue;
+            };
+            let computed = parse_unit(&shown.unit, &library).ok().and_then(|unit| {
+                arithmetic
+                    .align(
+                        &EvalResult::new(1234.5, parse_unit(storage, &library).unwrap()),
+                        &unit,
+                        "test",
+                    )
+                    .ok()
+            });
+            match computed {
+                Some(c) if close(shown.value, c) => {}
+                other => disagreements.push(format!(
+                    "{storage} shown as {} {} ({mode:?}), computed {other:?}",
+                    shown.value, shown.unit
+                )),
+            }
+        }
+    }
+
+    assert!(disagreements.is_empty(), "{}", disagreements.join("\n"));
 }
