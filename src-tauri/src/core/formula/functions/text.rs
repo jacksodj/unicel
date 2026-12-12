@@ -8,7 +8,7 @@
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
 use crate::core::formula::context::{CellContent, Grid};
-use crate::core::formula::value::{EvalError, EvalResult};
+use crate::core::formula::value::{boolean_text, EvalError, EvalResult};
 use crate::core::units::{parse_unit, BaseDimension, Unit};
 
 /// Longest text a function may build, as in Excel.
@@ -199,7 +199,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(2),
             "EXACT(text1, text2)",
             "True when two texts are identical, including case.",
-            "Dimensionless (1 for true, 0 for false). Numbers are compared as displayed, unit included.",
+            "A boolean (TRUE or FALSE), with no unit. Numbers are compared as displayed, unit included; TRUE and FALSE as the texts TRUE and FALSE.",
         ),
         |scope, args| {
             Ok(EvalResult::boolean(
@@ -845,6 +845,10 @@ fn text(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
         return format_number(0.0, &format).map(EvalResult::text);
     }
     let value = scope.eval(&args[0])?;
+    if let Some(b) = value.as_bool() {
+        // Excel writes a logical value as TRUE or FALSE whatever the format.
+        return Ok(EvalResult::text(boolean_text(b).to_string()));
+    }
     match value.as_number() {
         // Excel returns text unchanged whatever the format.
         None => Ok(value),

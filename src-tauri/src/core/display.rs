@@ -7,8 +7,8 @@
 //!
 //! # Display text ([`display_text`])
 //!
-//! - Empty cells show nothing, text shows as is, an error as
-//!   `#ERROR: <message>`.
+//! - Empty cells show nothing, text shows as is, a boolean as `TRUE` or
+//!   `FALSE`, an error as `#ERROR: <message>`.
 //! - A number in `%` (stored as a fraction) shows times 100 with two
 //!   decimals: `0.15` reads `15.00%`.
 //! - A number in a currency ([`is_currency_unit`]) shows with thousands
@@ -16,19 +16,28 @@
 //!   shortest decimal form: `1,234.50 USD`.
 //! - Any other number shows as JavaScript writes it
 //!   ([`script_number_text`]), followed by a space and the unit, if any.
+//! - A number with a date or time format ([`NumberFormat`]) shows as ISO
+//!   text: `2024-01-31`, `2024-01-31 14:30:00`, `14:30:00`. Serials follow
+//!   Excel's 1900 calendar (serial 60 is `1900-02-29`, D26). A serial the
+//!   format cannot show (negative, beyond 9999-12-31) shows as a number,
+//!   and so does a value in a unit other than a day-based duration.
 //!
 //! # Edit text ([`edit_text`])
 //!
-//! The formula for a formula cell; otherwise the stored value with its
+//! The formula for a formula cell; a date or time as the same ISO text the
+//! grid shows (which reads back as the same date); otherwise the stored
+//! value with its
 //! storage unit (`100 m`, never the display unit), a percentage as `7%`
-//! (times 100, to 15 significant digits), text as is, and nothing for an
+//! (times 100, to 15 significant digits), text as is, a boolean as `TRUE`
+//! or `FALSE` (which reads back as the same boolean), and nothing for an
 //! empty cell or an error.
 
-use crate::core::cell::{Cell, CellValue};
+use crate::core::cell::{boolean_text, Cell, CellValue, NumberFormat};
 use crate::core::conversion::format_unit;
 use crate::core::formula::value::display_number;
 use crate::core::settings::UnitPreferences;
 use crate::core::units::{symbol_dimension, BaseDimension, Converter, UnitLibrary};
+use crate::core::value_format::{format_serial, serial_in_days};
 use serde::Serialize;
 
 /// Currency signs that display conversion reads as currencies
@@ -49,17 +58,46 @@ pub fn is_currency_unit(
         || preferences.is_some_and(|p| p.currency_rates.contains_key(unit))
 }
 
+/// A number shown as a date or a time: the ISO text of its serial, when
+/// `format` is a date or time format, the number is a plain serial or a
+/// day-based duration (converted to days), and the serial can be shown;
+/// `None` otherwise (the number is shown as a number).
+pub fn date_text(
+    value: f64,
+    unit: &str,
+    format: NumberFormat,
+    library: &UnitLibrary,
+) -> Option<String> {
+    if format.is_general() {
+        return None;
+    }
+    let unit = if unit.is_empty() || unit == "1" {
+        crate::core::units::Unit::dimensionless()
+    } else {
+        crate::core::units::parse_unit(unit, library).ok()?
+    };
+    format_serial(serial_in_days(value, &unit, library)?, format)
+}
+
 /// What the grid shows for a value in `unit` (internal notation such as
-/// `m^2`; it is shown formatted, `m²`). See the module documentation.
+/// `m^2`; it is shown formatted, `m²`), under its number `format`. See the
+/// module documentation.
 pub fn display_text(
     value: &CellValue,
     unit: &str,
+    format: NumberFormat,
     library: &UnitLibrary,
     preferences: Option<&UnitPreferences>,
 ) -> String {
+    if let CellValue::Number(n) = value {
+        if let Some(date) = date_text(*n, unit, format, library) {
+            return date;
+        }
+    }
     match value {
         CellValue::Empty => String::new(),
         CellValue::Text(text) => text.clone(),
+        CellValue::Boolean(b) => boolean_text(*b).to_string(),
         CellValue::Error(message) => format!("#ERROR: {}", message),
         CellValue::Number(n) => {
             if unit == "%" {
@@ -80,8 +118,15 @@ pub fn edit_text(cell: &Cell) -> String {
     if let Some(formula) = cell.formula().filter(|f| !f.is_empty()) {
         return formula.to_string();
     }
+    // A date reads back as the same date, in the same format.
+    if let (CellValue::Number(n), true) = (cell.value(), cell.storage_unit().is_dimensionless()) {
+        if let Some(date) = format_serial(*n, cell.format()) {
+            return date;
+        }
+    }
     match cell.value() {
         CellValue::Text(text) => text.clone(),
+        CellValue::Boolean(b) => boolean_text(*b).to_string(),
         CellValue::Number(n) => {
             let unit = cell.storage_unit().canonical();
             if unit == "%" {
@@ -445,7 +490,13 @@ mod tests {
 
     /// What the grid shows for a number in a unit (no workbook rates).
     fn shown(value: f64, unit: &str) -> String {
-        display_text(&CellValue::Number(value), unit, &library(), None)
+        display_text(
+            &CellValue::Number(value),
+            unit,
+            NumberFormat::General,
+            &library(),
+            None,
+        )
     }
 
     fn number_cell(value: f64, unit: &str) -> Cell {
@@ -464,20 +515,32 @@ mod tests {
 
     #[test]
     fn shows_empty_cells_as_nothing() {
-        assert_eq!(display_text(&CellValue::Empty, "", &library(), None), "");
+        assert_eq!(
+            display_text(
+                &CellValue::Empty,
+                "",
+                NumberFormat::General,
+                &library(),
+                None
+            ),
+            ""
+        );
     }
 
     #[test]
     fn shows_text_as_is() {
         let text = CellValue::Text("Revenue".to_string());
-        assert_eq!(display_text(&text, "", &library(), None), "Revenue");
+        assert_eq!(
+            display_text(&text, "", NumberFormat::General, &library(), None),
+            "Revenue"
+        );
     }
 
     #[test]
     fn prefixes_errors_with_error() {
         let error = CellValue::Error("Division by zero".to_string());
         assert_eq!(
-            display_text(&error, "", &library(), None),
+            display_text(&error, "", NumberFormat::General, &library(), None),
             "#ERROR: Division by zero"
         );
     }
@@ -518,6 +581,7 @@ mod tests {
             display_text(
                 &CellValue::Number(1000.0),
                 "JPY",
+                NumberFormat::General,
                 &library(),
                 Some(&preferences)
             ),

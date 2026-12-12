@@ -1,17 +1,26 @@
 //! Conditionals, boolean logic and comparison functions.
 //!
-//! Booleans are the dimensionless numbers 1 (true) and 0 (false); any
-//! non-zero number counts as true.
+//! Tests and comparisons return booleans (`TRUE`, `FALSE`), which have no
+//! unit. A condition may be a boolean or a number, as in Excel: any
+//! non-zero number counts as true; text is an error.
+//!
+//! `AND`, `OR` and `XOR` read ranges as Excel does: the booleans and
+//! numbers in a range (or a referenced cell) count, its text and blank
+//! cells are skipped, and a call that finds no value at all is an error.
 
 use super::information::is_not_available;
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
+use crate::core::formula::context::CellContent;
 use crate::core::formula::value::{EvalError, EvalResult};
 use std::cmp::Ordering;
 
-const BOOLEAN: &str = "Dimensionless (1 for true, 0 for false).";
+const BOOLEAN: &str =
+    "A boolean (TRUE or FALSE), with no unit. Conditions are booleans or numbers \
+     (non-zero is true); in a range, booleans and numbers count and text and blanks are skipped.";
 const COMPARES: &str =
-    "Dimensionless (1 or 0). Operands must share a dimension; the right is converted to the left's unit.";
+    "A boolean (TRUE or FALSE), with no unit. Numbers must share a dimension; the right \
+     is converted to the left's unit. A boolean is greater than any number or text, as in Excel.";
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
     let spec = |name, arity, signature, summary, units, excel| FunctionSpec {
@@ -31,7 +40,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Between(2, 3),
             "IF(condition, value_if_true, [value_if_false])",
             "Returns one of two values depending on a condition; only the chosen branch is \
-             evaluated. Without value_if_false, a false condition returns 0.",
+             evaluated. Without value_if_false, a false condition returns FALSE.",
             "Unit of whichever branch is returned.",
             ExcelExport::Native,
         ),
@@ -100,7 +109,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(0),
             "TRUE()",
             "The logical value true.",
-            "Dimensionless (1).",
+            "A boolean, with no unit.",
             ExcelExport::Native,
         ),
         |_, _| Ok(EvalResult::boolean(true)),
@@ -111,7 +120,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(0),
             "FALSE()",
             "The logical value false.",
-            "Dimensionless (0).",
+            "A boolean, with no unit.",
             ExcelExport::Native,
         ),
         |_, _| Ok(EvalResult::boolean(false)),
@@ -273,11 +282,41 @@ fn switch(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError>
 }
 
 fn xor(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let mut result = false;
-    for value in scope.values(args)? {
-        result ^= value.is_truthy("XOR")?;
+    let conditions = conditions(scope, args)?;
+    Ok(EvalResult::boolean(
+        conditions.into_iter().filter(|&c| c).count() % 2 == 1,
+    ))
+}
+
+/// The conditions `AND`, `OR` and `XOR` test, as Excel reads them: a value
+/// given directly is a condition (a boolean, or a number that is true when
+/// not zero; text is an error); a range or a cell reference contributes its
+/// booleans and numbers and skips its text and blank cells. A cell in
+/// error fails the call. No condition at all is an error, as in Excel.
+fn conditions(scope: &CallScope<'_>, args: &[Expr]) -> Result<Vec<bool>, EvalError> {
+    let mut conditions = Vec::new();
+    for arg in args {
+        if !scope.is_reference(arg) {
+            conditions.push(scope.eval(arg)?.is_truthy(scope.name())?);
+            continue;
+        }
+        let grid = scope.grid(arg)?;
+        for (_, content) in grid.entries() {
+            match content {
+                CellContent::Boolean(b) => conditions.push(*b),
+                CellContent::Number(n, _) => conditions.push(*n != 0.0),
+                CellContent::Error(message) => return Err(EvalError::from_cell_error(message)),
+                CellContent::Text(_) | CellContent::Empty | CellContent::Missing => {}
+            }
+        }
     }
-    Ok(EvalResult::boolean(result))
+    if conditions.is_empty() {
+        return Err(EvalError::InvalidOperation(format!(
+            "{} found no TRUE/FALSE value or number to test",
+            scope.name()
+        )));
+    }
+    Ok(conditions)
 }
 
 /// `IFERROR` and `IFNA`: the first argument, or the second (evaluated only
@@ -298,21 +337,15 @@ fn if_failed(
 }
 
 fn and(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    for arg in args {
-        if !scope.eval(arg)?.is_truthy("AND")? {
-            return Ok(EvalResult::boolean(false));
-        }
-    }
-    Ok(EvalResult::boolean(true))
+    Ok(EvalResult::boolean(
+        conditions(scope, args)?.into_iter().all(|c| c),
+    ))
 }
 
 fn or(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    for arg in args {
-        if scope.eval(arg)?.is_truthy("OR")? {
-            return Ok(EvalResult::boolean(true));
-        }
-    }
-    Ok(EvalResult::boolean(false))
+    Ok(EvalResult::boolean(
+        conditions(scope, args)?.into_iter().any(|c| c),
+    ))
 }
 
 fn not(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {

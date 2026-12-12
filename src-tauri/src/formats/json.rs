@@ -1,6 +1,6 @@
 // JSON serialization for workbook files (.usheet format)
 
-use crate::core::cell::{Cell, CellValue};
+use crate::core::cell::{Cell, CellValue, NumberFormat};
 use crate::core::settings::UnitPreferences;
 use crate::core::table::{CellAddr, Sheet};
 use crate::core::units::{parse_unit_lenient, Unit, UnitLibrary};
@@ -30,12 +30,18 @@ pub enum SerializationError {
 }
 
 /// File format version written by this build (`major.minor`).
-const FORMAT_VERSION: &str = "1.0";
+///
+/// - 1.0: the original format.
+/// - 1.1: a cell value may be a boolean (`{"type": "Boolean", "value":
+///   true}`), and a cell may carry a number `format` (`"date"`,
+///   `"datetime"`, `"time"`; absent means General). Everything 1.0 wrote
+///   reads the same.
+const FORMAT_VERSION: &str = "1.1";
 /// Files with this major version can be read; a different major cannot.
 const FORMAT_MAJOR: u32 = 1;
 /// The newest minor version this build knows. A file with a newer minor
 /// still loads, with a [`LoadWarning`]: it may hold data this build ignores.
-const FORMAT_MINOR: u32 = 0;
+const FORMAT_MINOR: u32 = 1;
 
 /// Something in a file that could not be loaded as written.
 ///
@@ -217,15 +223,30 @@ pub struct CellData {
 
     /// Warning message (if any)
     warning: Option<String>,
+
+    /// How the number is shown (format 1.1): `date`, `datetime` or `time`.
+    /// Absent for General, so files without dates are written as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CellValueData {
     Empty,
-    Number { value: f64 },
-    Text { text: String },
-    Error { message: String },
+    Number {
+        value: f64,
+    },
+    Text {
+        text: String,
+    },
+    Error {
+        message: String,
+    },
+    /// `TRUE` or `FALSE` (format 1.1).
+    Boolean {
+        value: bool,
+    },
 }
 
 impl WorkbookFile {
@@ -636,6 +657,7 @@ impl CellData {
                 .then(|| cell.display_unit().canonical().to_string()),
             formula: cell.formula().map(|s| s.to_string()),
             warning: cell.warning().map(|s| s.to_string()),
+            format: (!cell.format().is_general()).then(|| cell.format().name().to_string()),
         }
     }
 
@@ -647,6 +669,7 @@ impl CellData {
             CellValueData::Empty => Cell::empty(),
             CellValueData::Number { value } => Cell::new(*value, unit.clone()),
             CellValueData::Text { text } => Cell::with_text(text.clone()),
+            CellValueData::Boolean { value } => Cell::with_boolean(*value),
             CellValueData::Error { message } => {
                 let mut c = Cell::empty();
                 c.set_value(CellValue::Error(message.clone()));
@@ -675,6 +698,12 @@ impl CellData {
             cell.set_warning(Some(warning.clone()));
         }
 
+        // A format this build does not know (from a newer file, which
+        // loads with a warning) shows the number as General.
+        if let Some(format) = self.format.as_deref().and_then(NumberFormat::from_name) {
+            cell.set_format(format);
+        }
+
         Ok(cell)
     }
 }
@@ -686,6 +715,7 @@ impl CellValueData {
             CellValue::Number(n) => Self::Number { value: *n },
             CellValue::Text(t) => Self::Text { text: t.clone() },
             CellValue::Error(e) => Self::Error { message: e.clone() },
+            CellValue::Boolean(b) => Self::Boolean { value: *b },
         }
     }
 }

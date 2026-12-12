@@ -47,7 +47,9 @@ fn target_unit(scope: &CallScope<'_>, target: &Expr) -> Result<Unit, EvalError> 
         // A text cell names the unit; any other cell lends its own.
         CellContent::Text(text) => parse(text.as_str()),
         CellContent::Number(_, unit) => Ok(unit),
-        CellContent::Empty | CellContent::Error(_) => Ok(Unit::dimensionless()),
+        CellContent::Empty | CellContent::Error(_) | CellContent::Boolean(_) => {
+            Ok(Unit::dimensionless())
+        }
     };
     match target {
         Expr::NumberWithUnit { unit, .. } => parse(unit),

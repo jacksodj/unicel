@@ -19,6 +19,8 @@ function toCellValue(data: CellValueData): CellValue {
       return { type: 'text', text: data.text };
     case 'Error':
       return { type: 'error', message: data.message };
+    case 'Boolean':
+      return { type: 'boolean', value: data.value };
   }
 }
 

@@ -130,13 +130,15 @@ fn cell_values() -> Vec<(&'static str, CellValueData)> {
                 message: "e".into(),
             },
         ),
+        ("Boolean", CellValueData::Boolean { value: true }),
     ];
     for (_, value) in &all {
         match value {
             CellValueData::Empty
             | CellValueData::Number { .. }
             | CellValueData::Text { .. }
-            | CellValueData::Error { .. } => {}
+            | CellValueData::Error { .. }
+            | CellValueData::Boolean { .. } => {}
         }
     }
     all

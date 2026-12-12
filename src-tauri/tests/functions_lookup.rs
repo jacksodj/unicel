@@ -265,7 +265,10 @@ fn not_found_can_be_caught_with_ifna() {
         text(&c, "=IFNA(VLOOKUP(7km, A1:C4, 2, FALSE), \"none\")"),
         "none"
     );
-    assert_eq!(number(&c, "=ISNA(MATCH(\"kiwi\", E1:E4, 0))"), 1.0);
+    assert_eq!(
+        value(&c, "=ISNA(MATCH(\"kiwi\", E1:E4, 0))").as_bool(),
+        Some(true)
+    );
 }
 
 // --- HLOOKUP -------------------------------------------------------------

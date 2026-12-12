@@ -59,6 +59,15 @@ fn number(context: &Cells, formula: &str) -> f64 {
         .unwrap_or_else(|| panic!("{} is not a number", formula))
 }
 
+/// A result that must be a boolean, as 1.0 (TRUE) or 0.0 (FALSE).
+fn truth(context: &Cells, formula: &str) -> f64 {
+    match value(context, formula).as_bool() {
+        Some(true) => 1.0,
+        Some(false) => 0.0,
+        None => panic!("{} is not a boolean", formula),
+    }
+}
+
 fn text(context: &Cells, formula: &str) -> String {
     value(context, formula)
         .as_text()
@@ -99,8 +108,8 @@ fn if_takes_two_or_three_arguments() {
     assert_eq!(number(&c, "=IF(1, 10, 20)"), 10.0);
     assert_eq!(number(&c, "=IF(0, 10, 20)"), 20.0);
     assert_eq!(number(&c, "=IF(3>2, 10)"), 10.0);
-    // Excel returns FALSE here; booleans are 1 and 0.
-    assert_eq!(number(&c, "=IF(3<2, 10)"), 0.0);
+    // Excel returns FALSE here, and so does Unicel.
+    assert_eq!(truth(&c, "=IF(3<2, 10)"), 0.0);
     assert!(value(&c, "=IF(3<2, 10m)").unit.is_dimensionless());
     assert!(is_invalid(&c, "=IF(1)"));
     assert!(is_invalid(&c, "=IF(1, 2, 3, 4)"));
@@ -126,7 +135,7 @@ fn if_evaluates_only_the_chosen_branch() {
     let c = none();
     assert_eq!(number(&c, "=IF(1, 2, 1/0)"), 2.0);
     assert_eq!(number(&c, "=IF(0, 1/0, 3)"), 3.0);
-    assert_eq!(number(&c, "=IF(0, 1/0)"), 0.0);
+    assert_eq!(truth(&c, "=IF(0, 1/0)"), 0.0);
     assert!(is_div0(&c, "=IF(1, 1/0, 3)"));
     assert!(is_div0(&c, "=IF(1/0, 1, 2)"));
 }
@@ -224,18 +233,18 @@ fn xor_is_true_for_an_odd_number_of_true_conditions() {
         ("A4", "'note"),
         ("A5", "7"),
     ]);
-    assert_eq!(number(&c, "=XOR(1)"), 1.0);
-    assert_eq!(number(&c, "=XOR(0)"), 0.0);
-    assert_eq!(number(&c, "=XOR(1, 0)"), 1.0);
-    assert_eq!(number(&c, "=XOR(1, 1)"), 0.0);
-    assert_eq!(number(&c, "=XOR(1, 1, 1)"), 1.0);
-    assert_eq!(number(&c, "=XOR(3>2, 2>3)"), 1.0);
+    assert_eq!(truth(&c, "=XOR(1)"), 1.0);
+    assert_eq!(truth(&c, "=XOR(0)"), 0.0);
+    assert_eq!(truth(&c, "=XOR(1, 0)"), 1.0);
+    assert_eq!(truth(&c, "=XOR(1, 1)"), 0.0);
+    assert_eq!(truth(&c, "=XOR(1, 1, 1)"), 1.0);
+    assert_eq!(truth(&c, "=XOR(3>2, 2>3)"), 1.0);
     // Any non-zero number is true, whatever its unit.
-    assert_eq!(number(&c, "=XOR(5m, 0)"), 1.0);
-    assert_eq!(number(&c, "=XOR(1km>500m, 2m>300cm)"), 1.0);
+    assert_eq!(truth(&c, "=XOR(5m, 0)"), 1.0);
+    assert_eq!(truth(&c, "=XOR(1km>500m, 2m>300cm)"), 1.0);
     // Ranges contribute their numeric cells; text cells are skipped.
-    assert_eq!(number(&c, "=XOR(A1:A3)"), 0.0);
-    assert_eq!(number(&c, "=XOR(A1:A5)"), 1.0);
+    assert_eq!(truth(&c, "=XOR(A1:A3)"), 0.0);
+    assert_eq!(truth(&c, "=XOR(A1:A5)"), 1.0);
 }
 
 #[test]
@@ -297,13 +306,13 @@ fn ifna_catches_only_not_available() {
 #[test]
 fn true_and_false_are_functions_and_literals() {
     let c = none();
-    assert_eq!(number(&c, "=TRUE()"), 1.0);
-    assert_eq!(number(&c, "=FALSE()"), 0.0);
+    assert_eq!(truth(&c, "=TRUE()"), 1.0);
+    assert_eq!(truth(&c, "=FALSE()"), 0.0);
     assert!(value(&c, "=TRUE()").unit.is_dimensionless());
     assert_eq!(number(&c, "=IF(TRUE(), 1, 2)"), 1.0);
     assert_eq!(number(&c, "=IF(FALSE(), 1, 2)"), 2.0);
     assert_eq!(number(&c, "=TRUE() + TRUE"), 2.0);
-    assert_eq!(number(&c, "=XOR(TRUE(), FALSE())"), 1.0);
+    assert_eq!(truth(&c, "=XOR(TRUE(), FALSE())"), 1.0);
     assert!(is_invalid(&c, "=TRUE(1)"));
     assert!(is_invalid(&c, "=FALSE(0)"));
 }

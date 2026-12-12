@@ -24,7 +24,7 @@ use crate::core::cell::CellValue;
 use crate::core::formula::ast::quote_sheet_name;
 use crate::core::formula::Category;
 use crate::core::formula::{
-    Arithmetic, EvalError, EvalResult, ExcelExport, Expr, FunctionRegistry,
+    Arithmetic, EvalError, EvalResult, EvalValue, ExcelExport, Expr, FunctionRegistry,
 };
 use crate::core::table::Sheet;
 use crate::core::units::{parse_unit, Unit, UnitLibrary};
@@ -136,10 +136,6 @@ impl BinOp {
         ]
         .into_iter()
         .find(|op| op.symbol() == symbol)
-    }
-
-    fn is_comparison(self) -> bool {
-        self.precedence() == 1
     }
 }
 
@@ -270,7 +266,6 @@ pub struct TranslateContext<'a> {
 pub fn translate(expr: &Expr, ctx: &TranslateContext<'_>) -> Translation {
     match (Translator { ctx }).expr(expr) {
         Ok(x) => {
-            let x = numeric_booleans(x);
             if x.is_printable() {
                 Translation::Formula(x.to_string())
             } else {
@@ -477,8 +472,20 @@ impl Translator<'_, '_> {
     }
 
     /// Comparisons convert the right operand to the left operand's unit.
+    /// A boolean compared with a number or text is refused: Excel and
+    /// Gnumeric put every boolean above every number (`TRUE>5`), while
+    /// LibreOffice compares it as 1 or 0.
     fn comparison(&self, op: BinOp, l: &Expr, r: &Expr) -> Translated {
         let (lx, rx) = (self.expr(l)?, self.expr(r)?);
+        if let (Ok(a), Ok(b)) = (self.eval(l), self.eval(r)) {
+            if a.is_boolean() != b.is_boolean() {
+                return Err(
+                    "a TRUE/FALSE value is compared with a number or text, which spreadsheet \
+                     applications order differently"
+                        .to_string(),
+                );
+            }
+        }
         match (self.eval(l), self.eval(r)) {
             (Ok(a), Ok(b)) if a.is_number() && b.is_number() => {
                 let rx = self.converted(rx, &b.unit, &a.unit)?;
@@ -502,8 +509,15 @@ impl Translator<'_, '_> {
     }
 
     /// An operand joined to text: Unicel writes a number with its unit
-    /// (`5 m`) and a boolean as 1 or 0.
+    /// (`5 m`), text as it is, and a boolean as `TRUE`, which only Excel
+    /// and Gnumeric do too (LibreOffice writes 1).
     fn as_text(&self, x: XExpr, value: &EvalResult) -> Translated {
+        if value.is_boolean() {
+            return Err(
+                "a TRUE/FALSE value is joined to text, which LibreOffice writes as 1 or 0"
+                    .to_string(),
+            );
+        }
         let Some(n) = value.as_number() else {
             return Ok(x);
         };
@@ -512,7 +526,6 @@ impl Translator<'_, '_> {
                 "Excel would write the number {n} differently when joining it to text"
             ));
         }
-        let x = numeric_booleans(x);
         if value.unit.is_dimensionless() {
             Ok(x)
         } else if value.unit.canonical() == "%" {
@@ -596,6 +609,7 @@ impl Translator<'_, '_> {
         if !spec.arity.accepts(args.len()) {
             return Err(format!("{} has the wrong number of arguments", spec.name));
         }
+        self.booleans_are_portable(spec.name, args)?;
         if let Some(portable) = self.portable(spec.name, args) {
             return portable;
         }
@@ -620,11 +634,59 @@ impl Translator<'_, '_> {
         }
     }
 
+    /// Refuse a call that would read a boolean where spreadsheet
+    /// applications disagree about it (D39).
+    ///
+    /// Unicel computes with `TRUE` and `FALSE` as Excel does, but
+    /// LibreOffice stores them as the numbers 1 and 0: there `LEN(TRUE)` is
+    /// 1, `ISNUMBER(TRUE)` is TRUE, `SUM` adds a boolean cell in a range
+    /// and `"x"&TRUE` is `x1`. Gnumeric, for its part, ignores a boolean
+    /// typed directly into `SUM`, `AVERAGE` and the other aggregates,
+    /// which Excel documents as counted. So a boolean may reach only the
+    /// places where all of them agree: the logical functions (`AND`, `OR`,
+    /// `NOT`, `XOR`), the conditions and results of `IF`, `IFS`,
+    /// `IFERROR`, `IFNA`, the results of `SWITCH` and `CHOOSE`, the tests
+    /// `ISBLANK`, `ISERROR`, `ISERR`, `ISNA` and `COUNTA`, which only ask
+    /// whether a value is there, and a function that reads one number
+    /// (`ROUND(TRUE, 0)` is 1 everywhere; dates before March 1900 are
+    /// refused by `portable` as for any number). Arithmetic on a boolean
+    /// (`TRUE+1`) agrees everywhere and is not a function call.
+    fn booleans_are_portable(&self, name: &str, args: &[Expr]) -> Result<(), String> {
+        let category = self
+            .ctx
+            .registry
+            .get(name)
+            .map(|function| function.spec().category);
+        for (index, arg) in args.iter().enumerate() {
+            if boolean_safe(name, category, index, args.len()) || !self.carries_boolean(arg) {
+                continue;
+            }
+            return Err(format!(
+                "{name} is given a TRUE/FALSE value, which spreadsheet applications read \
+                 differently there (LibreOffice reads it as the number 1 or 0)"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether an argument is a boolean, or a range holding one.
+    fn carries_boolean(&self, arg: &Expr) -> bool {
+        match self.range_target(arg) {
+            Some(Ok((sheet, range))) => sheet
+                .cells_in(&range)
+                .into_iter()
+                .any(|(_, cell)| cell.is_boolean()),
+            Some(Err(_)) => false,
+            None => self.eval(arg).is_ok_and(|v| v.is_boolean()),
+        }
+    }
+
     /// Calls whose result depends on which spreadsheet application opens
     /// the file are written in a form every application computes the same
     /// way, or as their value. `None` means the call needs no such care.
     fn portable(&self, name: &str, args: &[Expr]) -> Option<Translated> {
-        let number = |expr: &Expr| self.eval(expr).ok().and_then(|v| v.as_number());
+        // A boolean is the number 1 or 0 to every date function.
+        let number = |expr: &Expr| self.eval(expr).ok().and_then(|v| v.as_numeric());
         match name {
             // Only the newest Excel has XLOOKUP (LibreOffice 24 and Excel
             // 2019 do not); an exact first-to-last lookup is INDEX/MATCH.
@@ -874,26 +936,6 @@ impl Translator<'_, '_> {
             .registry
             .get(unicel_name)
             .map(|function| function.spec().category);
-        // Unicel's TRUE is the number 1. Outside the logical functions
-        // Excel treats a TRUE argument differently (or refuses it where a
-        // range is expected), so such a call is written as its value.
-        let is_logical_value = |arg: &Expr| {
-            matches!(
-                arg,
-                Expr::Boolean(_)
-                    | Expr::GreaterThan(..)
-                    | Expr::LessThan(..)
-                    | Expr::GreaterOrEqual(..)
-                    | Expr::LessOrEqual(..)
-                    | Expr::Equal(..)
-                    | Expr::NotEqual(..)
-            )
-        };
-        if category != Some(Category::Logical) && args.iter().any(is_logical_value) {
-            return Err(format!(
-                "{excel_name} is given a TRUE/FALSE value, which Excel does not read as 1 or 0 here"
-            ));
-        }
         let translated = args
             .iter()
             .map(|a| self.expr(a))
@@ -998,7 +1040,8 @@ impl Translator<'_, '_> {
                 CellValue::Error(_) => {
                     return Err(format!("range contains a cell in error ({addr})"));
                 }
-                CellValue::Text(_) | CellValue::Empty => {}
+                // Skipped by Unicel's aggregates and by Excel's alike.
+                CellValue::Text(_) | CellValue::Boolean(_) | CellValue::Empty => {}
             }
         }
         Ok(unit)
@@ -1123,56 +1166,44 @@ fn excel_text_matches(n: f64) -> bool {
     digits.trim_start_matches('0').trim_end_matches('0').len() <= 15
 }
 
-/// Unicel's booleans are the numbers 1 and 0; Excel's are TRUE and FALSE,
-/// which text joins, `SUM` over ranges and comparisons with numbers treat
-/// differently. Turn every boolean the formula can produce as its value
-/// into a number by multiplying it by 1. (`--x` would do in Excel, but
-/// LibreOffice keeps showing the result as TRUE or FALSE.)
-fn numeric_booleans(x: XExpr) -> XExpr {
-    let to_number = |x: XExpr| XExpr::binary(BinOp::Mul, x, XExpr::Number(1.0));
-    match x {
-        XExpr::Bool(_) => to_number(x),
-        XExpr::Binary(op, ..) if op.is_comparison() => to_number(x),
-        XExpr::Call(name, args) => {
-            let upper = name.to_ascii_uppercase();
-            if is_boolean_function(&upper) {
-                return to_number(XExpr::Call(name, args));
-            }
-            // Arguments that can be the call's result.
-            let result_args: Vec<bool> = (0..args.len())
-                .map(|i| match upper.as_str() {
-                    "IF" => i > 0,
-                    "IFERROR" | "IFNA" => true,
-                    "IFS" => i % 2 == 1,
-                    "SWITCH" => i > 0 && (i % 2 == 0 || i == args.len() - 1),
-                    "CHOOSE" => i > 0,
-                    _ => false,
-                })
-                .collect();
-            let args = args
-                .into_iter()
-                .zip(result_args)
-                .map(|(a, r)| if r { numeric_booleans(a) } else { a })
-                .collect();
-            XExpr::Call(name, args)
-        }
-        other => other,
+/// Whether argument `index` of a call to `name` (with `count` arguments,
+/// in `category`) may be a boolean in an exported formula: every
+/// spreadsheet application reads it there as Excel does. See
+/// `Translator::booleans_are_portable`.
+fn boolean_safe(name: &str, category: Option<Category>, index: usize, count: usize) -> bool {
+    match name {
+        // Tests of truth, and values passed through unread.
+        "AND" | "OR" | "NOT" | "XOR" | "IF" | "IFS" | "IFERROR" | "IFNA" | "TRUE" | "FALSE"
+        | "ISBLANK" | "ISERROR" | "ISERR" | "ISNA" | "COUNTA" => true,
+        // The results, not the value compared or the index.
+        "SWITCH" => index > 0 && (index.is_multiple_of(2) || index == count - 1),
+        "CHOOSE" => index > 0,
+        // Lists of numbers outside the aggregate categories.
+        "PRODUCT" | "SUMSQ" | "SUMPRODUCT" | "GCD" | "LCM" | "NPV" | "IRR" => false,
+        // A single number (ABS, ROUND, PMT, DATE, ...): every application
+        // reads TRUE as 1 there. Lists, text, lookups and type tests are
+        // where they part.
+        _ => !matches!(
+            category,
+            Some(
+                Category::Aggregate
+                    | Category::Statistical
+                    | Category::Text
+                    | Category::Lookup
+                    | Category::Information
+            )
+        ),
     }
 }
 
-fn is_boolean_function(upper: &str) -> bool {
-    matches!(
-        upper,
-        "AND" | "OR" | "NOT" | "XOR" | "TRUE" | "FALSE" | "EXACT"
-    ) || (upper.starts_with("IS") && upper != "ISOWEEKNUM")
-}
-
 /// Whether two evaluation results are the same value, within the export's
-/// tolerance (relative 1e-9, absolute 1e-12; text exactly).
+/// tolerance (relative 1e-9, absolute 1e-12; text exactly; a boolean only
+/// equals the same boolean, never a number).
 pub(crate) fn values_agree(expected: &EvalResult, actual: &EvalResult) -> bool {
-    match (expected.as_number(), actual.as_number()) {
-        (Some(a), Some(b)) => numbers_agree(a, b),
-        (None, None) => expected.as_text() == actual.as_text(),
+    match (&expected.value, &actual.value) {
+        (EvalValue::Number(a), EvalValue::Number(b)) => numbers_agree(*a, *b),
+        (EvalValue::Text(a), EvalValue::Text(b)) => a == b,
+        (EvalValue::Boolean(a), EvalValue::Boolean(b)) => a == b,
         _ => false,
     }
 }
@@ -1234,9 +1265,9 @@ mod tests {
         assert_eq!(print("=\"a\"&(\"b\"&\"c\")"), "\"a\"&(\"b\"&\"c\")");
         assert_eq!(print("=(1+2)&\"x\""), "1+2&\"x\"");
         assert_eq!(print("=1&(2+3)"), "1&2+3");
-        assert_eq!(print("=(1<2)=(3<4)"), "(1<2=(3<4))*1");
-        assert_eq!(print("=1<2+3"), "(1<2+3)*1");
-        assert_eq!(print("=(1&2)<\"3\""), "(1&2<\"3\")*1");
+        assert_eq!(print("=(1<2)=(3<4)"), "1<2=(3<4)");
+        assert_eq!(print("=1<2+3"), "1<2+3");
+        assert_eq!(print("=(1&2)<\"3\""), "1&2<\"3\"");
     }
 
     #[test]
@@ -1244,7 +1275,7 @@ mod tests {
         assert_eq!(print("=5m + 2m"), "5+2");
         assert_eq!(print("=\"say \"\"hi\"\"\""), "\"say \"\"hi\"\"\"");
         assert_eq!(print("=50%"), "0.5");
-        assert_eq!(print("=TRUE"), "TRUE*1");
+        assert_eq!(print("=TRUE"), "TRUE");
         assert_eq!(
             XExpr::binary(BinOp::Sub, XExpr::Number(1.0), XExpr::Number(-2.0)).to_string(),
             "1--2"
@@ -1262,9 +1293,9 @@ mod tests {
 
     #[test]
     fn unicel_only_functions_never_reach_excel_by_name() {
-        assert_eq!(print("=GT(1, 2)"), "(1>2)*1");
-        assert_eq!(print("=NE(1, 2)"), "(1<>2)*1");
-        assert_eq!(print("=LTE(1, 2)"), "(1<=2)*1");
+        assert_eq!(print("=GT(1, 2)"), "1>2");
+        assert_eq!(print("=NE(1, 2)"), "1<>2");
+        assert_eq!(print("=LTE(1, 2)"), "1<=2");
         assert_eq!(print("=PERCENT(0.25)"), "0.25");
         assert_eq!(print("=CEIL(2.5)"), "CEILING(2.5,1)");
         assert_eq!(print("=FLOOR(2.5)"), "INT(2.5)");
@@ -1275,11 +1306,35 @@ mod tests {
     }
 
     #[test]
-    fn booleans_become_numbers_only_where_they_are_results() {
+    fn booleans_are_written_as_excel_booleans() {
         assert_eq!(print("=IF(1>2, 3, 4)"), "IF(1>2,3,4)");
-        assert_eq!(print("=IF(1>2, 3>4, 4)"), "IF(1>2,(3>4)*1,4)");
-        assert_eq!(print("=AND(1, 0)"), "AND(1,0)*1");
+        assert_eq!(print("=IF(1>2, 3>4, 4)"), "IF(1>2,3>4,4)");
+        assert_eq!(print("=AND(1, 0)"), "AND(1,0)");
         assert_eq!(print("=(1>2)*5"), "(1>2)*5");
+        assert_eq!(print("=TRUE"), "TRUE");
+        assert_eq!(print("=TRUE+1"), "TRUE+1");
+        assert_eq!(print("=NOT(OR(TRUE, 1<2))"), "NOT(OR(TRUE,1<2))");
+        assert_eq!(print("=TRUE=(1<2)"), "TRUE=(1<2)");
+        assert_eq!(
+            print("=SWITCH(1, 1, TRUE, FALSE)"),
+            "SWITCH(1,1,TRUE,FALSE)"
+        );
+    }
+
+    #[test]
+    fn booleans_that_applications_read_differently_are_values() {
+        // LibreOffice reads TRUE as the number 1 in all of these.
+        for formula in [
+            "=SUM(TRUE, 2)",
+            "=LEN(1>2)",
+            "=ISNUMBER(TRUE)",
+            "=TRUE>5",
+            "=\"x\"&TRUE",
+            "=SWITCH(TRUE, 1, 2, 3)",
+            "=CHOOSE(TRUE, 1, 2)",
+        ] {
+            assert!(print(formula).starts_with("VALUE ONLY"), "{formula}");
+        }
     }
 
     fn unit_sheet() -> (Workbook, UnitLibrary) {
@@ -1342,7 +1397,7 @@ mod tests {
         assert_eq!(f, "A3+(A4*f_to_c_m+f_to_c_o)");
         assert!(table.entries()[0].has_offset());
         let (f, _) = translate_on(&sheet, &library, "=A1>A2");
-        assert_eq!(f, "(A1>A2*cm_to_m_m)*1");
+        assert_eq!(f, "A1>A2*cm_to_m_m");
         // Incompatible units: the engine adds the raw numbers.
         let (f, _) = translate_on(&sheet, &library, "=A1+A3");
         assert_eq!(f, "A1+A3");

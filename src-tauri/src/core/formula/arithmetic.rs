@@ -25,7 +25,23 @@
 //! - **Concatenation** (`&`): both operands become text.
 //! - **Comparison**: numbers must share a dimension and are compared in the
 //!   left operand's unit; there is no meaningful answer to `5m > 10s`, so
-//!   that is an error. Text compares with text, ignoring case.
+//!   that is an error. Text compares with text, ignoring case. Booleans
+//!   compare as Excel orders values: `FALSE < TRUE`, and a boolean is
+//!   greater than any number or text (`TRUE > 5`, and `TRUE = 1` is false).
+//!
+//! # Booleans
+//! A boolean has no unit. In `+ - * / ^` and negation it reads as the
+//! dimensionless number 1 or 0, as in Excel (`TRUE + 1` is 2).
+//!
+//! # Dates
+//! A date is a serial number shown with a date format
+//! ([`NumberFormat`]). Adding or subtracting keeps the format as Excel
+//! shows it: a date plus or minus a plain number is a date, and so is a
+//! date plus or minus a duration in a day-based unit (`3 day`, `12 hr`),
+//! which is converted to days first, with no warning. A date plus (or
+//! minus) a time of day is a date and time, and a time plus a time a time.
+//! A date minus a date is a plain number of days, and every other operation
+//! gives a General number.
 //!
 //! # Conversion
 //! Every conversion (aligning operands, cancelling across scales) goes
@@ -39,12 +55,13 @@
 //! it collects to the final result), so the warning survives whatever is
 //! computed from the dimensionless value afterwards.
 
-use super::value::{EvalError, EvalResult, EvalValue};
+use super::value::{EvalError, EvalResult, EvalValue, NumberFormat};
 use crate::core::units::algebra::transform_unit_exponents_in;
 use crate::core::units::algebra::{
     build_unit_from_symbols, cancel_and_convert_units, extract_unit_symbols, is_percentage_unit,
 };
 use crate::core::units::{Converter, Unit, UnitLibrary};
+use crate::core::value_format::serial_in_days;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 
@@ -165,7 +182,9 @@ impl<'a> Arithmetic<'a> {
         Ok((numbers, unit))
     }
 
-    /// `left + right`, or concatenation when either side is text.
+    /// `left + right`, or concatenation when either side is text. A date
+    /// plus a plain number or a day-based duration (in either order) is a
+    /// date.
     pub fn add(&self, left: &EvalResult, right: &EvalResult) -> Result<EvalResult, EvalError> {
         if left.is_text() || right.is_text() {
             return Ok(EvalResult::text(format!(
@@ -174,12 +193,59 @@ impl<'a> Arithmetic<'a> {
                 display_for_concat(right)
             )));
         }
-        self.additive(left, right, |a, b| a + b, "add")
+        if let Some(moved) = self.moved_date(left, right, 1.0) {
+            return Ok(moved);
+        }
+        if let Some(moved) = self.moved_date(right, left, 1.0) {
+            return Ok(moved);
+        }
+        let format = match (date_format(left), date_format(right)) {
+            (Some(format), None) if is_plain(right) => format,
+            (None, Some(format)) if is_plain(left) => format,
+            (Some(a), Some(b)) => with_time(a, b).unwrap_or(NumberFormat::General),
+            _ => NumberFormat::General,
+        };
+        Ok(self
+            .additive(left, right, |a, b| a + b, "add")?
+            .with_format(format))
     }
 
-    /// `left - right`.
+    /// `left - right`. A date minus a plain number or a day-based duration
+    /// is a date; a date minus a date is a plain number.
     pub fn subtract(&self, left: &EvalResult, right: &EvalResult) -> Result<EvalResult, EvalError> {
-        self.additive(left, right, |a, b| a - b, "subtract")
+        if let Some(moved) = self.moved_date(left, right, -1.0) {
+            return Ok(moved);
+        }
+        let format = match (date_format(left), date_format(right)) {
+            (Some(format), None) if is_plain(right) => format,
+            // A date less a time of day is a date and time.
+            (Some(NumberFormat::Date | NumberFormat::DateTime), Some(NumberFormat::Time)) => {
+                NumberFormat::DateTime
+            }
+            _ => NumberFormat::General,
+        };
+        Ok(self
+            .additive(left, right, |a, b| a - b, "subtract")?
+            .with_format(format))
+    }
+
+    /// `date + sign * duration` when `date` is a date (a dimensionless
+    /// serial with a date or time format) and `duration` is a number in a
+    /// day-based time unit: the duration in days moves the date, which keeps
+    /// its format. `None` for anything else.
+    fn moved_date(
+        &self,
+        date: &EvalResult,
+        duration: &EvalResult,
+        sign: f64,
+    ) -> Option<EvalResult> {
+        let format = date_format(date)?;
+        if duration.unit.is_dimensionless() || !duration.format.is_general() {
+            return None;
+        }
+        let serial = date.as_number()?;
+        let days = serial_in_days(duration.as_number()?, &duration.unit, self.library())?;
+        Some(EvalResult::scalar(serial + sign * days).with_format(format))
     }
 
     /// Shared rule for operations that need both operands in one unit and
@@ -196,8 +262,8 @@ impl<'a> Arithmetic<'a> {
     ) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation(format!("Cannot {} with text values", operation));
-        let left_value = left.as_number().ok_or_else(text_error)?;
-        let right_value = right.as_number().ok_or_else(text_error)?;
+        let left_value = left.as_numeric().ok_or_else(text_error)?;
+        let right_value = right.as_numeric().ok_or_else(text_error)?;
 
         if left.unit.is_dimensionless() && right.unit.is_dimensionless() {
             return Ok(EvalResult::scalar(op(left_value, right_value)));
@@ -221,8 +287,8 @@ impl<'a> Arithmetic<'a> {
     pub fn multiply(&self, left: &EvalResult, right: &EvalResult) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation("Cannot multiply with text values".to_string());
-        let left_value = left.as_number().ok_or_else(text_error)?;
-        let right_value = right.as_number().ok_or_else(text_error)?;
+        let left_value = left.as_numeric().ok_or_else(text_error)?;
+        let right_value = right.as_numeric().ok_or_else(text_error)?;
         let value = left_value * right_value;
 
         let left_percent = is_percentage_unit(&left.unit);
@@ -262,8 +328,8 @@ impl<'a> Arithmetic<'a> {
     pub fn divide(&self, left: &EvalResult, right: &EvalResult) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation("Cannot divide with text values".to_string());
-        let left_value = left.as_number().ok_or_else(text_error)?;
-        let right_value = right.as_number().ok_or_else(text_error)?;
+        let left_value = left.as_numeric().ok_or_else(text_error)?;
+        let right_value = right.as_numeric().ok_or_else(text_error)?;
 
         if right_value == 0.0 {
             return Err(EvalError::DivisionByZero);
@@ -316,8 +382,8 @@ impl<'a> Arithmetic<'a> {
     pub fn power(&self, base: &EvalResult, exponent: &EvalResult) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation("Cannot raise text values to a power".to_string());
-        let base_value = base.as_number().ok_or_else(text_error)?;
-        let exponent_value = exponent.as_number().ok_or_else(text_error)?;
+        let base_value = base.as_numeric().ok_or_else(text_error)?;
+        let exponent_value = exponent.as_numeric().ok_or_else(text_error)?;
         if !exponent.unit.is_dimensionless() {
             return Err(EvalError::InvalidOperation(format!(
                 "Exponent must be dimensionless, got: {}",
@@ -345,7 +411,7 @@ impl<'a> Arithmetic<'a> {
     /// `-value`.
     pub fn negate(&self, value: &EvalResult) -> Result<EvalResult, EvalError> {
         let number = value
-            .as_number()
+            .as_numeric()
             .ok_or_else(|| EvalError::InvalidOperation("Cannot negate a text value".to_string()))?;
         Ok(EvalResult::new(-number, value.unit.clone()))
     }
@@ -353,13 +419,17 @@ impl<'a> Arithmetic<'a> {
     /// Order two values.
     ///
     /// Returns `None` when a number is NaN. Errors when the operands are a
-    /// number and text, or numbers of different dimensions.
+    /// number and text, or numbers of different dimensions. A boolean
+    /// orders as in Excel: `FALSE < TRUE`, and above every number and text.
     pub fn compare(
         &self,
         left: &EvalResult,
         right: &EvalResult,
     ) -> Result<Option<Ordering>, EvalError> {
         match (&left.value, &right.value) {
+            (EvalValue::Boolean(a), EvalValue::Boolean(b)) => Ok(Some(a.cmp(b))),
+            (EvalValue::Boolean(_), _) => Ok(Some(Ordering::Greater)),
+            (_, EvalValue::Boolean(_)) => Ok(Some(Ordering::Less)),
             (EvalValue::Text(a), EvalValue::Text(b)) => {
                 Ok(Some(a.to_lowercase().cmp(&b.to_lowercase())))
             }
@@ -399,6 +469,30 @@ impl<'a> Arithmetic<'a> {
             build_unit_from_symbols(numerator, denominator, self.library()),
         )
     }
+}
+
+/// The date or time format of a value that is a date: a dimensionless
+/// number shown as a date or a time.
+fn date_format(value: &EvalResult) -> Option<NumberFormat> {
+    (value.is_number() && value.unit.is_dimensionless() && value.format.is_date_or_time())
+        .then_some(value.format)
+}
+
+/// The format of a date or time plus a time of day: a date (with or
+/// without a time) plus a time is a date and time, and a time plus a time
+/// is a time. Any other sum of two dates is not a date (`None`).
+fn with_time(a: NumberFormat, b: NumberFormat) -> Option<NumberFormat> {
+    use NumberFormat::{Date, DateTime, Time};
+    match (a, b) {
+        (Date | DateTime, Time) | (Time, Date | DateTime) => Some(DateTime),
+        (Time, Time) => Some(Time),
+        _ => None,
+    }
+}
+
+/// Whether a value is a plain number: dimensionless, shown as General.
+fn is_plain(value: &EvalResult) -> bool {
+    value.is_number() && value.unit.is_dimensionless() && value.format.is_general()
 }
 
 /// How a value reads when it is joined to text with `+` or `&`.

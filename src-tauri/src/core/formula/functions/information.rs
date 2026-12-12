@@ -8,9 +8,9 @@ use crate::core::formula::ast::Expr;
 use crate::core::formula::value::{EvalError, EvalResult};
 use crate::core::units::Unit;
 
-const BOOLEAN: &str = "Dimensionless (1 for true, 0 for false). The argument may have any unit.";
+const BOOLEAN: &str = "A boolean (TRUE or FALSE), with no unit. The argument may have any unit.";
 const PARITY: &str =
-    "Dimensionless (1 or 0). The argument must be dimensionless: whether a quantity is even depends on its unit.";
+    "A boolean (TRUE or FALSE), with no unit. The argument must be a dimensionless number: whether a quantity is even depends on its unit.";
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
     let spec = |name, arity, signature, summary, units| FunctionSpec {
@@ -29,7 +29,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
         test(
             "ISNUMBER",
             "ISNUMBER(value)",
-            "True when the value is a number (with or without a unit).",
+            "True when the value is a number (with or without a unit); TRUE and FALSE are not numbers.",
         ),
         |scope, args| {
             is(
@@ -46,6 +46,20 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
                 scope,
                 args,
                 |seen| matches!(seen, Seen::Value(v) if v.is_text()),
+            )
+        },
+    );
+    registry.builtin(
+        test(
+            "ISLOGICAL",
+            "ISLOGICAL(value)",
+            "True when the value is a boolean (TRUE or FALSE).",
+        ),
+        |scope, args| {
+            is(
+                scope,
+                args,
+                |seen| matches!(seen, Seen::Value(v) if v.is_boolean()),
             )
         },
     );
@@ -128,8 +142,8 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             "N",
             Arity::Exact(1),
             "N(value)",
-            "Converts a value to a number: a number stays as it is, text and blank cells become 0.",
-            "Same unit as the argument; dimensionless for text and blanks.",
+            "Converts a value to a number: a number stays as it is, TRUE is 1 and FALSE 0, text and blank cells become 0.",
+            "Same unit as the argument; dimensionless for booleans, text and blanks.",
         ),
         n,
     );
@@ -172,7 +186,7 @@ pub(super) fn is_not_available(error: &EvalError) -> bool {
 enum Seen {
     /// A reference to a blank cell.
     Blank,
-    /// A number or text.
+    /// A number, text or a boolean.
     Value(EvalResult),
     /// Evaluation failed.
     Error(EvalError),
@@ -211,6 +225,14 @@ fn parity(scope: &CallScope<'_>, args: &[Expr], even: bool) -> Result<EvalResult
     let number = match value_or_blank(scope, &args[0])? {
         None => 0.0,
         Some(value) => {
+            // Excel refuses a logical value here (`ISEVEN(TRUE)` is #VALUE!).
+            if value.is_boolean() {
+                return Err(EvalError::InvalidOperation(format!(
+                    "{} requires a number, got {}",
+                    scope.name(),
+                    value.to_display_text()
+                )));
+            }
             let number = value.require_number(scope.name())?;
             if !value.unit.is_dimensionless() {
                 return Err(EvalError::InvalidOperation(format!(
@@ -234,7 +256,7 @@ fn parity(scope: &CallScope<'_>, args: &[Expr], even: bool) -> Result<EvalResult
 
 fn n(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     Ok(match value_or_blank(scope, &args[0])? {
-        Some(value) if value.is_number() => value,
+        Some(value) if value.is_number() || value.is_boolean() => value.into_numeric(),
         _ => EvalResult::scalar(0.0),
     })
 }

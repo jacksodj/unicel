@@ -21,6 +21,12 @@
 //!
 //! Wherever a date is expected, the ISO text forms `"yyyy-mm-dd"` and
 //! `"yyyy-mm-dd hh:mm:ss"` are accepted too.
+//!
+//! # Display
+//! A serial stays a number, but the functions that return a date or a time
+//! mark their result with a display format ([`NumberFormat`]): `DATE`,
+//! `TODAY`, `EDATE` and `EOMONTH` a date, `NOW` a date and time, `TIME` a
+//! time. A cell holding the result shows it as ISO text.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
@@ -28,11 +34,10 @@ use crate::core::formula::value::{EvalError, EvalResult, EvalValue};
 use crate::core::units::Unit;
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime};
 
-/// Serial of 9999-12-31, the last date Excel supports.
-const MAX_SERIAL: i64 = 2_958_465;
+use crate::core::value_format::{NumberFormat, MAX_SERIAL};
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
-const SERIAL_RESULT: &str = "Dimensionless serial day number.";
+const SERIAL_RESULT: &str = "Dimensionless serial day number, shown as a date (yyyy-mm-dd).";
 const DATE_PART: &str =
     "Dimensionless. The date is a dimensionless serial number or ISO date text.";
 const TIME_PART: &str =
@@ -58,7 +63,10 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             "Serial number of the current date.",
             SERIAL_RESULT,
         ),
-        |scope, _| Ok(EvalResult::scalar(datetime_to_serial(scope.now())?.floor())),
+        |scope, _| {
+            Ok(EvalResult::scalar(datetime_to_serial(scope.now())?.floor())
+                .with_format(NumberFormat::Date))
+        },
     );
     registry.builtin(
         spec(
@@ -66,9 +74,12 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(0),
             "NOW()",
             "Serial number of the current date and time.",
-            "Dimensionless serial day number; the fraction is the time of day.",
+            "Dimensionless serial day number; the fraction is the time of day. Shown as a date and time.",
         ),
-        |scope, _| Ok(EvalResult::scalar(datetime_to_serial(scope.now())?)),
+        |scope, _| {
+            Ok(EvalResult::scalar(datetime_to_serial(scope.now())?)
+                .with_format(NumberFormat::DateTime))
+        },
     );
     registry.builtin(
         spec(
@@ -76,7 +87,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(3),
             "DATE(year, month, day)",
             "Serial number of a date; months and days outside their normal range roll over.",
-            "Dimensionless serial day number. Year, month and day must be dimensionless.",
+            "Dimensionless serial day number, shown as a date. Year, month and day must be dimensionless.",
         ),
         date,
     );
@@ -126,7 +137,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(2),
             "EDATE(start_date, months)",
             "The date a number of months after (or before) a date, kept within the month's last day.",
-            "Dimensionless serial day number. Months must be dimensionless.",
+            "Dimensionless serial day number, shown as a date. Months must be dimensionless.",
         ),
         edate,
     );
@@ -136,7 +147,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(2),
             "EOMONTH(start_date, months)",
             "The last day of the month a number of months after (or before) a date.",
-            "Dimensionless serial day number. Months must be dimensionless.",
+            "Dimensionless serial day number, shown as a date. Months must be dimensionless.",
         ),
         eomonth,
     );
@@ -166,7 +177,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             Arity::Exact(3),
             "TIME(hour, minute, second)",
             "Fraction of a day for a time; values past 24 hours wrap around.",
-            "Dimensionless fraction of a day. Hour, minute and second must be dimensionless.",
+            "Dimensionless fraction of a day, shown as a time (hh:mm:ss). Hour, minute and second must be dimensionless.",
         ),
         time,
     );
@@ -210,23 +221,7 @@ fn epoch() -> NaiveDate {
 /// The serial Excel gives its fictitious 1900-02-29.
 const LEAP_1900: i64 = 60;
 
-/// Year, month and day of a whole serial in Excel's 1900 date system,
-/// including its two fictions: day 0 is "January 0, 1900" and day 60 is
-/// the non-existent February 29, 1900. `None` outside 0 to 9999-12-31.
-pub(super) fn serial_to_ymd(day: i64) -> Option<(i32, u32, u32)> {
-    let from = |days: i64| {
-        let date = epoch().checked_add_signed(Duration::try_days(days)?)?;
-        Some((date.year(), date.month(), date.day()))
-    };
-    match day {
-        0 => Some((1900, 1, 0)),
-        // Before the fictitious day, serials run one ahead of real days.
-        1..LEAP_1900 => from(day + 1),
-        LEAP_1900 => Some((1900, 2, 29)),
-        _ if day <= MAX_SERIAL => from(day),
-        _ => None,
-    }
-}
+pub(super) use crate::core::value_format::serial_to_ymd;
 
 /// Excel's `#NUM!`.
 fn num_error(message: String) -> EvalError {
@@ -299,6 +294,8 @@ fn serial_arg(scope: &CallScope<'_>, expr: &Expr) -> Result<f64, EvalError> {
     let value = scope.eval(expr)?;
     match &value.value {
         EvalValue::Text(text) => parse_iso(scope, text),
+        // Excel reads a logical value as the serial 1 or 0.
+        EvalValue::Boolean(b) => Ok(if *b { 1.0 } else { 0.0 }),
         EvalValue::Number(serial) if value.unit.is_dimensionless() => Ok(*serial),
         EvalValue::Number(_) => Err(EvalError::InvalidOperation(format!(
             "{} needs a date as a dimensionless serial number, got: {}",
@@ -372,7 +369,7 @@ fn days_in_month(year: i64, month0: i64) -> Option<i64> {
 /// A whole serial checked against the supported range.
 fn checked_serial(serial: i64, what: impl std::fmt::Display) -> Result<EvalResult, EvalError> {
     if (1..=MAX_SERIAL).contains(&serial) {
-        Ok(EvalResult::scalar(serial as f64))
+        Ok(EvalResult::scalar(serial as f64).with_format(NumberFormat::Date))
     } else {
         Err(out_of_range(what))
     }
@@ -408,7 +405,7 @@ fn date(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     let first_serial = first_of_month_serial(year, month - 1).ok_or_else(invalid)?;
     let serial = first_serial.checked_add(day - 1).ok_or_else(invalid)?;
     if (1..=MAX_SERIAL).contains(&serial) {
-        Ok(EvalResult::scalar(serial as f64))
+        Ok(EvalResult::scalar(serial as f64).with_format(NumberFormat::Date))
     } else {
         Err(invalid())
     }
@@ -573,9 +570,10 @@ fn time(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     if seconds < 0 {
         return Err(num_error("TIME must not be negative".to_string()));
     }
-    Ok(EvalResult::scalar(
-        (seconds % 86_400) as f64 / SECONDS_PER_DAY,
-    ))
+    Ok(
+        EvalResult::scalar((seconds % 86_400) as f64 / SECONDS_PER_DAY)
+            .with_format(NumberFormat::Time),
+    )
 }
 
 /// Apply `part` to the time of day in whole seconds (rounded to the nearest

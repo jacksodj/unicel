@@ -23,9 +23,9 @@ const UNSAVED_NOTE: &str =
     "Changes are kept in memory only until save_workbook is called; they are lost if the server stops first.";
 
 /// The value forms `write_cell` and `write_range` accept, for their schemas.
-const VALUE_FORMS: &str = "A JSON number (with the optional unit), or text read exactly as \
-    if typed into a cell in Unicel: \"5 m\", \"$15\", \"15%\", \"USD 100\", \"=A1*2\" (a formula), \
-    other text as text; null or \"\" clears the cell";
+const VALUE_FORMS: &str = "A JSON number (with the optional unit), true or false (a boolean), \
+    or text read exactly as if typed into a cell in Unicel: \"5 m\", \"$15\", \"15%\", \"USD 100\", \
+    \"TRUE\", \"=A1*2\" (a formula), other text as text; null or \"\" clears the cell";
 
 /// Registry of all available tools
 pub fn get_tool_definitions() -> Vec<ToolDefinition> {
@@ -146,7 +146,7 @@ fn define_write_cell() -> ToolDefinition {
                     "description": "Cell reference (e.g., 'A1', 'B5')"
                 },
                 "value": {
-                    "type": ["number", "string", "null"],
+                    "type": ["number", "string", "boolean", "null"],
                     "description": VALUE_FORMS
                 },
                 "unit": {
@@ -184,9 +184,9 @@ fn define_write_range() -> ToolDefinition {
                     "items": {
                         "type": "array",
                         "items": {
-                            "type": ["number", "string", "null", "object"],
+                            "type": ["number", "string", "boolean", "null", "object"],
                             "properties": {
-                                "value": { "type": ["number", "string", "null"] },
+                                "value": { "type": ["number", "string", "boolean", "null"] },
                                 "unit": { "type": "string" }
                             }
                         }
@@ -706,8 +706,8 @@ fn parse_range(text: &str) -> Result<(CellAddr, CellAddr, CellRange), String> {
 /// The cell a `write_cell` value (and its optional unit) describes.
 ///
 /// A number takes the unit, read with the strict unit parser. Text is read
-/// exactly as the app reads typed input ([`parse_cell_entry`]). `null` is an
-/// empty cell.
+/// exactly as the app reads typed input ([`parse_cell_entry`]). `true` and
+/// `false` are a boolean cell. `null` is an empty cell.
 fn cell_from_input(
     value: &Value,
     unit: Option<&str>,
@@ -741,8 +741,14 @@ fn cell_from_input(
             }
             Ok(Cell::empty())
         }
+        Value::Bool(value) => {
+            if unit.is_some() {
+                return Err("`unit` goes with a number value; a boolean has no unit".to_string());
+            }
+            Ok(Cell::with_boolean(*value))
+        }
         other => Err(format!(
-            "Invalid value {other}: expected a number, text or null"
+            "Invalid value {other}: expected a number, text, a boolean or null"
         )),
     }
 }

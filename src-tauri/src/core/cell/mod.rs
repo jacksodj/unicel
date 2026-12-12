@@ -7,6 +7,7 @@
 // - Warning System: Incompatible operations are flagged but not blocked.
 
 use super::units::Unit;
+pub use super::value_format::{boolean_text, NumberFormat};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -34,6 +35,11 @@ pub struct Cell {
     /// kind of error. Set by recalculation; not saved to files.
     #[serde(skip)]
     error_code: Option<String>,
+
+    /// How the number is shown: General, or a date or time. Typed ISO
+    /// dates and the results of date functions set it.
+    #[serde(default, skip_serializing_if = "NumberFormat::is_general")]
+    format: NumberFormat,
 }
 
 /// The value of a cell
@@ -47,6 +53,10 @@ pub enum CellValue {
 
     /// Plain text string
     Text(String),
+
+    /// A logical value, `TRUE` or `FALSE` (typed, or a formula's result).
+    /// It has no unit.
+    Boolean(bool),
 
     /// An error (e.g., division by zero, circular reference)
     Error(String),
@@ -62,6 +72,7 @@ impl Cell {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -74,6 +85,7 @@ impl Cell {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -86,6 +98,7 @@ impl Cell {
             formula: Some(formula.into()),
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -102,6 +115,29 @@ impl Cell {
         }
     }
 
+    /// Create a cell holding a boolean (`TRUE` or `FALSE`).
+    pub fn with_boolean(value: bool) -> Self {
+        Self {
+            value: CellValue::Boolean(value),
+            storage_unit: Unit::dimensionless(),
+            display_unit: None,
+            formula: None,
+            warning: None,
+            error_code: None,
+            format: NumberFormat::General,
+        }
+    }
+
+    /// The boolean, if this cell holds one.
+    pub fn as_bool(&self) -> Option<bool> {
+        self.value.as_bool()
+    }
+
+    /// Check if this cell holds a boolean
+    pub fn is_boolean(&self) -> bool {
+        matches!(self.value, CellValue::Boolean(_))
+    }
+
     /// Create a cell with plain text
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
@@ -111,6 +147,7 @@ impl Cell {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         }
     }
 
@@ -182,14 +219,31 @@ impl Cell {
     pub fn set_error(&mut self, code: &str, message: String) {
         self.value = CellValue::Error(message);
         self.error_code = Some(code.to_string());
-        // An error has no unit: do not keep the last good value's.
+        // An error has no unit or format: do not keep the last good value's.
         self.storage_unit = Unit::dimensionless();
         self.display_unit = None;
+        self.format = NumberFormat::General;
     }
 
     /// The Excel error code of a cell in error, when recalculation set it.
     pub fn error_code(&self) -> Option<&str> {
         self.error_code.as_deref()
+    }
+
+    /// How the cell's number is shown.
+    pub fn format(&self) -> NumberFormat {
+        self.format
+    }
+
+    /// Show the cell's number as a date or a time (or General).
+    pub fn set_format(&mut self, format: NumberFormat) {
+        self.format = format;
+    }
+
+    /// The same cell, its number shown with `format`.
+    pub fn with_format(mut self, format: NumberFormat) -> Self {
+        self.format = format;
+        self
     }
 
     /// Set the storage unit (when value is computed)
@@ -226,6 +280,7 @@ impl Cell {
                 }
             }
             CellValue::Text(t) => t.clone(),
+            CellValue::Boolean(b) => boolean_text(*b).to_string(),
             CellValue::Error(e) => format!("ERROR: {}", e),
         }
     }
@@ -268,6 +323,19 @@ impl CellValue {
         }
     }
 
+    /// Check if this is a boolean
+    pub fn is_boolean(&self) -> bool {
+        matches!(self, CellValue::Boolean(_))
+    }
+
+    /// Get as a boolean if possible
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            CellValue::Boolean(b) => Some(*b),
+            _ => None,
+        }
+    }
+
     /// Get the error message if this is an error
     pub fn as_error(&self) -> Option<&str> {
         match self {
@@ -289,6 +357,7 @@ impl fmt::Display for CellValue {
             CellValue::Empty => write!(f, ""),
             CellValue::Number(n) => write!(f, "{}", n),
             CellValue::Text(t) => write!(f, "{}", t),
+            CellValue::Boolean(b) => write!(f, "{}", boolean_text(*b)),
             CellValue::Error(e) => write!(f, "ERROR: {}", e),
         }
     }
@@ -406,6 +475,7 @@ mod tests {
             formula: None,
             warning: None,
             error_code: None,
+            format: NumberFormat::General,
         };
         assert_eq!(format!("{}", error_cell), "ERROR: Test error");
     }

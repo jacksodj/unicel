@@ -14,6 +14,7 @@ use super::conversions::{ConversionEntry, ConversionTable};
 use super::plain::{self, PlainError, PlainWorkbook};
 use super::translate::{self, numbers_agree, TranslateContext, Translation};
 use crate::core::address::{column_to_number, number_to_column, CellAddr};
+use crate::core::cell::{boolean_text, NumberFormat};
 use crate::core::cell::{Cell, CellValue};
 use crate::core::formula::{parse_formula, EvalResult, EvalValue, Expr, FunctionRegistry};
 use crate::core::units::UnitLibrary;
@@ -30,6 +31,8 @@ pub enum ExportValue {
     Number(f64),
     /// Text.
     Text(String),
+    /// A boolean, written as Excel's `TRUE` or `FALSE`.
+    Boolean(bool),
     /// An error: the Excel error code and Unicel's message.
     Error { code: String, message: String },
 }
@@ -55,6 +58,9 @@ pub struct PlannedCell {
     pub translation: Option<Translation>,
     /// A fail-soft warning Unicel shows on the cell.
     pub warning: Option<String>,
+    /// How Unicel shows the number (a date or time is written with the
+    /// matching Excel number format).
+    pub format: NumberFormat,
 }
 
 impl PlannedCell {
@@ -304,6 +310,7 @@ fn plan_cell(
             message: "the result is not a finite number".to_string(),
         },
         CellValue::Text(t) => ExportValue::Text(t.clone()),
+        CellValue::Boolean(b) => ExportValue::Boolean(*b),
         CellValue::Error(message) => ExportValue::Error {
             code: error_code(workbook, sheet_index, cell.formula()),
             message: message.clone(),
@@ -323,6 +330,11 @@ fn plan_cell(
         }
         _ => String::new(),
     };
+    // Only a plain serial is shown as a date in Excel.
+    let format = match &value {
+        ExportValue::Number(_) if cell.storage_unit().is_dimensionless() => cell.format(),
+        _ => NumberFormat::General,
+    };
     let excel_col = u16::try_from(2 * col - 2).ok()?;
     let excel_ref = translate::excel_ref(&address.col, row)?;
     Some(PlannedCell {
@@ -334,6 +346,7 @@ fn plan_cell(
         formula: cell.formula().map(str::to_string),
         translation: None,
         warning: cell.warning().map(str::to_string),
+        format,
         address,
     })
 }
@@ -370,6 +383,15 @@ pub(crate) fn fidelity(
             _ => Err(format!(
                 "gives {:?} where Unicel shows {a:?}",
                 r.to_display_text()
+            )),
+        },
+        // A boolean equals the same boolean only, never the number 1 or 0.
+        (ExportValue::Boolean(a), Ok(r)) => match &r.value {
+            EvalValue::Boolean(b) if a == b => Ok(()),
+            _ => Err(format!(
+                "gives {} where Unicel shows {}",
+                r.to_display_text(),
+                boolean_text(*a)
             )),
         },
         // Excel coerces where Unicel fails (text in SUM, ranges in AND, text
@@ -469,6 +491,11 @@ mod tests {
         )
         .is_err());
         assert!(fidelity(&ExportValue::Empty, &n(0.0)).is_err());
+        let boolean = |b: bool| Ok(EvalResult::boolean(b));
+        assert!(fidelity(&ExportValue::Boolean(true), &boolean(true)).is_ok());
+        assert!(fidelity(&ExportValue::Boolean(true), &boolean(false)).is_err());
+        assert!(fidelity(&ExportValue::Boolean(true), &n(1.0)).is_err());
+        assert!(fidelity(&ExportValue::Number(1.0), &boolean(true)).is_err());
         let error = |code: &str| ExportValue::Error {
             code: code.to_string(),
             message: String::new(),

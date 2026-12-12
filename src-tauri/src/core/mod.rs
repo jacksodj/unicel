@@ -10,4 +10,5 @@ pub mod history;
 pub mod settings;
 pub mod table;
 pub mod units;
+pub mod value_format;
 pub mod workbook;

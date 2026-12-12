@@ -225,9 +225,11 @@ impl<'e> CallScope<'e> {
         self.evaluator.eval(expr)
     }
 
-    /// Evaluate one argument and require a number.
+    /// Evaluate one argument and require a number. A boolean is read as
+    /// the dimensionless number 1 or 0, as Excel reads a logical value
+    /// given to a function that wants a number.
     pub fn number(&self, expr: &Expr) -> Result<EvalResult, EvalError> {
-        let value = self.eval(expr)?;
+        let value = self.eval(expr)?.into_numeric();
         value.require_number(self.name)?;
         Ok(value)
     }
@@ -393,18 +395,43 @@ impl<'e> CallScope<'e> {
         self.context().now()
     }
 
-    /// Flatten arguments into values. A range contributes its numeric cells
-    /// (blank, text and error cells are skipped, as in Excel aggregates); any
-    /// other argument is evaluated and contributes its value as is.
+    /// Flatten arguments into values, as Excel's aggregates (`SUM`,
+    /// `AVERAGE`, `MAX`, ...) read them. A range contributes its numeric
+    /// cells (blank, text, boolean and error cells are skipped). A reference
+    /// to a single cell holding a boolean is skipped too, as Excel skips
+    /// logical values in references. Any other argument is evaluated and
+    /// contributes its value, a boolean as the number 1 or 0 (Excel counts
+    /// a logical value typed directly as an argument).
     pub fn values(&self, args: &[Expr]) -> Result<Vec<EvalResult>, EvalError> {
         let mut values = Vec::new();
         for arg in args {
             match self.range_cells(arg)? {
                 Some(cells) => values.extend(cells.into_iter().filter_map(|(_, c)| c.as_number())),
-                None => values.push(self.eval(arg)?),
+                None => {
+                    if matches!(self.referenced_cell(arg), Ok(Some(CellContent::Boolean(_)))) {
+                        continue;
+                    }
+                    values.push(self.eval(arg)?.into_numeric());
+                }
             }
         }
         Ok(values)
+    }
+
+    /// Whether an argument is a reference (a range, or a single cell on
+    /// this sheet or another), as opposed to a value computed in the
+    /// formula. Excel treats logical values differently in the two.
+    pub fn is_reference(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::CellRef { .. } | Expr::Range { .. } => true,
+            Expr::SheetRef { reference, .. } => {
+                matches!(
+                    reference.as_ref(),
+                    Expr::CellRef { .. } | Expr::Range { .. }
+                )
+            }
+            _ => false,
+        }
     }
 
     /// Flatten arguments into numbers expressed in the first value's unit.

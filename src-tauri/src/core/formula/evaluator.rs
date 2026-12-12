@@ -115,9 +115,11 @@ impl<'a> Evaluator<'a> {
                 "a row or column this formula referred to was deleted".to_string(),
             )),
 
+            // A referenced number keeps its cell's display format.
             Expr::CellRef { col, row } => {
                 let addr = CellAddr::new(col.clone(), *row);
                 self.eval_cell(self.context.cell(&addr)?, &addr.to_string())
+                    .map(|value| value.with_format(self.context.cell_format(&addr)))
             }
 
             Expr::SheetRef { sheet, reference } => match reference.as_ref() {
@@ -125,6 +127,9 @@ impl<'a> Evaluator<'a> {
                     let addr = CellAddr::new(col.clone(), *row);
                     let label = format!("{}!{}", super::ast::quote_sheet_name(sheet), addr);
                     self.eval_cell(self.context.sheet_cell(sheet, &addr)?, &label)
+                        .map(|value| {
+                            value.with_format(self.context.sheet_cell_format(sheet, &addr))
+                        })
                 }
                 Expr::Range { .. } => Err(EvalError::InvalidOperation(
                     "Ranges can only be used in functions".to_string(),
@@ -181,6 +186,7 @@ impl<'a> Evaluator<'a> {
         match content {
             CellContent::Number(n, unit) => Ok(EvalResult::new(n, unit)),
             CellContent::Text(text) => Ok(EvalResult::text(text)),
+            CellContent::Boolean(b) => Ok(EvalResult::boolean(b)),
             CellContent::Missing => Err(EvalError::CellNotFound(addr.to_string())),
             CellContent::Empty => Err(EvalError::InvalidOperation(format!(
                 "Cell {} is empty",

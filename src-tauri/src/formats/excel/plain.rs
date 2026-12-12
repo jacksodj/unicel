@@ -68,6 +68,7 @@ impl PlainWorkbook {
                     ExportValue::Empty => CellContent::Empty,
                     ExportValue::Number(n) => CellContent::Number(*n, Unit::dimensionless()),
                     ExportValue::Text(t) => CellContent::Text(t.clone()),
+                    ExportValue::Boolean(b) => CellContent::Boolean(*b),
                     ExportValue::Error { code, .. } => CellContent::Error(code.clone()),
                 };
                 cells.insert((col, row), content);
@@ -140,6 +141,7 @@ impl EvalContext for PlainContext<'_> {
         match self.workbook.content(*sheet, *col, *row) {
             CellContent::Number(n, _) => Ok(EvalResult::scalar(n)),
             CellContent::Text(t) => Ok(EvalResult::text(t)),
+            CellContent::Boolean(b) => Ok(EvalResult::boolean(b)),
             CellContent::Error(e) => Err(EvalError::InvalidOperation(e)),
             CellContent::Missing | CellContent::Empty => Err(EvalError::NamedRefNotFound(format!(
                 "{name} refers to a blank cell"

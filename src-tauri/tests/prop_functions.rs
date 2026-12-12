@@ -1,8 +1,10 @@
 //! Totality of the function library: every registered function, called with
 //! random arguments of every kind (numbers, numbers with units, text,
-//! booleans, references to blank, text and error cells, ranges over mixed
-//! content), returns `Ok` or `Err` and never panics; a call with a wrong
-//! number of arguments is always an `Err`.
+//! booleans typed, computed by comparisons and held in cells, references to
+//! blank, text, boolean and error cells, ranges over mixed content), returns
+//! `Ok` or `Err` and never panics; a successful result is a well-formed
+//! value (a boolean has no unit); a call with a wrong number of arguments is
+//! always an `Err`.
 //!
 //! The list of functions is read from the registry at run time, so new
 //! functions are covered without editing this file.
@@ -21,9 +23,9 @@ use unicel_lib::core::formula::{
 use unicel_lib::core::table::CellAddr;
 use unicel_lib::core::units::Unit;
 
-/// A prepared grid A1:D5 with mixed content: numbers with and without
-/// units, text (including numeric-looking text), a blank, an error and a
-/// missing cell (D5).
+/// A prepared grid A1:E5 with mixed content: numbers with and without
+/// units, text (including numeric-looking text), booleans (E1, E2, E4), a
+/// blank, an error and missing cells (D5, E3, E5).
 struct MapContext(HashMap<CellAddr, CellContent>);
 
 fn context() -> MapContext {
@@ -58,6 +60,9 @@ fn context() -> MapContext {
         ("D2", n(2.0, "USD")),
         ("D3", n(1.0, "")),
         ("D4", t("TRUE")),
+        ("E1", CellContent::Boolean(true)),
+        ("E2", CellContent::Boolean(false)),
+        ("E4", CellContent::Boolean(true)),
     ];
     MapContext(
         cells
@@ -79,7 +84,7 @@ impl EvalContext for MapContext {
 
 fn cell_in_grid() -> impl Strategy<Value = Expr> {
     (
-        proptest::sample::select(vec!["A", "B", "C", "D"]),
+        proptest::sample::select(vec!["A", "B", "C", "D", "E"]),
         1usize..=5,
     )
         .prop_map(|(c, r)| Expr::cell_ref(c, r))
@@ -121,7 +126,11 @@ fn argument() -> impl Strategy<Value = Expr> {
     leaf.prop_recursive(2, 6, 2, |inner| {
         prop_oneof![
             (inner.clone(), inner.clone()).prop_map(|(a, b)| Expr::new_divide(a, b)),
-            (inner.clone(), inner).prop_map(|(a, b)| Expr::new_add(a, b)),
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| Expr::new_add(a, b)),
+            // Comparisons and NOT produce booleans from any operands.
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| Expr::greater_than(a, b)),
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| Expr::equal(a, b)),
+            inner.prop_map(Expr::new_not),
         ]
     })
 }
@@ -165,6 +174,12 @@ fn check_function(spec: &FunctionSpec, cases: u32) -> Result<(), String> {
                     Ok(Ok(value)) if !spec.arity.accepts(count) => Err(TestCaseError::fail(
                         format!("={} has the wrong arity but returned {:?}", shown, value),
                     )),
+                    Ok(Ok(value)) if value.is_boolean() && !value.unit.is_dimensionless() => {
+                        Err(TestCaseError::fail(format!(
+                            "={} returned a boolean with a unit: {:?}",
+                            shown, value
+                        )))
+                    }
                     Ok(_) => Ok(()),
                 }
             },

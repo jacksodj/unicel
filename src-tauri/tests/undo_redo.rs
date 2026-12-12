@@ -62,6 +62,7 @@ fn value_text(value: &CellValue) -> String {
         CellValue::Empty => "empty".to_string(),
         CellValue::Number(n) => format!("number {:016x} ({})", n.to_bits(), n),
         CellValue::Text(t) => format!("text {t}"),
+        CellValue::Boolean(b) => format!("boolean {b}"),
         CellValue::Error(e) => format!("error {e}"),
     }
 }

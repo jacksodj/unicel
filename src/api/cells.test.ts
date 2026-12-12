@@ -29,6 +29,10 @@ describe('toCell', () => {
       type: 'error',
       message: 'Division by zero',
     });
+    expect(toCell(wire({ value: { type: 'Boolean', value: false } })).value).toEqual({
+      type: 'boolean',
+      value: false,
+    });
   });
 
   it('maps the unit, formula and warning fields', () => {

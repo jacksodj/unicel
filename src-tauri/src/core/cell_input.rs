@@ -12,6 +12,7 @@
 
 use crate::core::cell::Cell;
 use crate::core::units::{parse_unit_lenient, BaseDimension, Unit, UnitLibrary};
+use crate::core::value_format::{parse_date_input, NumberFormat};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -133,6 +134,11 @@ pub enum CellEntry {
     Formula(String),
     /// A number and its unit (dimensionless when none was typed).
     Number { value: f64, unit: Unit },
+    /// `TRUE` or `FALSE`, typed in any case.
+    Boolean(bool),
+    /// A date or time typed in ISO form: its serial number (no unit) and
+    /// the format it is shown in.
+    Date { serial: f64, format: NumberFormat },
     /// Anything else, trimmed.
     Text(String),
 }
@@ -144,6 +150,10 @@ impl CellEntry {
             CellEntry::Empty => Cell::empty(),
             CellEntry::Formula(formula) => Cell::with_formula(formula),
             CellEntry::Number { value, unit } => Cell::new(value, unit),
+            CellEntry::Boolean(value) => Cell::with_boolean(value),
+            CellEntry::Date { serial, format } => {
+                Cell::new(serial, Unit::dimensionless()).with_format(format)
+            }
             CellEntry::Text(text) => Cell::with_text(text),
         }
     }
@@ -156,6 +166,14 @@ const CURRENCY_PREFIXES: [&str; 3] = ["USD", "EUR", "GBP"];
 ///
 /// - `=...` is a formula (the `=` must be the first character).
 /// - Empty or whitespace-only text is empty.
+/// - `TRUE` or `FALSE`, in any case (`true`, `False`), is a boolean, as
+///   Excel reads it. Text that merely contains the word (`TRUE story`,
+///   `'TRUE`) stays text.
+/// - An ISO date or time is its serial number shown as a date or time:
+///   `2024-01-31` (a date), `2024-01-31 14:30` or `2024-01-31 14:30:00` (a
+///   date and time), `14:30` or `14:30:00` (a time). Only these
+///   unambiguous forms are dates; `1/2` and `3-4` are not (see
+///   [`parse_date_input`]).
 /// - `15%` or `15 %` is the number 0.15 in the unit `%`.
 /// - `$15` is 15 `$`; `USD 100`, `EUR 50.5` and `GBP 3` are amounts in that
 ///   currency (the code, one space, then the number).
@@ -173,6 +191,16 @@ pub fn parse_cell_entry(input: &str, library: &UnitLibrary) -> CellEntry {
     let input = input.trim();
     if input.is_empty() {
         return CellEntry::Empty;
+    }
+
+    if input.eq_ignore_ascii_case("TRUE") {
+        return CellEntry::Boolean(true);
+    }
+    if input.eq_ignore_ascii_case("FALSE") {
+        return CellEntry::Boolean(false);
+    }
+    if let Some((serial, format)) = parse_date_input(input) {
+        return CellEntry::Date { serial, format };
     }
 
     if let Some(value) = parse_percentage(input) {
@@ -526,7 +554,16 @@ mod tests {
         assert_eq!(entry("  abc  "), CellEntry::Text("abc".to_string()));
         // Starts with a digit but is not a number.
         assert_eq!(entry("12abc"), CellEntry::Text("12abc".to_string()));
-        assert_eq!(entry("12:30"), CellEntry::Text("12:30".to_string()));
+        // A typed time is a time now (as in Excel); a clock that cannot be
+        // one stays text.
+        assert_eq!(
+            entry("12:30"),
+            CellEntry::Date {
+                serial: 12.5 / 24.0,
+                format: NumberFormat::Time
+            }
+        );
+        assert_eq!(entry("25:30"), CellEntry::Text("25:30".to_string()));
         // A number written against its unit is text, as are thousands separators.
         assert_eq!(entry("100m"), CellEntry::Text("100m".to_string()));
         assert_eq!(entry("1,000"), CellEntry::Text("1,000".to_string()));

@@ -2,6 +2,7 @@
 
 use super::plan::{ExportPlan, ExportValue, PlannedCell};
 use super::ExcelError;
+use crate::core::cell::boolean_text;
 use rust_xlsxwriter::{Color, Format, Formula, Workbook as XlsxWorkbook, Worksheet};
 use std::path::Path;
 
@@ -92,6 +93,16 @@ fn write_cell(
     formula_format: &Format,
     value_only_format: &Format,
 ) -> Result<(), ExcelError> {
+    // A date or time gets the Excel number format that shows it the way
+    // Unicel does; the value and the formula are unchanged.
+    let date_code = cell.format.excel_code();
+    let with_date = |format: &Format| match date_code {
+        Some(code) => format.clone().set_num_format(code),
+        None => format.clone(),
+    };
+    let formula_format = &with_date(formula_format);
+    let value_only_format = &with_date(value_only_format);
+    let date_format = date_code.map(|code| Format::new().set_num_format(code));
     let (row, col) = (cell.excel_row, cell.excel_col);
     if let Some(formula) = cell.excel_formula() {
         let mut formula = Formula::new(formula);
@@ -100,7 +111,10 @@ fn write_cell(
         }
         worksheet.write_formula_with_format(row, col, formula, formula_format)?;
     } else {
-        let format = cell.translation.as_ref().map(|_| value_only_format);
+        let format = match &cell.translation {
+            Some(_) => Some(value_only_format),
+            None => date_format.as_ref(),
+        };
         match (&cell.value, format) {
             (ExportValue::Empty, _) => {}
             (ExportValue::Number(n), Some(f)) => {
@@ -114,6 +128,12 @@ fn write_cell(
             }
             (ExportValue::Text(t), None) => {
                 worksheet.write_string(row, col, t)?;
+            }
+            (ExportValue::Boolean(b), Some(f)) => {
+                worksheet.write_boolean_with_format(row, col, *b, f)?;
+            }
+            (ExportValue::Boolean(b), None) => {
+                worksheet.write_boolean(row, col, *b)?;
             }
             // An error constant, so Excel treats the cell as an error (as
             // Unicel does) rather than as text.
@@ -137,6 +157,7 @@ fn cached_result(value: &ExportValue) -> String {
         ExportValue::Empty => String::new(),
         ExportValue::Number(n) => n.to_string(),
         ExportValue::Text(t) => t.clone(),
+        ExportValue::Boolean(b) => boolean_text(*b).to_string(),
         ExportValue::Error { code, .. } => code.clone(),
     }
 }

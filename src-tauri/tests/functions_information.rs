@@ -59,6 +59,15 @@ fn number(context: &Cells, formula: &str) -> f64 {
         .unwrap_or_else(|| panic!("{} is not a number", formula))
 }
 
+/// A test's result, which must be a boolean, as 1.0 (TRUE) or 0.0 (FALSE).
+fn truth(context: &Cells, formula: &str) -> f64 {
+    match value(context, formula).as_bool() {
+        Some(true) => 1.0,
+        Some(false) => 0.0,
+        None => panic!("{} is not a boolean", formula),
+    }
+}
+
 fn text(context: &Cells, formula: &str) -> String {
     value(context, formula)
         .as_text()
@@ -107,18 +116,18 @@ fn sample() -> Cells {
 #[test]
 fn isnumber_and_istext_classify_values() {
     let c = sample();
-    assert_eq!(number(&c, "=ISNUMBER(1)"), 1.0);
-    assert_eq!(number(&c, "=ISNUMBER(5m)"), 1.0);
-    assert_eq!(number(&c, "=ISNUMBER(A2)"), 1.0);
-    assert_eq!(number(&c, "=ISNUMBER(TRUE)"), 1.0); // booleans are numbers here
-    assert_eq!(number(&c, "=ISNUMBER(\"1\")"), 0.0);
-    assert_eq!(number(&c, "=ISNUMBER(A3)"), 0.0);
+    assert_eq!(truth(&c, "=ISNUMBER(1)"), 1.0);
+    assert_eq!(truth(&c, "=ISNUMBER(5m)"), 1.0);
+    assert_eq!(truth(&c, "=ISNUMBER(A2)"), 1.0);
+    assert_eq!(truth(&c, "=ISNUMBER(TRUE)"), 0.0); // a boolean is not a number, as in Excel
+    assert_eq!(truth(&c, "=ISNUMBER(\"1\")"), 0.0);
+    assert_eq!(truth(&c, "=ISNUMBER(A3)"), 0.0);
 
-    assert_eq!(number(&c, "=ISTEXT(\"a\")"), 1.0);
-    assert_eq!(number(&c, "=ISTEXT(A3)"), 1.0);
-    assert_eq!(number(&c, "=ISTEXT(\"\")"), 1.0);
-    assert_eq!(number(&c, "=ISTEXT(1)"), 0.0);
-    assert_eq!(number(&c, "=ISTEXT(A2)"), 0.0);
+    assert_eq!(truth(&c, "=ISTEXT(\"a\")"), 1.0);
+    assert_eq!(truth(&c, "=ISTEXT(A3)"), 1.0);
+    assert_eq!(truth(&c, "=ISTEXT(\"\")"), 1.0);
+    assert_eq!(truth(&c, "=ISTEXT(1)"), 0.0);
+    assert_eq!(truth(&c, "=ISTEXT(A2)"), 0.0);
     assert!(value(&c, "=ISNUMBER(5m)").unit.is_dimensionless());
 }
 
@@ -135,21 +144,21 @@ fn type_tests_do_not_fail_on_blanks_or_errors() {
         "=ISTEXT(A5)",
         "=ISTEXT(1m + 1s)",
     ] {
-        assert_eq!(number(&c, formula), 0.0, "{}", formula);
+        assert_eq!(truth(&c, formula), 0.0, "{}", formula);
     }
 }
 
 #[test]
 fn isblank_is_true_only_for_a_reference_to_a_blank_cell() {
     let c = sample();
-    assert_eq!(number(&c, "=ISBLANK(A1)"), 1.0);
-    assert_eq!(number(&c, "=ISBLANK(Z99)"), 1.0); // never stored
-    assert_eq!(number(&c, "=ISBLANK(A2)"), 0.0);
-    assert_eq!(number(&c, "=ISBLANK(A3)"), 0.0);
-    assert_eq!(number(&c, "=ISBLANK(A4)"), 0.0);
-    assert_eq!(number(&c, "=ISBLANK(\"\")"), 0.0);
-    assert_eq!(number(&c, "=ISBLANK(0)"), 0.0);
-    assert_eq!(number(&c, "=ISBLANK(1/0)"), 0.0);
+    assert_eq!(truth(&c, "=ISBLANK(A1)"), 1.0);
+    assert_eq!(truth(&c, "=ISBLANK(Z99)"), 1.0); // never stored
+    assert_eq!(truth(&c, "=ISBLANK(A2)"), 0.0);
+    assert_eq!(truth(&c, "=ISBLANK(A3)"), 0.0);
+    assert_eq!(truth(&c, "=ISBLANK(A4)"), 0.0);
+    assert_eq!(truth(&c, "=ISBLANK(\"\")"), 0.0);
+    assert_eq!(truth(&c, "=ISBLANK(0)"), 0.0);
+    assert_eq!(truth(&c, "=ISBLANK(1/0)"), 0.0);
     assert!(is_invalid(&c, "=ISBLANK()"));
 }
 
@@ -178,19 +187,19 @@ fn error_tests_tell_not_available_from_other_errors() {
     ];
     for (argument, is_error, is_err, is_not_available) in cases {
         assert_eq!(
-            number(&c, &format!("=ISERROR({})", argument)),
+            truth(&c, &format!("=ISERROR({})", argument)),
             is_error,
             "ISERROR({})",
             argument
         );
         assert_eq!(
-            number(&c, &format!("=ISERR({})", argument)),
+            truth(&c, &format!("=ISERR({})", argument)),
             is_err,
             "ISERR({})",
             argument
         );
         assert_eq!(
-            number(&c, &format!("=ISNA({})", argument)),
+            truth(&c, &format!("=ISNA({})", argument)),
             is_not_available,
             "ISNA({})",
             argument
@@ -209,22 +218,22 @@ fn error_tests_combine_with_if() {
 #[test]
 fn iseven_and_isodd_truncate_towards_zero() {
     let c = sample();
-    assert_eq!(number(&c, "=ISEVEN(4)"), 1.0);
-    assert_eq!(number(&c, "=ISEVEN(5)"), 0.0);
-    assert_eq!(number(&c, "=ISEVEN(0)"), 1.0);
-    assert_eq!(number(&c, "=ISEVEN(2.9)"), 1.0);
-    assert_eq!(number(&c, "=ISEVEN(-1)"), 0.0);
-    assert_eq!(number(&c, "=ISEVEN(-2.5)"), 1.0);
-    assert_eq!(number(&c, "=ISEVEN(A6)"), 1.0);
+    assert_eq!(truth(&c, "=ISEVEN(4)"), 1.0);
+    assert_eq!(truth(&c, "=ISEVEN(5)"), 0.0);
+    assert_eq!(truth(&c, "=ISEVEN(0)"), 1.0);
+    assert_eq!(truth(&c, "=ISEVEN(2.9)"), 1.0);
+    assert_eq!(truth(&c, "=ISEVEN(-1)"), 0.0);
+    assert_eq!(truth(&c, "=ISEVEN(-2.5)"), 1.0);
+    assert_eq!(truth(&c, "=ISEVEN(A6)"), 1.0);
 
-    assert_eq!(number(&c, "=ISODD(3)"), 1.0);
-    assert_eq!(number(&c, "=ISODD(4)"), 0.0);
-    assert_eq!(number(&c, "=ISODD(3.9)"), 1.0);
-    assert_eq!(number(&c, "=ISODD(-3)"), 1.0);
-    assert_eq!(number(&c, "=ISODD(0.5)"), 0.0);
+    assert_eq!(truth(&c, "=ISODD(3)"), 1.0);
+    assert_eq!(truth(&c, "=ISODD(4)"), 0.0);
+    assert_eq!(truth(&c, "=ISODD(3.9)"), 1.0);
+    assert_eq!(truth(&c, "=ISODD(-3)"), 1.0);
+    assert_eq!(truth(&c, "=ISODD(0.5)"), 0.0);
     // A blank cell counts as 0, as in Excel.
-    assert_eq!(number(&c, "=ISEVEN(A1)"), 1.0);
-    assert_eq!(number(&c, "=ISODD(A1)"), 0.0);
+    assert_eq!(truth(&c, "=ISEVEN(A1)"), 1.0);
+    assert_eq!(truth(&c, "=ISODD(A1)"), 0.0);
 }
 
 #[test]
@@ -293,7 +302,7 @@ fn magnitude_strips_the_unit_without_converting() {
     assert_eq!(number(&c, "=MAGNITUDE(A1)"), 0.0);
     // The bare number can be used where a unit would be rejected or wrong.
     assert_eq!(number(&c, "=MAGNITUDE(5km) + 2"), 7.0);
-    assert_eq!(number(&c, "=ISEVEN(MAGNITUDE(4m))"), 1.0);
+    assert_eq!(truth(&c, "=ISEVEN(MAGNITUDE(4m))"), 1.0);
     assert_eq!(number(&c, "=MAGNITUDE(CONVERT(5km, 1m))"), 5000.0);
     assert!(is_invalid(&c, "=MAGNITUDE(\"x\")"));
     assert!(is_na(&c, "=MAGNITUDE(NA())"));
@@ -319,6 +328,8 @@ fn error_tests_see_through_cells_of_a_real_sheet() {
 
     let check = |formula: &str| match sheet.evaluate_formula(formula).unwrap().0 {
         CellValue::Number(n) => n,
+        // A test's TRUE or FALSE, as 1 or 0.
+        CellValue::Boolean(b) if formula.starts_with("=IS") => f64::from(u8::from(b)),
         other => panic!("{} gave {:?}", formula, other),
     };
     assert_eq!(check("=ISNA(A1)"), 1.0);

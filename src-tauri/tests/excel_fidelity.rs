@@ -35,14 +35,14 @@ fn important_cases_are_exported_as_formulas() {
         ("D15", "12/(2*3)"),
         ("D16", "2^(3^2)"),
         ("D17", "-2^2"),
-        ("D8", "(A13>A14)*1"),
+        ("D8", "A13>A14"),
         ("E1", "A1+A2*cm_to_m_m"),
         ("E3", "A1-A2*cm_to_m_m"),
         ("E4", "A3+A4*in_to_ft_m"),
         ("E5", "A5+A6*eur_to_usd_m"),
         ("E6", "A7+(A8*f_to_c_m+f_to_c_o)"),
-        ("E8", "(A1>A2*cm_to_m_m)*1"),
-        ("E12", "(A1>A2*cm_to_m_m)*1"),
+        ("E8", "A1>A2*cm_to_m_m"),
+        ("E12", "A1>A2*cm_to_m_m"),
         ("E14", "A20+A21*dollar_per_year_to_dollar_per_quarter_m"),
         ("E15", "A1+A15"),
         ("F1", "A9*A10*scale_mb_times_dollar_per_kb_m"),
@@ -87,8 +87,8 @@ fn values_are_unicels() {
     // Defect 4: scales cancel.
     assert_eq!(number(&plan, 0, "F1"), 204_800.0);
     assert_eq!(number(&plan, 0, "F2"), 1_536_000.0);
-    // Booleans are numbers.
-    assert_eq!(number(&plan, 0, "D8"), 1.0);
+    // A comparison is a boolean, written as Excel's TRUE.
+    assert_eq!(cell(&plan, 0, "D8").value, ExportValue::Boolean(true));
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn cross_sheet_formulas_are_faithful_and_written_as_excel_writes_them() {
     assert_eq!(formula_of(&plan, 0, "B10"), "'Raw Data'!A3&\" each\"");
     assert_eq!(
         formula_of(&plan, 0, "B13"),
-        "('Q1'!A1>'Raw Data'!A1*cm_to_m_m)*1"
+        "'Q1'!A1>'Raw Data'!A1*cm_to_m_m"
     );
     assert_eq!(
         formula_of(&plan, 0, "B14"),

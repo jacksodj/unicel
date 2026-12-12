@@ -1,12 +1,13 @@
 // The frontend's cell model. `src/api/cells.ts` converts the backend's wire
 // format (`CellData`) into it.
 
-/** A cell's value: exactly one of four kinds, each with only its own fields. */
+/** A cell's value: exactly one of five kinds, each with only its own fields. */
 export type CellValue =
   | { type: 'empty' }
   | { type: 'number'; value: number }
   | { type: 'text'; text: string }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  | { type: 'boolean'; value: boolean };
 
 export interface Cell {
   value: CellValue;

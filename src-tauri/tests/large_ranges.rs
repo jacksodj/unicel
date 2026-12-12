@@ -103,6 +103,7 @@ fn outcome(sheet: &Sheet, formula: &str) -> Result<(String, String, Option<Strin
             let value = match result.value {
                 EvalValue::Number(n) => format!("{n:?}"),
                 EvalValue::Text(t) => format!("{t:?}"),
+                EvalValue::Boolean(b) => format!("{b}"),
             };
             (value, result.unit.canonical().to_string(), result.warning)
         })
