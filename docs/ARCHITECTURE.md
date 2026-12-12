@@ -142,6 +142,11 @@ the important cases really are formulas. `tests/excel_libreoffice.rs`
 exports, lets LibreOffice recalculate with cached results off, and compares
 every formula cell; it skips with a notice where `soffice` is not installed.
 
+**Portability.** Where spreadsheet applications disagree (`XLOOKUP`
+support, two-digit years, dates before March 1900, tied modes, fractional
+`TIME` arguments) the translator writes a form all of them compute the
+same way, or the value. See D39 in `docs/DECISIONS.md`.
+
 ## Known gaps
 
 Tracked in `docs/DECISIONS.md` under "Open questions".

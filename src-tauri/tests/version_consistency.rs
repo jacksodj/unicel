@@ -30,3 +30,29 @@ fn cargo_package_json_and_tauri_conf_agree_on_the_version() {
         "package.json and the Cargo workspace disagree"
     );
 }
+
+/// The app bundles the workbooks in `src-tauri/examples`; the copies in the
+/// repository's top-level `examples` folder (which the documentation points
+/// to) must be the same files.
+#[test]
+fn the_top_level_examples_are_the_bundled_ones() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bundled = manifest_dir.join("examples");
+    let top_level = manifest_dir.join("../examples");
+    let mut names: Vec<String> = std::fs::read_dir(&bundled)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".usheet"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty());
+    for name in names {
+        let shipped = std::fs::read(bundled.join(&name)).unwrap();
+        let copy = std::fs::read(top_level.join(&name))
+            .unwrap_or_else(|e| panic!("examples/{name} is missing: {e}"));
+        assert!(
+            shipped == copy,
+            "examples/{name} differs from src-tauri/examples/{name}"
+        );
+    }
+}

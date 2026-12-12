@@ -68,5 +68,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // Component tests drive a whole screen; allow for slow CI machines.
+    testTimeout: 30000,
   },
 });

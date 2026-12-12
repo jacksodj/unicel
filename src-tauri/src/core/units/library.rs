@@ -463,14 +463,17 @@ impl UnitLibrary {
         self.add_conversion("kilometers", "km", ConversionFactor::new(1.0));
 
         // Imperial - short to short
-        self.add_conversion("in", "m", ConversionFactor::new(0.0254));
-        self.add_conversion("m", "in", ConversionFactor::new(39.3701));
-        self.add_conversion("ft", "m", ConversionFactor::new(0.3048));
-        self.add_conversion("m", "ft", ConversionFactor::new(3.28084));
-        self.add_conversion("yd", "m", ConversionFactor::new(0.9144));
-        self.add_conversion("m", "yd", ConversionFactor::new(1.09361));
-        self.add_conversion("mi", "m", ConversionFactor::new(1609.34));
-        self.add_conversion("m", "mi", ConversionFactor::new(0.000621371));
+        // The imperial units are defined exactly in metric terms (1 in =
+        // 25.4 mm, 1 lb = 0.45359237 kg), so the factors are exact fractions
+        // and each direction is the exact inverse of the other.
+        self.add_conversion("in", "m", ConversionFactor::from_rational(127, 5000));
+        self.add_conversion("m", "in", ConversionFactor::from_rational(5000, 127));
+        self.add_conversion("ft", "m", ConversionFactor::from_rational(381, 1250));
+        self.add_conversion("m", "ft", ConversionFactor::from_rational(1250, 381));
+        self.add_conversion("yd", "m", ConversionFactor::from_rational(1143, 1250));
+        self.add_conversion("m", "yd", ConversionFactor::from_rational(1250, 1143));
+        self.add_conversion("mi", "m", ConversionFactor::from_rational(201_168, 125));
+        self.add_conversion("m", "mi", ConversionFactor::from_rational(125, 201_168));
 
         // Imperial - long to short (canonical)
         self.add_conversion("inch", "in", ConversionFactor::new(1.0));
@@ -537,10 +540,26 @@ impl UnitLibrary {
         self.add_conversion("milligrams", "mg", ConversionFactor::new(1.0));
 
         // Imperial - short to short
-        self.add_conversion("oz", "kg", ConversionFactor::new(0.0283495));
-        self.add_conversion("kg", "oz", ConversionFactor::new(35.274));
-        self.add_conversion("lb", "kg", ConversionFactor::new(0.453592));
-        self.add_conversion("kg", "lb", ConversionFactor::new(2.20462));
+        self.add_conversion(
+            "oz",
+            "kg",
+            ConversionFactor::from_rational(45_359_237, 1_600_000_000),
+        );
+        self.add_conversion(
+            "kg",
+            "oz",
+            ConversionFactor::from_rational(1_600_000_000, 45_359_237),
+        );
+        self.add_conversion(
+            "lb",
+            "kg",
+            ConversionFactor::from_rational(45_359_237, 100_000_000),
+        );
+        self.add_conversion(
+            "kg",
+            "lb",
+            ConversionFactor::from_rational(100_000_000, 45_359_237),
+        );
 
         // Imperial - long to short
         self.add_conversion("ounce", "oz", ConversionFactor::new(1.0));

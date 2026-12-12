@@ -171,14 +171,20 @@ fn compare(plan: &ExportPlan, sheet: usize, rows: &[Vec<String>]) -> Comparison 
         let Some(formula) = c.excel_formula() else {
             continue;
         };
+        // A clock or random-number formula has no fixed value to compare.
+        if c.is_volatile() {
+            continue;
+        }
         let got = rows
             .get(c.excel_row as usize)
             .and_then(|r| r.get(c.excel_col as usize))
             .cloned()
             .unwrap_or_default();
         let ok = match &c.value {
+            // Agreement to nine significant digits, or to 1e-8 for results
+            // that are zero but for rounding in the last places.
             ExportValue::Number(n) => lo_number(&got)
-                .is_some_and(|(g, tolerance)| close(*n, g) || (n - g).abs() <= tolerance),
+                .is_some_and(|(g, tolerance)| close(*n, g) || (n - g).abs() <= tolerance.max(1e-8)),
             ExportValue::Text(t) => &got == t,
             ExportValue::Error { .. } => got.starts_with('#') || got.starts_with("Err:"),
             ExportValue::Empty => got.is_empty(),
@@ -290,7 +296,7 @@ fn libreoffice_comparison_is_not_fooled_by_cached_results() {
 
 /// Load, recalculate and plan the example workbooks.
 fn example_plans() -> Vec<(String, ExportPlan)> {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let mut paths: Vec<_> = std::fs::read_dir(&examples)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -363,46 +369,11 @@ fn libreoffice_agrees_on_the_example_workbooks() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// Differences between LibreOffice and Unicel that are understood and are
-/// not export defects. Anything else fails the test.
-const KNOWN_LIBREOFFICE_DIFFERENCES: &[(&str, &str)] = &[
-    ("RAND", "volatile: every evaluation is a new random number"),
-    (
-        "RANDBETWEEN",
-        "volatile: every evaluation is a new random number",
-    ),
-    (
-        "XLOOKUP",
-        "LibreOffice 24.2 has no XLOOKUP and shows #NAME?; Excel has it",
-    ),
-    (
-        "DATE",
-        "LibreOffice reads a year below 100 as 19xx/20xx; Excel and Unicel add it to 1900",
-    ),
-    (
-        "DAY",
-        "serials below 61: LibreOffice counts real days from 1899-12-30; Excel and Unicel include the fictitious 1900-02-29",
-    ),
-    (
-        "EDATE",
-        "serials below 61: LibreOffice counts real days from 1899-12-30; Excel and Unicel include the fictitious 1900-02-29",
-    ),
-    (
-        "TIME",
-        "Excel and Unicel truncate fractional parts; LibreOffice carries them over",
-    ),
-    (
-        "MODE",
-        "with several modes Excel and Unicel return the first met; LibreOffice differs",
-    ),
-    (
-        "PPMT",
-        "results around 1e-9 at an absurd interest rate differ by rounding noise",
-    ),
-];
-
-/// Every registered function with generic arguments, recalculated by
-/// LibreOffice. A difference must be one of the understood ones above.
+/// Every registered function with deliberately awkward arguments,
+/// recalculated by LibreOffice: every exported formula must come out as
+/// Unicel's value. Calls whose result depends on the application (dates
+/// before March 1900, tied modes, XLOOKUP) are exported in a portable form
+/// or as values, so there is nothing to excuse here.
 #[test]
 fn libreoffice_agrees_on_every_registered_function() {
     let Some(soffice) = soffice() else {
@@ -415,22 +386,14 @@ fn libreoffice_agrees_on_every_registered_function() {
         "registered functions: LibreOffice compared {compared} formula cells, {} differ",
         mismatches.len()
     );
-    assert!(compared > 0);
-    let unexplained: Vec<&String> = mismatches
-        .iter()
-        .filter(|m| {
-            !KNOWN_LIBREOFFICE_DIFFERENCES
-                .iter()
-                .any(|(name, _)| m.contains(&format!("Some(\"={name}(")))
-        })
-        .collect();
-    assert!(unexplained.is_empty(), "{unexplained:#?}");
+    assert!(compared > 1000, "only {compared} cells were compared");
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
 /// Date and money functions with realistic arguments, where LibreOffice
 /// and Excel agree: every one must be exported as a formula and
 /// recalculate to Unicel's value. (The all-functions test above feeds
-/// dates such as serial 3, where LibreOffice and Excel differ.)
+/// dates such as serial 3, which are exported as values.)
 #[test]
 fn libreoffice_agrees_on_dates_and_money() {
     let Some(soffice) = soffice() else {
