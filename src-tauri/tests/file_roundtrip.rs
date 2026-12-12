@@ -479,7 +479,7 @@ fn snapshot(wb: &Workbook) -> (Vec<SheetSnapshot>, BTreeMap<String, (usize, Stri
 
 #[test]
 fn every_example_workbook_loads_without_warnings_and_round_trips() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&examples)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))

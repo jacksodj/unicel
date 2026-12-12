@@ -249,7 +249,7 @@ fn every_registered_function_is_faithful_or_value_only() {
 /// The example workbooks: report how much is exported as formulas.
 #[test]
 fn example_workbooks_export_mostly_as_formulas() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))

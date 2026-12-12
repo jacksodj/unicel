@@ -484,6 +484,50 @@ defaults; the format version is unchanged.
   editing names now shows it; renaming a name is one atomic call; the
   display-mode toggle follows the opened file.
 
+### D39. The export does not depend on which application opens it
+
+**Decided.** The all-functions comparison with LibreOffice used to pass
+with a list of excused differences. Each was a case where spreadsheet
+applications themselves disagree, so the export now avoids them:
+- `XLOOKUP` (exact match, first to last) is written as
+  `INDEX(..., MATCH(..., 0))`, wrapped in `IFNA` when it has a fallback.
+  Only the newest Excel has `XLOOKUP`; LibreOffice 24 and Excel 2019 do
+  not. Other match or search modes export as values.
+- `DATE` with a year below 1900 is written with the 1900 added (Excel adds
+  it; LibreOffice reads a two-digit year as 19xx or 20xx). A month or day
+  beyond 32,767 exports as a value.
+- `TIME` with fractional arguments wraps them in `TRUNC` (Excel drops the
+  fraction; LibreOffice carries it over).
+- A date function given a date before 1 March 1900, and `MODE` when
+  several values tie, export as values.
+- Clock and random-number formulas are not compared at all.
+
+LibreOffice now agrees on every exported formula, with no exceptions:
+141 in the example workbooks, 89 in the fidelity workbook, 26 with
+realistic dates and money, and 1,668 across all 158 functions with
+deliberately awkward arguments. Numbers must agree to nine significant
+digits, or to 1e-8 for results that are zero but for rounding.
+
+### D40. One set of example workbooks
+
+**Decided.** The app bundles `src-tauri/examples/*.usheet`; the top-level
+`examples/` folder held older copies of four of them (three had drifted:
+rates stored as `USD` where the bundled files say `USD/GB` or `$/ft`) and
+lacked the tutorial. The bundled files are canonical: the top-level folder
+now holds identical copies, a test fails if they differ, the tests read
+the bundled folder (so all five are covered), and the stray tracked
+`.backup` file is removed. *To reverse:* restore the old files from git
+history.
+
+### D41. The build runs the frontend's lint and tests
+
+**Decided.** `npm run build` now runs `npm run check` (ESLint and the
+Vitest suite) first, through an npm `prebuild` script. CI already runs
+`npm run build` on all three platforms, so the frontend's lint and tests
+are enforced there without a workflow change. A release build takes about
+fifteen seconds longer. *To reverse:* delete the `prebuild` line in
+`package.json`.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -610,8 +654,9 @@ edits recalculate the sheet, and deleted references are real errors
   checks pass; merges are done by hand after the checks are green.
 - `main` carries one empty duplicate commit (`e804c01`) from a merge
   request that was retried after an ambiguous response.
-- The Excel export has been verified by LibreOffice recalculation, not by
-  opening it in Microsoft Excel.
+- The Excel export has been verified by LibreOffice recalculation (D39),
+  not by opening it in Microsoft Excel, which is not available where this
+  work was done.
 - CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
   `--all-targets`, so tests and examples are not linted there. They are
   clean today (checked locally on the toolchain CI uses). Adding the flag
@@ -648,11 +693,3 @@ edits recalculate the sheet, and deleted references are real errors
   recalculation stops at its pass limit.
 - `Sheet!A1` references are not in the grammar; names are the only way to
   read another sheet.
-- **Two example folders have drifted.** The app bundles
-  `src-tauri/examples/`; the docs and several tests use `/examples/`.
-  Three of the four shared workbooks differ between them, the tutorial
-  exists only in `src-tauri/examples/`, and a stray
-  `unit_conversion_tutorial.usheet.backup` is tracked there. The owner
-  should say which copies are canonical.
-- CI does not run `npm run lint` or `npm run test`; adding them needs a
-  workflow change (see O10).

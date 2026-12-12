@@ -5,6 +5,8 @@
   "description": "Unit-aware spreadsheet application",
   "scripts": {
     "dev": "vite",
+    "check": "npm run lint && vitest run",
+    "prebuild": "npm run check",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",

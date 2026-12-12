@@ -181,6 +181,6 @@ Open items are listed with their reasons under "Open questions" in
   currency formatting and the unit lists. Two components hold nearly all
   UI state, and the grid's key handling listens on `document`.
 - **"Active sheet" is still how most commands choose a sheet** (O11).
-- **CI** lints without `--all-targets` and does not run the frontend's
-  lint or tests; both need a workflow change this work could not push
-  (O10).
+- **CI** lints Rust without `--all-targets`; that needs a workflow change
+  this work could not push (O10). The frontend's lint and tests do run in
+  CI, through the build (D41).

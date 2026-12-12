@@ -531,6 +531,9 @@ impl Translator<'_, '_> {
         if !spec.arity.accepts(args.len()) {
             return Err(format!("{} has the wrong number of arguments", spec.name));
         }
+        if let Some(portable) = self.portable(spec.name, args) {
+            return portable;
+        }
         match spec.excel {
             ExcelExport::Native => self.native(spec.name, spec.name, args),
             ExcelExport::Renamed(excel_name) => self.native(spec.name, excel_name, args),
@@ -550,6 +553,165 @@ impl Translator<'_, '_> {
             ExcelExport::Custom => self.custom(spec.name, args),
             ExcelExport::ValueOnly => Err(format!("{} has no Excel equivalent", spec.name)),
         }
+    }
+
+    /// Calls whose result depends on which spreadsheet application opens
+    /// the file are written in a form every application computes the same
+    /// way, or as their value. `None` means the call needs no such care.
+    fn portable(&self, name: &str, args: &[Expr]) -> Option<Translated> {
+        let number = |expr: &Expr| self.eval(expr).ok().and_then(|v| v.as_number());
+        match name {
+            // Only the newest Excel has XLOOKUP (LibreOffice 24 and Excel
+            // 2019 do not); an exact first-to-last lookup is INDEX/MATCH.
+            "XLOOKUP" => Some(self.xlookup(args)),
+
+            // Excel adds 1900 to a year below 1900; LibreOffice reads a
+            // two-digit year as 19xx or 20xx. Writing the sum is the same
+            // in both.
+            "DATE" => {
+                // LibreOffice refuses a month or day beyond a 16-bit number.
+                if args[1..]
+                    .iter()
+                    .any(|a| number(a).is_some_and(|n| n.abs() > 32_767.0))
+                {
+                    return Some(Err(
+                        "a month or day this large is refused by other spreadsheet applications"
+                            .to_string(),
+                    ));
+                }
+                let year = number(&args[0])?;
+                if !(0.0..1900.0).contains(&year) {
+                    return None;
+                }
+                Some((|| {
+                    let year = XExpr::binary(
+                        BinOp::Add,
+                        XExpr::Call("TRUNC".to_string(), vec![self.expr(&args[0])?]),
+                        XExpr::Number(1900.0),
+                    );
+                    Ok(XExpr::Call(
+                        "DATE".to_string(),
+                        vec![year, self.expr(&args[1])?, self.expr(&args[2])?],
+                    ))
+                })())
+            }
+
+            // Excel drops the fraction of an hour, minute or second;
+            // LibreOffice carries it over. TRUNC makes both drop it.
+            "TIME" => {
+                if !args.iter().any(|a| number(a).is_some_and(|n| n.fract() != 0.0)) {
+                    return None;
+                }
+                Some(
+                    args.iter()
+                        .map(|a| Ok(XExpr::Call("TRUNC".to_string(), vec![self.expr(a)?])))
+                        .collect::<Result<Vec<_>, String>>()
+                        .map(|parts| XExpr::Call("TIME".to_string(), parts)),
+                )
+            }
+
+            // Excel's calendar has a 29 February 1900 that other
+            // applications do not, so a date before 1 March 1900 means a
+            // different day elsewhere.
+            "YEAR" | "MONTH" | "DAY" | "WEEKDAY" | "EDATE" | "EOMONTH" | "DATEDIF" | "DAYS" => {
+                let dates = if matches!(name, "DATEDIF" | "DAYS") { 2 } else { 1 };
+                let early = args
+                    .iter()
+                    .take(dates)
+                    .any(|a| number(a).is_some_and(|serial| serial < 61.0));
+                early.then(|| {
+                    Err(
+                        "a date before 1 March 1900 is a different day in other spreadsheet applications"
+                            .to_string(),
+                    )
+                })
+            }
+
+            // With several most-frequent values, applications disagree on
+            // which one MODE returns.
+            "MODE" => self.mode_is_tied(args).then(|| {
+                Err("several values tie for the mode; spreadsheet applications return different ones"
+                    .to_string())
+            }),
+
+            _ => None,
+        }
+    }
+
+    /// `XLOOKUP(value, lookup, return, [if_not_found], [match_mode],
+    /// [search_mode])` as `INDEX(return, MATCH(value, lookup, 0))`, for an
+    /// exact match searched first to last.
+    fn xlookup(&self, args: &[Expr]) -> Translated {
+        let setting = |index: usize, default: f64| match args.get(index) {
+            None => Some(default),
+            Some(expr) => self.eval(expr).ok().and_then(|v| v.as_number()),
+        };
+        if setting(4, 0.0) != Some(0.0) || setting(5, 1.0) != Some(1.0) {
+            return Err("this XLOOKUP match or search mode has no portable form".to_string());
+        }
+        // MATCH reads `*` and `?` as wildcards; an exact XLOOKUP does not.
+        if let Ok(value) = self.eval(&args[0]) {
+            if value.as_text().is_some_and(|t| t.contains(['*', '?', '~'])) {
+                return Err("the lookup text contains wildcard characters".to_string());
+            }
+        }
+        let found = XExpr::Call(
+            "INDEX".to_string(),
+            vec![
+                self.expr(&args[2])?,
+                XExpr::Call(
+                    "MATCH".to_string(),
+                    vec![
+                        self.expr(&args[0])?,
+                        self.expr(&args[1])?,
+                        XExpr::Number(0.0),
+                    ],
+                ),
+            ],
+        );
+        match args.get(3) {
+            Some(fallback) => Ok(XExpr::Call(
+                "IFNA".to_string(),
+                vec![found, self.expr(fallback)?],
+            )),
+            None => Ok(found),
+        }
+    }
+
+    /// Whether more than one value shares the highest count among the
+    /// numbers `MODE` would read.
+    fn mode_is_tied(&self, args: &[Expr]) -> bool {
+        let mut values: Vec<f64> = Vec::new();
+        for arg in args {
+            if let Expr::Range { start, end } = arg {
+                let corner = |e: &Expr| match e {
+                    Expr::CellRef { col, row } => Some(CellAddr::new(col.clone(), *row)),
+                    _ => None,
+                };
+                let (Some(a), Some(b)) = (corner(start), corner(end)) else {
+                    return true;
+                };
+                let Ok(range) = CellRange::new(&a, &b) else {
+                    return true;
+                };
+                values.extend(
+                    range
+                        .addresses()
+                        .filter_map(|addr| self.ctx.sheet.get(&addr).and_then(|c| c.as_number())),
+                );
+            } else if let Some(n) = self.eval(arg).ok().and_then(|v| v.as_number()) {
+                values.push(n);
+            }
+        }
+        let mut counts: Vec<(u64, usize)> = Vec::new();
+        for value in values {
+            match counts.iter_mut().find(|(bits, _)| *bits == value.to_bits()) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((value.to_bits(), 1)),
+            }
+        }
+        let highest = counts.iter().map(|(_, count)| *count).max().unwrap_or(0);
+        counts.iter().filter(|(_, count)| *count == highest).count() > 1
     }
 
     /// Dedicated rewrites for functions annotated `Custom`.
