@@ -1,29 +1,13 @@
 // The cell wire format sent by the backend, and its conversion to the
 // frontend cell model.
 //
-// The wire types mirror `CellData` / `CellValueData` in
-// `src-tauri/src/commands/workbook.rs` exactly: `Option<String>` arrives as
-// `null`, and the value is tagged with `type` in PascalCase.
+// The wire types (`CellData`, `CellValueData`) are declared in `./dtos`
+// with the other command DTOs.
 
 import type { Cell, CellValue } from '../types/workbook';
+import type { CellData, CellValueData } from './dtos';
 
-export type CellValueData =
-  | { type: 'Empty' }
-  | { type: 'Number'; value: number }
-  | { type: 'Text'; text: string }
-  | { type: 'Error'; message: string };
-
-export interface CellData {
-  value: CellValueData;
-  storage_unit: string;
-  display_unit: string | null;
-  formula: string | null;
-  warning: string | null;
-  /** What the grid shows (value, in the unit shown, with that unit). */
-  display_text: string;
-  /** What an editor starts with (the formula, or the value with its storage unit). */
-  edit_text: string;
-}
+export type { CellData, CellValueData } from './dtos';
 
 function toCellValue(data: CellValueData): CellValue {
   switch (data.type) {

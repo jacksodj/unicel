@@ -28,4 +28,5 @@ export interface CellAddress {
   row: number; // Row number (1, 2, 3, ...)
 }
 
-export type DisplayMode = 'AsEntered' | 'Metric' | 'Imperial';
+/** The display mode, as the backend names it (declared with the command DTOs). */
+export type { DisplayMode } from '../api/dtos';

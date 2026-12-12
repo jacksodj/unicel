@@ -6,7 +6,11 @@
 // command error reads it through these helpers so both shapes (and a thrown
 // `Error`, e.g. from the dialog plugin) give a readable message.
 
-/** The object shape of a typed command error. */
+/**
+ * The object shape of a typed command error, as read here: `kind` is any
+ * string, so an unknown kind still reads. The exact wire type, with the
+ * kinds the backend sends, is `CommandErrorData` in `./dtos`.
+ */
 export interface CommandError {
   kind: string;
   message: string;

@@ -3,73 +3,30 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 
-import type { DisplayMode } from '../types/workbook';
-import type { CellData } from './cells';
+import type {
+  CellData,
+  DisplayMode,
+  HistoryState,
+  LoadWarning,
+  MetricSystem,
+  NamedRangeInfo,
+  UnitGroup,
+  UnitPreferences,
+  WorkbookInfo,
+} from './dtos';
 
-export type { CellData, CellValueData } from './cells';
-
-// Types matching the Rust DTOs in src-tauri/src/commands and src-tauri/src/core/settings.rs
-export interface WorkbookInfo {
-  name: string;
-  sheet_names: string[];
-  active_sheet_index: number;
-  is_dirty: boolean;
-}
-
-export interface UnitPreferences {
-  metric_system: 'CGS' | 'MKS';
-  metric_length: string;
-  metric_mass: string;
-  metric_time: string;
-  imperial_length: string;
-  imperial_mass: string;
-  imperial_time: string;
-  digital_storage_unit: string;
-  time_rate_unit: string;
-  currency: string;
-  currency_rates: Record<string, number>;
-  metric_temperature: string;
-  imperial_temperature: string;
-}
-
-/** A unit the preferences can choose (`core::display::UnitOption`). */
-export interface UnitOption {
-  symbol: string;
-  label: string;
-  /** The system it belongs to; null for units both use (time, bytes). */
-  system: 'metric' | 'imperial' | null;
-}
-
-/** The units of one dimension (`core::display::UnitGroup`). */
-export interface UnitGroup {
-  dimension: string;
-  units: UnitOption[];
-}
-
-export interface NamedRangeInfo {
-  name: string;
-  sheet_index: number;
-  cell_address: string;
-}
-
-/** What Undo and Redo would do (`commands::HistoryState`). */
-export interface HistoryState {
-  can_undo: boolean;
-  can_redo: boolean;
-  /** The step Undo would undo ("Edit B3"), if any. */
-  undo_label: string | null;
-  /** The step Redo would redo, if any. */
-  redo_label: string | null;
-}
-
-/** Something in a loaded file that could not be read as written (`formats::json::LoadWarning`). */
-export interface LoadWarning {
-  /** The sheet concerned, as named in the file. */
-  sheet: string | null;
-  /** The cell concerned, as written in the file. */
-  cell: string | null;
-  message: string;
-}
+// The command DTO types live in `./dtos`; re-exported for existing importers.
+export type {
+  CellData,
+  CellValueData,
+  HistoryState,
+  LoadWarning,
+  NamedRangeInfo,
+  UnitGroup,
+  UnitOption,
+  UnitPreferences,
+  WorkbookInfo,
+} from './dtos';
 
 // Tauri command wrappers.
 //
@@ -141,7 +98,7 @@ export const tauriApi = {
   },
 
   /** Choose CGS or MKS; the backend sets the metric length and mass units to match. */
-  async setMetricSystem(system: 'CGS' | 'MKS'): Promise<void> {
+  async setMetricSystem(system: MetricSystem): Promise<void> {
     return invoke('set_metric_system', { system });
   },
 
