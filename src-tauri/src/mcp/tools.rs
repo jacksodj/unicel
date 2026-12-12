@@ -772,31 +772,38 @@ fn range_value_to_cell(value: &Value, library: &UnitLibrary) -> Result<Cell, Str
 }
 
 /// Set cells on one sheet, then recalculate. If any cell is refused (a
-/// formula that does not parse, a circular reference) the cells already set
-/// are put back as they were and nothing changes.
+/// formula that does not parse, a circular reference, on one sheet or
+/// across sheets) the cells already set are put back as they were and
+/// nothing changes.
 fn write_cells(
     workbook: &mut Workbook,
     index: usize,
     cells: Vec<(CellAddr, Cell)>,
 ) -> Result<(), String> {
-    let sheet = workbook
-        .get_sheet_mut(index)
-        .ok_or_else(|| format!("No sheet at index {index}"))?;
+    if index >= workbook.sheet_count() {
+        return Err(format!("No sheet at index {index}"));
+    }
+    // The workbook registers what each formula reads on every sheet, so a
+    // cycle through another sheet is refused like one on this sheet.
     let mut previous: Vec<(CellAddr, Option<Cell>)> = Vec::with_capacity(cells.len());
     for (addr, cell) in cells {
-        let old = sheet.get(&addr).cloned();
-        if let Err(error) = sheet.set(addr.clone(), cell) {
-            for (addr, old) in previous.into_iter().rev() {
-                match old {
-                    // The old cell was accepted before, so it is again.
-                    Some(old) => {
-                        let _ = sheet.set(addr, old);
-                    }
-                    None => {
-                        sheet.remove(&addr);
+        let old = workbook
+            .get_sheet(index)
+            .and_then(|sheet| sheet.get(&addr))
+            .cloned();
+        if let Err(error) = workbook.set_cell(index, addr.clone(), cell) {
+            if let Some(sheet) = workbook.get_sheet_mut(index) {
+                for (addr, old) in previous.into_iter().rev() {
+                    match old {
+                        Some(old) => sheet.set_deferred(addr, old),
+                        None => {
+                            sheet.remove(&addr);
+                        }
                     }
                 }
             }
+            workbook.rebuild_dependencies();
+            document::recalculate_all(workbook)?;
             return Err(format!("Cannot write {addr}: {error}"));
         }
         previous.push((addr, old));

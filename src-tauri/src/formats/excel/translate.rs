@@ -7,8 +7,8 @@
 //! `CONVERT`) the Excel formula must apply the same factor explicitly.
 //!
 //! The translator does not re-derive unit algebra. It asks the real engine:
-//! the unit of any operand is found by evaluating that operand with the
-//! sheet's own evaluator (`Sheet::evaluate_expr_result`), and conversion
+//! the unit of any operand is found by evaluating that operand as the
+//! formula's cell would (`Workbook::evaluate_expr`), and conversion
 //! factors come from [`Arithmetic`] itself (`align` for additive operations
 //! and comparisons, `multiply`/`divide` on unit values for the scale factor
 //! of a product). Functions are exported according to their
@@ -21,14 +21,16 @@ use super::conversions::{ConversionTable, FactorKind};
 use super::plain::PlainError;
 use crate::core::address::{column_to_number, number_to_column, CellAddr, CellRange};
 use crate::core::cell::CellValue;
+use crate::core::formula::ast::quote_sheet_name;
 use crate::core::formula::Category;
 use crate::core::formula::{
     Arithmetic, EvalError, EvalResult, ExcelExport, Expr, FunctionRegistry,
 };
 use crate::core::table::Sheet;
 use crate::core::units::{parse_unit, Unit, UnitLibrary};
+use crate::core::workbook::Workbook;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 
 /// How one formula cell is exported.
@@ -148,9 +150,10 @@ pub enum XExpr {
     Number(f64),
     Text(String),
     Bool(bool),
-    /// An A1 reference on the same sheet, e.g. `C3`.
+    /// An A1 reference, e.g. `C3`, or on another sheet, `'My Sheet'!C3`.
     Ref(String),
-    /// A range between two A1 references.
+    /// A range between two A1 references; the first may carry the sheet
+    /// (`Data!C1:E3`).
     Range(String, String),
     /// A defined name.
     Name(String),
@@ -244,10 +247,10 @@ pub type PlainEval<'a> = dyn Fn(&str) -> Result<EvalResult, PlainError> + 'a;
 
 /// What the translator needs to know about the sheet being exported.
 pub struct TranslateContext<'a> {
-    /// The sheet the formula lives on (the unit oracle).
-    pub sheet: &'a Sheet,
-    /// Workbook-level named values, as the sheet evaluates them.
-    pub named_values: &'a HashMap<String, (f64, Unit)>,
+    /// The workbook (the unit oracle: sub-expressions are evaluated in it).
+    pub workbook: &'a Workbook,
+    /// Index of the sheet the formula lives on.
+    pub sheet_index: usize,
     /// Named references that exist as Excel defined names.
     pub defined_names: &'a HashSet<String>,
     /// Unit library (for conversion factors).
@@ -262,7 +265,7 @@ pub struct TranslateContext<'a> {
     pub plain: Option<&'a PlainEval<'a>>,
 }
 
-/// Translate a formula. Pure: reads the sheet, writes nothing but the
+/// Translate a formula. Pure: reads the workbook, writes nothing but the
 /// conversion table.
 pub fn translate(expr: &Expr, ctx: &TranslateContext<'_>) -> Translation {
     match (Translator { ctx }).expr(expr) {
@@ -289,9 +292,82 @@ struct Translator<'c, 'a> {
 impl Translator<'_, '_> {
     /// The engine's value for a sub-expression.
     fn eval(&self, expr: &Expr) -> Result<EvalResult, EvalError> {
-        self.ctx
-            .sheet
-            .evaluate_expr_result(expr, Some(self.ctx.named_values))
+        self.ctx.workbook.evaluate_expr(self.ctx.sheet_index, expr)
+    }
+
+    /// The sheet a reference reads: the formula's own (`None`) or the one
+    /// named, with the name as Excel writes it before `!` (`Data!`,
+    /// `'My Sheet'!`; empty for the formula's own sheet).
+    fn target_sheet(&self, name: Option<&str>) -> Result<(&Sheet, String), String> {
+        let workbook = self.ctx.workbook;
+        let index = match name {
+            None => self.ctx.sheet_index,
+            Some(name) => workbook.sheet_index(name).ok_or_else(|| {
+                format!("the formula refers to a sheet '{name}' that does not exist")
+            })?,
+        };
+        let sheet = workbook
+            .get_sheet(index)
+            .ok_or_else(|| "the formula's sheet does not exist".to_string())?;
+        let prefix = match name {
+            None => String::new(),
+            // Excel writes `'Bob''s'!A1`, but Gnumeric cannot read the
+            // doubled apostrophe, so the export would depend on the
+            // application (see D39).
+            Some(_) if sheet.name().contains('\'') => {
+                return Err(format!(
+                    "the sheet name '{}' contains an apostrophe, which other spreadsheet \
+                     applications cannot read in a formula",
+                    sheet.name()
+                ))
+            }
+            Some(_) => format!("{}!", quote_sheet_name(sheet.name())),
+        };
+        Ok((sheet, prefix))
+    }
+
+    /// A range argument (`A1:B3` or `Data!A1:B3`): the sheet it reads and
+    /// the rectangle. `None` for any other argument.
+    fn range_target(&self, expr: &Expr) -> Option<Result<(&Sheet, CellRange), String>> {
+        let (name, start, end) = match expr {
+            Expr::Range { start, end } => (None, start, end),
+            Expr::SheetRef { sheet, reference } => match reference.as_ref() {
+                Expr::Range { start, end } => (Some(sheet.as_str()), start, end),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let corner = |e: &Expr| match e {
+            Expr::CellRef { col, row } => Ok(CellAddr::new(col.clone(), *row)),
+            _ => Err("a range must join two cell references".to_string()),
+        };
+        Some((|| {
+            let (sheet, _) = self.target_sheet(name)?;
+            let range =
+                CellRange::new(&corner(start)?, &corner(end)?).map_err(|e| e.to_string())?;
+            Ok((sheet, range))
+        })())
+    }
+
+    /// A cell reference or a range, on the formula's own sheet (`sheet` is
+    /// `None`) or on another, in Excel's syntax with the doubled layout.
+    fn reference(&self, sheet: Option<&str>, reference: &Expr) -> Translated {
+        let (_, prefix) = self.target_sheet(sheet)?;
+        match reference {
+            Expr::CellRef { col, row } => excel_ref(col, *row)
+                .map(|r| XExpr::Ref(format!("{prefix}{r}")))
+                .ok_or_else(|| format!("invalid cell reference {col}{row}")),
+            Expr::Range { start, end } => match (start.as_ref(), end.as_ref()) {
+                (Expr::CellRef { col: c1, row: r1 }, Expr::CellRef { col: c2, row: r2 }) => {
+                    match (excel_ref(c1, *r1), excel_ref(c2, *r2)) {
+                        (Some(a), Some(b)) => Ok(XExpr::Range(format!("{prefix}{a}"), b)),
+                        _ => Err("invalid range".to_string()),
+                    }
+                }
+                _ => Err("a range must join two cell references".to_string()),
+            },
+            _ => Err("a sheet reference must name a cell or a range".to_string()),
+        }
     }
 
     fn arithmetic(&self) -> Arithmetic<'_> {
@@ -307,9 +383,8 @@ impl Translator<'_, '_> {
             Expr::String(s) => Ok(XExpr::Text(s.clone())),
             Expr::Boolean(b) => Ok(XExpr::Bool(*b)),
             Expr::RefError => Err("the formula refers to a deleted row or column".to_string()),
-            Expr::CellRef { col, row } => excel_ref(col, *row)
-                .map(XExpr::Ref)
-                .ok_or_else(|| format!("invalid cell reference {col}{row}")),
+            Expr::CellRef { .. } | Expr::Range { .. } => self.reference(None, expr),
+            Expr::SheetRef { sheet, reference } => self.reference(Some(sheet), reference),
             Expr::NamedRef { name } => {
                 if self.ctx.defined_names.contains(name) {
                     Ok(XExpr::Name(name.clone()))
@@ -319,15 +394,6 @@ impl Translator<'_, '_> {
                     ))
                 }
             }
-            Expr::Range { start, end } => match (start.as_ref(), end.as_ref()) {
-                (Expr::CellRef { col: c1, row: r1 }, Expr::CellRef { col: c2, row: r2 }) => {
-                    match (excel_ref(c1, *r1), excel_ref(c2, *r2)) {
-                        (Some(a), Some(b)) => Ok(XExpr::Range(a, b)),
-                        _ => Err("invalid range".to_string()),
-                    }
-                }
-                _ => Err("a range must join two cell references".to_string()),
-            },
             Expr::Add(l, r) => self.additive(BinOp::Add, l, r),
             Expr::Subtract(l, r) => self.additive(BinOp::Sub, l, r),
             Expr::Multiply(l, r) => self.product(BinOp::Mul, l, r),
@@ -701,21 +767,15 @@ impl Translator<'_, '_> {
     fn mode_is_tied(&self, args: &[Expr]) -> bool {
         let mut values: Vec<f64> = Vec::new();
         for arg in args {
-            if let Expr::Range { start, end } = arg {
-                let corner = |e: &Expr| match e {
-                    Expr::CellRef { col, row } => Some(CellAddr::new(col.clone(), *row)),
-                    _ => None,
-                };
-                let (Some(a), Some(b)) = (corner(start), corner(end)) else {
-                    return true;
-                };
-                let Ok(range) = CellRange::new(&a, &b) else {
+            if let Some(target) = self.range_target(arg) {
+                let Ok((sheet, range)) = target else {
                     return true;
                 };
                 values.extend(
-                    range
-                        .addresses()
-                        .filter_map(|addr| self.ctx.sheet.get(&addr).and_then(|c| c.as_number())),
+                    sheet
+                        .cells_in(&range)
+                        .into_iter()
+                        .filter_map(|(_, cell)| cell.as_number()),
                 );
             } else if let Some(n) = self.eval(arg).ok().and_then(|v| v.as_number()) {
                 values.push(n);
@@ -844,8 +904,8 @@ impl Translator<'_, '_> {
         let mut range_units: Vec<Unit> = Vec::new();
         let mut scalars: Vec<Option<EvalResult>> = Vec::with_capacity(args.len());
         for arg in args {
-            if let Expr::Range { start, end } = arg {
-                let unit = self.range_unit(start, end)?;
+            if let Some(target) = self.range_target(arg) {
+                let unit = self.range_unit(target?)?;
                 if let Some(unit) = unit {
                     units.push(unit.clone());
                     range_units.push(unit);
@@ -926,17 +986,9 @@ impl Translator<'_, '_> {
     /// The single unit of the numbers in a range, `None` when it holds no
     /// numbers. A range mixing units, or holding an error (Unicel skips it,
     /// Excel propagates it), cannot be exported natively.
-    fn range_unit(&self, start: &Expr, end: &Expr) -> Result<Option<Unit>, String> {
-        let corner = |e: &Expr| match e {
-            Expr::CellRef { col, row } => Ok(CellAddr::new(col.clone(), *row)),
-            _ => Err("a range must join two cell references".to_string()),
-        };
-        let range = CellRange::new(&corner(start)?, &corner(end)?).map_err(|e| e.to_string())?;
+    fn range_unit(&self, (sheet, range): (&Sheet, CellRange)) -> Result<Option<Unit>, String> {
         let mut unit: Option<Unit> = None;
-        for addr in range.addresses() {
-            let Some(cell) = self.ctx.sheet.get(&addr) else {
-                continue;
-            };
+        for (addr, cell) in sheet.cells_in(&range) {
             match cell.value() {
                 CellValue::Number(_) => match &unit {
                     None => unit = Some(cell.storage_unit().clone()),
@@ -1145,14 +1197,13 @@ mod tests {
 
     fn print(formula: &str) -> String {
         // Translate a formula over an empty sheet; only structure matters.
-        let sheet = Sheet::new();
-        let named = HashMap::new();
+        let workbook = Workbook::new("t");
         let names = HashSet::new();
         let library = UnitLibrary::new();
         let conversions = RefCell::new(ConversionTable::default());
         let ctx = TranslateContext {
-            sheet: &sheet,
-            named_values: &named,
+            workbook: &workbook,
+            sheet_index: 0,
             defined_names: &names,
             library: &library,
             registry: FunctionRegistry::standard(),
@@ -1231,42 +1282,41 @@ mod tests {
         assert_eq!(print("=(1>2)*5"), "(1>2)*5");
     }
 
-    fn unit_sheet() -> (Sheet, UnitLibrary) {
+    fn unit_sheet() -> (Workbook, UnitLibrary) {
         let library = UnitLibrary::new();
-        let mut sheet = Sheet::new();
+        let mut sheet = Workbook::new("t");
         let unit = |s: &str| parse_unit(s, &library).unwrap();
         sheet
-            .set(CellAddr::new("A", 1), Cell::new(1.0, unit("m")))
+            .set_cell(0, CellAddr::new("A", 1), Cell::new(1.0, unit("m")))
             .unwrap();
         sheet
-            .set(CellAddr::new("A", 2), Cell::new(50.0, unit("cm")))
+            .set_cell(0, CellAddr::new("A", 2), Cell::new(50.0, unit("cm")))
             .unwrap();
         sheet
-            .set(CellAddr::new("A", 3), Cell::new(20.0, unit("C")))
+            .set_cell(0, CellAddr::new("A", 3), Cell::new(20.0, unit("C")))
             .unwrap();
         sheet
-            .set(CellAddr::new("A", 4), Cell::new(68.0, unit("F")))
+            .set_cell(0, CellAddr::new("A", 4), Cell::new(68.0, unit("F")))
             .unwrap();
         sheet
-            .set(CellAddr::new("A", 5), Cell::new(100.0, unit("MB")))
+            .set_cell(0, CellAddr::new("A", 5), Cell::new(100.0, unit("MB")))
             .unwrap();
         sheet
-            .set(CellAddr::new("A", 6), Cell::new(2.0, unit("$/KB")))
+            .set_cell(0, CellAddr::new("A", 6), Cell::new(2.0, unit("$/KB")))
             .unwrap();
         (sheet, library)
     }
 
     fn translate_on(
-        sheet: &Sheet,
+        workbook: &Workbook,
         library: &UnitLibrary,
         formula: &str,
     ) -> (String, ConversionTable) {
-        let named = HashMap::new();
         let names = HashSet::new();
         let conversions = RefCell::new(ConversionTable::default());
         let ctx = TranslateContext {
-            sheet,
-            named_values: &named,
+            workbook,
+            sheet_index: 0,
             defined_names: &names,
             library,
             registry: FunctionRegistry::standard(),

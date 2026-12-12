@@ -15,7 +15,7 @@ interface contracts, with what was changed as a result and what is left.
 | Unit parsing | Three parsers (formulas, typed cells, file loading) that disagreed | One parser with a strict and a lenient mode |
 | Command layer | 1,680 lines including unit parsing and conversion maths; string errors; `unwrap()` on every lock | Orchestration only; typed errors; no panics on locks; the rules are in `core` |
 | Excel export | One 1,835-line file rewriting formula text with string matching | `translate` / `plan` / `write`, with an invariant checked for every formula |
-| Tests | Example-based Rust tests only; no frontend tests | 1,014 Rust tests, including five property-based suites and recalculation of the export by LibreOffice and Gnumeric; 180 frontend tests |
+| Tests | Example-based Rust tests only; no frontend tests | 1,044 Rust tests, including five property-based suites and recalculation of the export by LibreOffice and Gnumeric; 180 frontend tests |
 | CI | Red on `main` (lint) | Green on Linux, macOS and Windows |
 
 ## Findings and what was done, by principle

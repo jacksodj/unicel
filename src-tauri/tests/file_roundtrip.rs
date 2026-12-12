@@ -5,9 +5,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use unicel_lib::commands::workbook::{
-    create_named_range_impl, create_workbook_impl, delete_row_impl, get_load_warnings_impl,
-    get_sheet_cells_impl, get_workbook_info_impl, load_workbook_impl, save_workbook_impl,
-    set_cell_impl, set_column_width_impl, AppState, CellValueData,
+    add_sheet_impl, create_named_range_impl, create_workbook_impl, delete_row_impl,
+    get_load_warnings_impl, get_sheet_cells_impl, get_workbook_info_impl, load_workbook_impl,
+    rename_sheet_impl, save_workbook_impl, set_cell_impl, set_column_width_impl, AppState,
+    CellValueData,
 };
 use unicel_lib::core::cell::CellValue;
 use unicel_lib::core::table::CellAddr;
@@ -128,6 +129,67 @@ fn after_loading_a_name_on_one_sheet_drives_formulas_on_another() {
         .unwrap()
         .as_number();
     assert_eq!(total, Some(300.0));
+}
+
+// ---------------------------------------------------------------------------
+// References to other sheets
+// ---------------------------------------------------------------------------
+
+/// Formulas are stored as text, so references to other sheets need no new
+/// format: a file with formulas that read later sheets (and earlier ones,
+/// through ranges and quoted names) loads to the same values, keeps
+/// recalculating across sheets, and saves to the same file.
+#[test]
+fn formulas_that_read_other_sheets_round_trip_whatever_the_sheet_order() {
+    let dir = temp_dir("cross_sheet");
+    let path = dir.join("cross.usheet");
+
+    let state = AppState::default();
+    create_workbook_impl(&state, "t".into()).unwrap();
+    add_sheet_impl(&state).unwrap();
+    add_sheet_impl(&state).unwrap();
+    rename_sheet_impl(&state, 2, "Last Sheet".into()).unwrap();
+    let set = |sheet: usize, a1: &str, text: &str| {
+        set_cell_impl(&state, Some(sheet), a1.into(), text.into()).unwrap();
+    };
+    // Sheet1 reads sheets that come after it; the last reads the first.
+    set(0, "A1", "=SUM(Sheet2!A1:A3) + 'Last Sheet'!B1");
+    set(0, "A2", "='last sheet'!B2 * 2");
+    set(1, "A1", "1 m");
+    set(1, "A2", "50 cm");
+    set(1, "A3", "=Sheet1!B1 * 1 m");
+    set(0, "B1", "4");
+    set(2, "B1", "10 cm");
+    set(2, "B2", "=Sheet1!B1 + Sheet2!A1");
+    let before = state.with_workbook(|wb| Ok(snapshot(wb))).unwrap();
+    assert_eq!(number(&state, "A1"), Some(5.6));
+    save_workbook_impl(&state, path_string(&path)).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("=SUM(Sheet2!A1:A3) + 'Last Sheet'!B1"));
+
+    let loaded = AppState::default();
+    load_workbook_impl(&loaded, path_string(&path)).unwrap();
+    assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
+    let after = loaded.with_workbook(|wb| Ok(snapshot(wb))).unwrap();
+    assert_eq!(after, before);
+
+    // Still connected across sheets after the load.
+    set_cell_impl(&loaded, Some(1), "A1".into(), "2 m".into()).unwrap();
+    assert_eq!(number(&loaded, "A1"), Some(6.6));
+    assert_eq!(number(&loaded, "A2"), Some(12.0));
+
+    // Saving the loaded workbook again writes the same sheets.
+    let again = dir.join("again.usheet");
+    set_cell_impl(&loaded, Some(1), "A1".into(), "1 m".into()).unwrap();
+    save_workbook_impl(&loaded, path_string(&again)).unwrap();
+    let sheets = |path: &Path| {
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        json["workbook"]["sheets"].clone()
+    };
+    assert_eq!(sheets(&again), sheets(&path));
+
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 // ---------------------------------------------------------------------------

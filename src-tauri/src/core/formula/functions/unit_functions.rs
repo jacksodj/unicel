@@ -42,18 +42,28 @@ fn target_unit(scope: &CallScope<'_>, target: &Expr) -> Result<Unit, EvalError> 
     let parse = |text: &str| {
         parse_unit(text, scope.library()).map_err(|_| EvalError::UnknownUnit(text.to_string()))
     };
+    let from_cell = |content: CellContent, addr: &CellAddr| match content {
+        CellContent::Missing => Err(EvalError::CellNotFound(addr.to_string())),
+        // A text cell names the unit; any other cell lends its own.
+        CellContent::Text(text) => parse(text.as_str()),
+        CellContent::Number(_, unit) => Ok(unit),
+        CellContent::Empty | CellContent::Error(_) => Ok(Unit::dimensionless()),
+    };
     match target {
         Expr::NumberWithUnit { unit, .. } => parse(unit),
         Expr::CellRef { col, row } => {
             let addr = CellAddr::new(col.clone(), *row);
-            match scope.context().cell(&addr)? {
-                CellContent::Missing => Err(EvalError::CellNotFound(addr.to_string())),
-                // A text cell names the unit; any other cell lends its own.
-                CellContent::Text(text) => parse(text.as_str()),
-                CellContent::Number(_, unit) => Ok(unit),
-                CellContent::Empty | CellContent::Error(_) => Ok(Unit::dimensionless()),
-            }
+            from_cell(scope.context().cell(&addr)?, &addr)
         }
+        Expr::SheetRef { sheet, reference } => match reference.as_ref() {
+            Expr::CellRef { col, row } => {
+                let addr = CellAddr::new(col.clone(), *row);
+                from_cell(scope.context().sheet_cell(sheet, &addr)?, &addr)
+            }
+            _ => Err(EvalError::InvalidOperation(
+                "CONVERT target unit must be a single cell".to_string(),
+            )),
+        },
         _ => Err(EvalError::InvalidOperation(
             "CONVERT target unit must be specified as '1 unit' (e.g., 1km) or a cell reference"
                 .to_string(),

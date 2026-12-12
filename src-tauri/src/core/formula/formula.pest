@@ -34,6 +34,7 @@ percent_op = { "%" }
 // Primary expressions
 primary = _{
     "(" ~ comparison ~ ")" |
+    sheet_cell |
     function_call |
     string_literal |
     ref_error |
@@ -82,6 +83,18 @@ cell_ref = @{ col_ref ~ row_ref }
 col_ref = @{ ASCII_ALPHA_UPPER+ }
 row_ref = @{ ASCII_DIGIT+ }
 
+// A cell on another sheet (Excel's syntax): `Sheet2!A1`, `'My Sheet'!A1`.
+// A name that is not a plain identifier is quoted, with `''` standing for
+// one apostrophe. Nothing else in the language contains `!` outside a
+// string (`#REF!` starts with `#`), so trying this first is unambiguous:
+// `SUM(`, `TRUE`, `A1`, `rate` and unit literals all fail at the missing `!`.
+// No spaces are allowed inside the reference.
+sheet_cell = ${ sheet_name ~ "!" ~ cell_ref }
+sheet_name = _{ quoted_sheet_name | bare_sheet_name }
+quoted_sheet_name = ${ "'" ~ quoted_sheet_text ~ "'" }
+quoted_sheet_text = @{ ("''" | !"'" ~ ANY)+ }
+bare_sheet_name = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
+
 // Named reference (e.g., revenue, tax_rate, conversion_usd_to_eur)
 // Must start with lowercase letter or underscore to distinguish from cell refs
 // Can contain letters, numbers, underscores
@@ -91,7 +104,10 @@ named_ref = @{ (ASCII_ALPHA_LOWER | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
 function_call = { function_name ~ "(" ~ arg_list? ~ ")" }
 function_name = @{ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "." | "_")* }
 arg_list = { arg ~ ("," ~ arg)* }
-arg = { range | comparison }
+arg = { sheet_range | range | comparison }
 
 // Cell range (e.g., A1:B10)
 range = { cell_ref ~ ":" ~ cell_ref }
+
+// Cell range on another sheet (e.g., Sheet2!A1:B10, 'My Sheet'!A1:B10)
+sheet_range = { sheet_cell ~ ":" ~ cell_ref }
