@@ -10,7 +10,9 @@ mod excel_support;
 use excel_support::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use unicel_lib::formats::excel::{write_plan, ExportPlan, ExportValue, WriteOptions};
+use unicel_lib::formats::excel::{
+    write_plan, write_plan_with_check, ExportPlan, ExportValue, WriteOptions, CHECK_SHEET,
+};
 
 fn soffice() -> Option<PathBuf> {
     program_on_path("soffice")
@@ -359,4 +361,49 @@ fn libreoffice_agrees_on_dates_and_money() {
     let (compared, mismatches) = check_with_libreoffice(&soffice, "dates", &plans);
     assert_eq!(compared, formulas);
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// The self-checking export (the file to open in Excel): its own check
+/// sheet, recalculated by LibreOffice, counts no failures, and does count
+/// a planted wrong value.
+#[test]
+fn libreoffice_reads_the_self_check_sheet() {
+    let Some(soffice) = soffice() else {
+        println!("NOTICE: soffice is not on PATH; skipping the LibreOffice check");
+        return;
+    };
+    let dir = scratch_dir("lo-check");
+    let mut checked = 0;
+    for (index, (name, plan)) in check_plans().into_iter().enumerate() {
+        let xlsx = dir.join(format!("{name}.xlsx"));
+        write_plan_with_check(&plan, &xlsx).unwrap();
+        let profile = profile(&dir.join(format!("p{index}")), true);
+        let rows = recalculated_sheet(&soffice, &xlsx, &profile, CHECK_SHEET);
+        let (failed, total) = check_sheet_totals(&rows);
+        println!("LibreOffice check sheet {name}: {failed} of {total} differ");
+        assert_eq!(total, checked_formulas(&plan), "{name}");
+        assert_eq!(failed, 0, "{name}");
+        assert_eq!(rows[2][1], "ALL MATCH", "{name}");
+        checked += total;
+    }
+    assert!(checked > 2000, "{checked}");
+
+    let mut plan = fidelity_workbook().plan();
+    let e1 = plan.sheets[0]
+        .cells
+        .iter_mut()
+        .find(|c| c.address.to_string() == "E1")
+        .unwrap();
+    e1.value = ExportValue::Number(999.0);
+    let xlsx = dir.join("wrong.xlsx");
+    write_plan_with_check(&plan, &xlsx).unwrap();
+    let rows = recalculated_sheet(
+        &soffice,
+        &xlsx,
+        &profile(&dir.join("pw"), true),
+        CHECK_SHEET,
+    );
+    assert_eq!(check_sheet_totals(&rows).0, 1);
+    assert_eq!(rows[2][1], "DIFFERENCES FOUND");
+    std::fs::remove_dir_all(&dir).ok();
 }

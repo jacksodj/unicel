@@ -820,6 +820,32 @@ the export untouched, and it is a small additive field in the file.
 (Excel would keep the date format); lookups returning a date show the
 serial.
 
+### D52. A self-checking export, to verify in Microsoft Excel itself
+
+**Decided.** Excel is not available where this work was done, so the
+export has been checked by LibreOffice and Gnumeric (D39, D44) but not by
+Excel. To make that last check a one-minute job for the owner,
+`write_plan_with_check` writes an export whose first sheet, `Excel Check`,
+lists every exported formula with Unicel's value beside the value the
+opening application computes, marks each `OK` or `FAIL`, and counts the
+failures in `B1` (`B3` reads `ALL MATCH` or `DIFFERENCES FOUND`). Formulas
+carry no cached results, so the application has to calculate them.
+
+```
+cd src-tauri && cargo run --example excel_check -- <output directory>
+```
+
+writes nine workbooks (fidelity, cross-sheet, dates and money, the five
+examples, all functions): 2,206 formulas. In each, `B1` should be 0.
+- The sheet itself is tested: recalculated by LibreOffice it reports 0
+  failures in every workbook, by Gnumeric only the 41 known deviations
+  (D44), and a planted wrong value is reported as 1 failure by both.
+- Numbers match to nine significant digits (or 1e-8 near zero), the
+  tolerance the automated checks use. Clock and random-number formulas and
+  text containing control characters are left out.
+- If Excel reports a difference, the row names the sheet, cell, Unicel
+  formula and exported formula.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -932,7 +958,9 @@ large ranges are read sparsely (D46).
   request that was retried after an ambiguous response.
 - The Excel export has been verified by recalculation in LibreOffice
   (D39) and Gnumeric (D44), not by opening it in Microsoft Excel, which
-  is not available where this work was done.
+  is not available where this work was done. **Owner action:** open the
+  self-checking workbooks (D52) in Excel and read `B1` on the first
+  sheet of each.
 - CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
   `--all-targets`, so tests and examples are not linted there. They are
   clean today (checked locally on the toolchain CI uses). Adding the flag

@@ -13,7 +13,9 @@ use excel_support::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use unicel_lib::formats::excel::{write_plan, ExportPlan, ExportValue, WriteOptions};
+use unicel_lib::formats::excel::{
+    write_plan, write_plan_with_check, ExportPlan, ExportValue, WriteOptions, CHECK_SHEET,
+};
 
 fn ssconvert() -> Option<PathBuf> {
     program_on_path("ssconvert")
@@ -322,4 +324,55 @@ fn gnumeric_agrees_on_every_registered_function() {
         "the known deviations changed: {:#?} ({counts:?})",
         outcome.deviations
     );
+}
+
+/// The self-checking export (the file to open in Excel): its own check
+/// sheet, recalculated by Gnumeric, counts no failures beyond Gnumeric's
+/// known deviations, and does count a planted wrong value.
+#[test]
+fn gnumeric_reads_the_self_check_sheet() {
+    let Some(ssconvert) = ssconvert() else {
+        println!("{NOTICE}");
+        return;
+    };
+    let dir = scratch_dir("gn-check");
+    let mut failures = 0;
+    let mut checked = 0;
+    for (name, plan) in check_plans() {
+        let xlsx = dir.join(format!("{name}.xlsx"));
+        write_plan_with_check(&plan, &xlsx).unwrap();
+        let rows = recalculated_sheets(&ssconvert, &xlsx, &[CHECK_SHEET]).remove(0);
+        let (failed, total) = check_sheet_totals(&rows);
+        println!("Gnumeric check sheet {name}: {failed} of {total} differ");
+        for row in rows
+            .iter()
+            .filter(|r| r.get(6).is_some_and(|c| c == "FAIL"))
+        {
+            println!("  FAIL {row:?}");
+        }
+        assert_eq!(total, checked_formulas(&plan), "{name}");
+        if name != "all_functions" {
+            assert_eq!(failed, 0, "{name}");
+        }
+        failures += failed;
+        checked += total;
+    }
+    // Only the known Gnumeric deviations (see the test above).
+    assert_eq!(failures, 41);
+    assert!(checked > 2000, "{checked}");
+
+    // A wrong expected value is caught.
+    let mut plan = fidelity_workbook().plan();
+    let e1 = plan.sheets[0]
+        .cells
+        .iter_mut()
+        .find(|c| c.address.to_string() == "E1")
+        .unwrap();
+    e1.value = ExportValue::Number(999.0);
+    let xlsx = dir.join("wrong.xlsx");
+    write_plan_with_check(&plan, &xlsx).unwrap();
+    let rows = recalculated_sheets(&ssconvert, &xlsx, &[CHECK_SHEET]).remove(0);
+    assert_eq!(check_sheet_totals(&rows).0, 1);
+    assert_eq!(rows[2][1], "DIFFERENCES FOUND");
+    std::fs::remove_dir_all(&dir).ok();
 }

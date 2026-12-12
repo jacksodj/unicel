@@ -29,7 +29,7 @@ pub use conversions::ConversionEntry;
 pub use plain::{evaluate_excel_formula, PlainError};
 pub use plan::{plan_export, DefinedName, ExportPlan, ExportValue, PlannedCell, PlannedSheet};
 pub use translate::{translate, TranslateContext, Translation};
-pub use writer::{write_plan, WriteOptions};
+pub use writer::{write_plan, write_plan_with_check, WriteOptions, CHECK_SHEET};
 
 use crate::core::workbook::Workbook;
 use std::path::Path;
