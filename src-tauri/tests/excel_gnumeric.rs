@@ -10,7 +10,6 @@
 mod excel_support;
 
 use excel_support::*;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use unicel_lib::formats::excel::{
@@ -63,49 +62,6 @@ fn recalculated_sheets(ssconvert: &Path, xlsx: &Path, sheets: &[&str]) -> Vec<Ve
 struct Comparison {
     compared: usize,
     mismatches: Vec<String>,
-    /// Cells where Gnumeric is known to differ from Excel, by reason.
-    deviations: BTreeMap<&'static str, usize>,
-}
-
-/// Places where Gnumeric 1.12 does not follow Excel. In each, Unicel and
-/// LibreOffice agree with what Microsoft documents for Excel, and Gnumeric
-/// gives the specific other answer named here; anything else is a mismatch.
-/// The tests assert how many cells each rule excuses, so a new disagreement
-/// cannot hide behind one.
-fn gnumeric_deviation(
-    unicel_formula: &str,
-    value: &ExportValue,
-    got: &str,
-) -> Option<&'static str> {
-    let function = unicel_formula
-        .trim_start_matches('=')
-        .split('(')
-        .next()
-        .unwrap_or_default();
-    let got_number = got.trim().parse::<f64>().ok();
-    match (function, value) {
-        // Excel: MAXIFS/MINIFS return 0 when no cell meets the criteria.
-        ("MAXIFS" | "MINIFS", ExportValue::Number(n)) if *n == 0.0 && got == "#DIV/0!" => {
-            Some("MAXIFS/MINIFS with no match: Excel 0, Gnumeric #DIV/0!")
-        }
-        // Excel: FACT truncates a fractional argument; Gnumeric uses gamma.
-        ("FACT", ExportValue::Number(n)) if n.fract() == 0.0 && got_number.is_some() => {
-            Some("FACT of a fraction: Excel truncates, Gnumeric interpolates")
-        }
-        // Excel: GCD/LCM truncate their arguments (0.05 becomes 0).
-        ("GCD" | "LCM", ExportValue::Number(n)) if *n == 0.0 && got == "#NUM!" => {
-            Some("GCD/LCM of a fraction below 1: Excel 0, Gnumeric #NUM!")
-        }
-        // Excel: RANK of a number that is not in the list is #N/A.
-        ("RANK", ExportValue::Error { code, .. }) if code == "#N/A" && got_number.is_some() => {
-            Some("RANK of a number not in the list: Excel #N/A, Gnumeric a rank")
-        }
-        // Excel: INDEX(cell, 1) is the cell; Gnumeric wants both indexes.
-        ("INDEX" | "XLOOKUP", ExportValue::Number(_)) if got == "#REF!" => {
-            Some("INDEX into a single cell with one index: Excel the cell, Gnumeric #REF!")
-        }
-        _ => None,
-    }
 }
 
 /// Compare every cell exported as a formula with Gnumeric's value.
@@ -138,12 +94,7 @@ fn compare(plan: &ExportPlan, sheet: usize, rows: &[Vec<String>]) -> Comparison 
             ExportValue::Empty => got.is_empty(),
         };
         result.compared += 1;
-        let known = (!ok)
-            .then(|| gnumeric_deviation(c.formula.as_deref().unwrap_or_default(), &c.value, &got))
-            .flatten();
-        if let Some(reason) = known {
-            *result.deviations.entry(reason).or_default() += 1;
-        } else if !ok {
+        if !ok {
             result.mismatches.push(format!(
                 "{} {:?} -> ={formula}: Unicel {:?}, Gnumeric {got:?}",
                 c.address, c.formula, c.value
@@ -181,10 +132,6 @@ fn check_with_gnumeric(
             }
             outcome.compared += comparison.compared;
             outcome.mismatches.extend(comparison.mismatches);
-            for (reason, count) in comparison.deviations {
-                println!("  {count} known Gnumeric deviation(s): {reason}");
-                *outcome.deviations.entry(reason).or_default() += count;
-            }
         }
     }
     std::fs::remove_dir_all(&dir).ok();
@@ -194,10 +141,9 @@ fn check_with_gnumeric(
 type Outcome = Comparison;
 
 impl Outcome {
-    /// Every compared cell agreed and no deviation rule was needed.
+    /// Every compared cell agreed.
     fn assert_exact(&self) {
         assert!(self.mismatches.is_empty(), "{:#?}", self.mismatches);
-        assert!(self.deviations.is_empty(), "{:#?}", self.deviations);
     }
 }
 
@@ -298,8 +244,11 @@ fn gnumeric_agrees_on_dates_and_money() {
 }
 
 /// Every registered function with deliberately awkward arguments,
-/// recalculated by Gnumeric. Apart from the five documented places where
-/// Gnumeric does not follow Excel (each counted), every cell must agree.
+/// recalculated by Gnumeric: every exported formula must come out as
+/// Unicel's value. Where Gnumeric and Excel answer differently (`FACT` of a
+/// fraction, `GCD`/`LCM` of zero, `MAXIFS`/`MINIFS` with no match, `RANK`
+/// of a missing number, `INDEX` into one cell) the export writes a portable
+/// form or the value, so there is nothing to excuse here.
 #[test]
 fn gnumeric_agrees_on_every_registered_function() {
     let Some(ssconvert) = ssconvert() else {
@@ -308,27 +257,18 @@ fn gnumeric_agrees_on_every_registered_function() {
     };
     let plans = vec![("functions".to_string(), registry_workbook().0.plan())];
     let outcome = check_with_gnumeric(&ssconvert, "gn-functions", &plans, UNCACHED);
-    let excused: usize = outcome.deviations.values().sum();
     println!(
-        "registered functions: Gnumeric compared {} formula cells, {} differ, \
-         {excused} are known Gnumeric deviations from Excel",
+        "registered functions: Gnumeric compared {} formula cells, {} differ",
         outcome.compared,
         outcome.mismatches.len()
     );
     assert!(outcome.compared > 1000, "{}", outcome.compared);
-    assert!(outcome.mismatches.is_empty(), "{:#?}", outcome.mismatches);
-    let counts: Vec<usize> = outcome.deviations.values().copied().collect();
-    assert_eq!(
-        (outcome.deviations.len(), excused),
-        (5, 41),
-        "the known deviations changed: {:#?} ({counts:?})",
-        outcome.deviations
-    );
+    outcome.assert_exact();
 }
 
 /// The self-checking export (the file to open in Excel): its own check
-/// sheet, recalculated by Gnumeric, counts no failures beyond Gnumeric's
-/// known deviations, and does count a planted wrong value.
+/// sheet, recalculated by Gnumeric, counts no failures, and does count a
+/// planted wrong value.
 #[test]
 fn gnumeric_reads_the_self_check_sheet() {
     let Some(ssconvert) = ssconvert() else {
@@ -336,7 +276,6 @@ fn gnumeric_reads_the_self_check_sheet() {
         return;
     };
     let dir = scratch_dir("gn-check");
-    let mut failures = 0;
     let mut checked = 0;
     for (name, plan) in check_plans() {
         let xlsx = dir.join(format!("{name}.xlsx"));
@@ -344,21 +283,11 @@ fn gnumeric_reads_the_self_check_sheet() {
         let rows = recalculated_sheets(&ssconvert, &xlsx, &[CHECK_SHEET]).remove(0);
         let (failed, total) = check_sheet_totals(&rows);
         println!("Gnumeric check sheet {name}: {failed} of {total} differ");
-        for row in rows
-            .iter()
-            .filter(|r| r.get(6).is_some_and(|c| c == "FAIL"))
-        {
-            println!("  FAIL {row:?}");
-        }
         assert_eq!(total, checked_formulas(&plan), "{name}");
-        if name != "all_functions" {
-            assert_eq!(failed, 0, "{name}");
-        }
-        failures += failed;
+        assert_eq!(failed, 0, "{name}");
+        assert_eq!(rows[2][1], "ALL MATCH", "{name}");
         checked += total;
     }
-    // Only the known Gnumeric deviations (see the test above).
-    assert_eq!(failures, 41);
     assert!(checked > 2000, "{checked}");
 
     // A wrong expected value is caught.

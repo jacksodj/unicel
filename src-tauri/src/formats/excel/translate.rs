@@ -687,6 +687,10 @@ impl Translator<'_, '_> {
     fn portable(&self, name: &str, args: &[Expr]) -> Option<Translated> {
         // A boolean is the number 1 or 0 to every date function.
         let number = |expr: &Expr| self.eval(expr).ok().and_then(|v| v.as_numeric());
+        let call = |name: &str, args: &[Expr]| Expr::Function {
+            name: name.to_string(),
+            args: args.to_vec(),
+        };
         match name {
             // Only the newest Excel has XLOOKUP (LibreOffice 24 and Excel
             // 2019 do not); an exact first-to-last lookup is INDEX/MATCH.
@@ -773,6 +777,62 @@ impl Translator<'_, '_> {
                 }
             }
 
+            // Excel drops the fraction of FACT's argument; Gnumeric
+            // interpolates. TRUNC makes every application drop it.
+            "FACT" => {
+                if !number(&args[0]).is_some_and(|n| n.fract() != 0.0) {
+                    return None;
+                }
+                Some(
+                    self.expr(&args[0])
+                        .map(|x| XExpr::Call("TRUNC".to_string(), vec![x]))
+                        .map(|x| XExpr::Call("FACT".to_string(), vec![x])),
+                )
+            }
+
+            // Excel reads an argument below 1 as 0 and answers; Gnumeric
+            // refuses a zero.
+            "GCD" | "LCM" => {
+                let zero = |expr: &Expr| number(expr).is_some_and(|n| n.abs() < 1.0);
+                (args.iter().any(zero) || zero(&call(name, args))).then(|| {
+                    Err("an argument below 1 is refused by other spreadsheet applications"
+                        .to_string())
+                })
+            }
+
+            // With nothing meeting the criteria Excel answers 0 and
+            // Gnumeric an error.
+            "MAXIFS" | "MINIFS" => {
+                let matches = number(&call("COUNTIFS", &args[1..]));
+                (matches == Some(0.0)).then(|| {
+                    Err(
+                        "no cell meets the criteria; spreadsheet applications answer differently"
+                            .to_string(),
+                    )
+                })
+            }
+
+            // Excel answers #N/A for a number that is not in the list;
+            // Gnumeric gives it a rank.
+            "RANK" => matches!(
+                self.eval(&call(name, args)),
+                Err(EvalError::NotAvailable(_))
+            )
+            .then(|| {
+                Err(
+                    "the number is not in the list; spreadsheet applications answer differently"
+                        .to_string(),
+                )
+            }),
+
+            // Excel reads INDEX into a single cell; Gnumeric does not.
+            "INDEX" => self.is_single_cell(&args[0]).then(|| {
+                Err(
+                    "INDEX into a single cell is refused by other spreadsheet applications"
+                        .to_string(),
+                )
+            }),
+
             // With several most-frequent values, applications disagree on
             // which one MODE returns.
             "MODE" => self.mode_is_tied(args).then(|| {
@@ -801,6 +861,11 @@ impl Translator<'_, '_> {
                 return Err("the lookup text contains wildcard characters".to_string());
             }
         }
+        if self.is_single_cell(&args[2]) {
+            return Err(
+                "INDEX into a single cell is refused by other spreadsheet applications".to_string(),
+            );
+        }
         let found = XExpr::Call(
             "INDEX".to_string(),
             vec![
@@ -826,6 +891,21 @@ impl Translator<'_, '_> {
 
     /// Whether more than one value shares the highest count among the
     /// numbers `MODE` would read.
+    /// Whether a reference argument is one cell (`A1`, `Sheet2!A1`, or a
+    /// range of one cell).
+    fn is_single_cell(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::CellRef { .. } => true,
+            Expr::SheetRef { reference, .. } if matches!(**reference, Expr::CellRef { .. }) => true,
+            _ => matches!(
+                self.range_target(expr),
+                Some(Ok((_, range)))
+                    if range.first_col() == range.last_col()
+                        && range.first_row() == range.last_row()
+            ),
+        }
+    }
+
     fn mode_is_tied(&self, args: &[Expr]) -> bool {
         let mut values: Vec<f64> = Vec::new();
         for arg in args {
