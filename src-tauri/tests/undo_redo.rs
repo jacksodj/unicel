@@ -76,14 +76,7 @@ fn picture_of(workbook: &Workbook) -> Picture {
                 .into_iter()
                 .map(|addr| {
                     let cell = sheet.get(&addr).unwrap();
-                    // A formula cell in error keeps the unit of its last
-                    // good value after an edit, but not after a load (or an
-                    // undo, which rebuilds like a load); the unit of an
-                    // error is not shown or used, so it is left out.
-                    let unit = |unit: &str| match cell.value() {
-                        CellValue::Error(_) => "(error)".to_string(),
-                        _ => unit.to_string(),
-                    };
+                    let unit = |unit: &str| unit.to_string();
                     CellPicture {
                         address: addr.to_string(),
                         value: value_text(cell.value()),

@@ -614,6 +614,59 @@ It skips with a notice where `ssconvert` is not installed.
   lower case (`"y"`, not `"Y"`). Excel and LibreOffice accept either;
   Gnumeric only lower case.
 
+### D45. Undo and redo by whole-workbook snapshots
+
+**Decided.** Every command that changes the workbook goes through one
+helper (`AppState::edit_workbook`), which keeps the workbook as it was
+before the change as an undo step. `core::history` holds the two stacks.
+- A step is the workbook in its saved-file form, held in memory (the
+  workbook itself cannot be copied, because each sheet owns its unit
+  library). A step costs 22 KB to 94 KB for the example workbooks; taking
+  one takes under 0.2 ms and restoring one a few ms. 100 steps are kept.
+- Undoable: cell edits, inserting and deleting rows and columns, adding,
+  renaming and deleting sheets, creating, renaming and deleting names,
+  column and row sizes, and the preferences saved with the workbook. Not
+  undoable: open, new, save, export and switching sheets. Open and New
+  clear the history; Save keeps it.
+- Undo or redo always marks the workbook unsaved, even straight after a
+  save (the simple rule that is never wrong).
+- Ctrl/Cmd+Z and Ctrl/Cmd+Y (or Shift+Z) work from the grid. In the cell
+  editor, the formula bar, other text fields and dialogs they are left to
+  the browser's own text undo.
+- **A command that fails part-way is rolled back.** A labelled cell whose
+  name turned out to be circular used to leave its write behind.
+- A formula cell that becomes an error no longer keeps the unit of its
+  last good value (found by the undo tests: the unit vanished on the next
+  load).
+- The delete-sheet prompt no longer says the deletion cannot be undone.
+
+*Trade-off, for review:* snapshots are simple and exact but copy the whole
+workbook per step. For workbooks far larger than the examples (tens of
+thousands of cells) a per-change record would use less memory; nothing
+else would need to change, since commands only see `edit_workbook`.
+
+### D46. Ranges are read sparsely and depended on as rectangles
+
+**Decided** (closes the last part of O9).
+- `EvalContext::range` lists only the cells in the rectangle that hold
+  something, in row order; anything not listed is blank. `Sheet` keeps an
+  ordered index of occupied positions to answer that without visiting
+  empty addresses.
+- `Grid` (what lookups and criteria functions receive) is sparse: its
+  size plus the occupied entries. Functions that count blanks do it by
+  arithmetic (area minus occupied).
+- The dependency graph records one rectangle per range instead of one
+  edge per cell (which is how D6 had fixed edits inside a range). Edits
+  inside a range, cells created later inside it, calculation order and
+  circular references (a formula inside its own range) all still hold and
+  are covered by the property tests.
+- Measured in a debug build: `SUM(A1:ZZ9999)` over 30 cells took 48 s to
+  enter and 14 s to recalculate; `SUM(A1:ZZZ9999)` now takes about 0.1 ms.
+  2,000 formulas each over a 1,000-row column: entering 11.2 s to 0.08 s;
+  recalculating all of them after one edit 5.5 s to 2.7 s (each formula
+  still re-reads its 1,000 cells; that part is not changed).
+- No results, units, warnings or orderings change.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -720,12 +773,9 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
 
 ### O9. Found by the property checks
 
-**Partly resolved**: tokens are their own dimension (D29), structural
-edits recalculate the sheet, and deleted references are real errors
-(D30). Still open:
-- A range is expanded cell by cell (and gets one dependency edge per
-  cell), so a very large range such as `A1:ZZZ9999` is slow. Whole-column
-  references are not in the grammar, which keeps this rare.
+**Resolved**: tokens are their own dimension (D29), structural edits
+recalculate the sheet, deleted references are real errors (D30), and
+large ranges are read sparsely (D46).
 
 ### O10. Housekeeping
 
@@ -752,9 +802,8 @@ edits recalculate the sheet, and deleted references are real errors
 
 ### O11. From the second architecture review, not yet done
 
-**Mostly resolved** (D36 to D38, D43). Still open:
+**Mostly resolved** (D36 to D38, D43, D45). Still open:
 - Whether formulas should use the user's currency rates (D37).
-- Undo and redo are not implemented (the buttons are disabled).
 - `Spreadsheet.tsx` and `Grid.tsx` still hold nearly all UI state;
   splitting them into hooks or a store is a refactor without a behaviour
   change.
