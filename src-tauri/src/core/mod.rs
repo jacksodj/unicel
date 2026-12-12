@@ -6,6 +6,7 @@ pub mod cell_input;
 pub mod conversion;
 pub mod display;
 pub mod formula;
+pub mod history;
 pub mod settings;
 pub mod table;
 pub mod units;

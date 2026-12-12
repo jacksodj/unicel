@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { tauriApi } from '../api/tauri';
+import type { HistoryState } from '../api/tauri';
 import { errorMessage } from '../api/errors';
 import type { DisplayMode } from '../types/workbook';
 
@@ -17,6 +18,10 @@ interface RibbonProps {
   onExportExcel?: () => void;
   onOpenExampleDialog?: () => void;
   isDirty?: boolean;
+  /** What Undo and Redo would do; both are disabled without it. */
+  historyState?: HistoryState;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 export default function Ribbon({
@@ -33,6 +38,9 @@ export default function Ribbon({
   onExportExcel,
   onOpenExampleDialog,
   isDirty = false,
+  historyState,
+  onUndo,
+  onRedo,
 }: RibbonProps) {
   const [showFileMenu, setShowFileMenu] = useState(false);
   const [recentFiles, setRecentFiles] = useState<string[]>([]);
@@ -55,6 +63,13 @@ export default function Ribbon({
         });
     }
   }, [showFileMenu]);
+
+  const canUndo = Boolean(historyState?.can_undo && onUndo);
+  const canRedo = Boolean(historyState?.can_redo && onRedo);
+  const historyButtonClass = (enabled: boolean) =>
+    `px-3 py-1 bg-white border border-gray-300 rounded text-sm ${
+      enabled ? 'hover:bg-gray-50' : 'opacity-50 cursor-not-allowed'
+    }`;
 
   // Extract filename from full path
   const getFilename = (path: string): string => {
@@ -235,20 +250,23 @@ export default function Ribbon({
 
         {/* Quick actions */}
         <div className="flex items-center gap-2">
-          {/* Undo and Redo are not implemented yet: shown disabled, not offered. */}
           <button
-            className="px-3 py-1 bg-white border border-gray-300 rounded text-sm opacity-50 cursor-not-allowed"
-            title="Undo is not available yet"
-            disabled
-            aria-disabled="true"
+            className={historyButtonClass(canUndo)}
+            title={canUndo ? `Undo ${historyState?.undo_label ?? ''}`.trim() : 'Nothing to undo'}
+            onClick={onUndo}
+            disabled={!canUndo}
+            aria-disabled={!canUndo}
+            aria-keyshortcuts="Control+Z Meta+Z"
           >
             ↶ Undo
           </button>
           <button
-            className="px-3 py-1 bg-white border border-gray-300 rounded text-sm opacity-50 cursor-not-allowed"
-            title="Redo is not available yet"
-            disabled
-            aria-disabled="true"
+            className={historyButtonClass(canRedo)}
+            title={canRedo ? `Redo ${historyState?.redo_label ?? ''}`.trim() : 'Nothing to redo'}
+            onClick={onRedo}
+            disabled={!canRedo}
+            aria-disabled={!canRedo}
+            aria-keyshortcuts="Control+Y Meta+Y Control+Shift+Z Meta+Shift+Z"
           >
             ↷ Redo
           </button>

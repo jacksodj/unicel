@@ -3,6 +3,7 @@
 //! sheet only supplies cell values through [`EvalContext`].
 
 use super::dependency::DependencyGraph;
+use super::store::CellStore;
 use crate::core::address::{column_to_number, number_to_column, AddressError, CellRange};
 use crate::core::cell::{Cell, CellValue};
 use crate::core::formula::rewrite::{
@@ -52,8 +53,8 @@ pub struct Sheet {
     /// Sheet name
     name: String,
 
-    /// Cell storage
-    cells: HashMap<CellAddr, Cell>,
+    /// Cell storage, with an ordered index for range scans
+    cells: CellStore,
 
     /// Dependency graph
     dependencies: DependencyGraph,
@@ -82,7 +83,7 @@ impl Sheet {
     pub fn with_name(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            cells: HashMap::new(),
+            cells: CellStore::default(),
             dependencies: DependencyGraph::new(),
             library: UnitLibrary::new(),
             column_widths: HashMap::new(),
@@ -113,13 +114,17 @@ impl Sheet {
 
     /// Get the stored cells inside the rectangle spanned by two corners,
     /// in row-major order. Addresses with no cell are skipped.
+    ///
+    /// The cost follows the cells returned, not the rectangle's area:
+    /// `A1:ZZZ9999` over a sheet of ten cells looks at ten cells.
     pub fn get_range(&self, start: &CellAddr, end: &CellAddr) -> Vec<(CellAddr, &Cell)> {
         let Ok(range) = CellRange::new(start, end) else {
             return Vec::new();
         };
-        range
-            .addresses()
-            .filter_map(|addr| self.get(&addr).map(|cell| (addr.clone(), cell)))
+        self.cells
+            .in_rect(&range)
+            .into_iter()
+            .map(|(addr, cell)| (addr.clone(), cell))
             .collect()
     }
 
@@ -211,27 +216,42 @@ impl Sheet {
         // Parse formula and extract cell references
         let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
 
-        let deps = extract_cell_refs(&expr, named_range_mapping);
+        let refs = extract_cell_refs(&expr, named_range_mapping);
 
         // Replace the existing dependencies, remembering them in case the
         // new formula is rejected
-        let previous = self.dependencies.get_dependencies(addr);
+        let previous = References {
+            cells: self.dependencies.get_dependencies(addr),
+            ranges: self.dependencies.get_range_dependencies(addr),
+        };
         self.dependencies.remove_dependencies(addr);
-        for dep in deps {
-            self.dependencies.add_dependency(addr.clone(), dep);
-        }
+        self.register(addr, refs);
 
         // Check for circular references. A rejected formula leaves the
         // graph as it was, so the cell's current formula keeps updating.
         if self.dependencies.has_circular_reference(addr) {
             self.dependencies.remove_dependencies(addr);
-            for dep in previous {
-                self.dependencies.add_dependency(addr.clone(), dep);
-            }
+            self.register(addr, previous);
             return Err(SheetError::CircularReference(addr.to_string()));
         }
 
         Ok(())
+    }
+
+    fn register(&mut self, addr: &CellAddr, refs: References) {
+        for dep in refs.cells {
+            self.dependencies.add_dependency(addr.clone(), dep);
+        }
+        for range in refs.ranges {
+            self.dependencies.add_range_dependency(addr.clone(), range);
+        }
+    }
+
+    /// Number of entries in the dependency graph: one per single-cell
+    /// reference and one per range, whatever its area. For tests and
+    /// diagnostics.
+    pub fn dependency_edge_count(&self) -> usize {
+        self.dependencies.edge_count()
     }
 
     /// Evaluate a formula in the context of this sheet
@@ -784,33 +804,33 @@ impl Default for Sheet {
     }
 }
 
-/// Extract cell references from an expression
+/// What a formula reads: single cells and rectangles.
+struct References {
+    cells: HashSet<CellAddr>,
+    ranges: Vec<CellRange>,
+}
+
+/// Extract cell references from an expression. A range is kept as one
+/// rectangle (decision D6 is met by containment in the dependency graph,
+/// not by listing every cell), and a single reference that lies inside one
+/// of the formula's rectangles, such as a range's own corners, is dropped
+/// as already covered.
 fn extract_cell_refs(
     expr: &Expr,
     named_range_mapping: Option<&HashMap<String, CellAddr>>,
-) -> HashSet<CellAddr> {
-    let mut refs = HashSet::new();
-    extract_cell_refs_recursive(expr, &mut refs, named_range_mapping);
-    refs
-}
-
-fn extract_cell_refs_recursive(
-    expr: &Expr,
-    refs: &mut HashSet<CellAddr>,
-    named_range_mapping: Option<&HashMap<String, CellAddr>>,
-) {
+) -> References {
+    let mut cells = HashSet::new();
+    let mut ranges: Vec<CellRange> = Vec::new();
     expr.walk(&mut |node| match node {
         Expr::CellRef { col, row } => {
-            refs.insert(CellAddr::new(col.clone(), *row));
+            cells.insert(CellAddr::new(col.clone(), *row));
         }
         Expr::NamedRef { name } => {
             if let Some(addr) = named_range_mapping.and_then(|mapping| mapping.get(name)) {
-                refs.insert(addr.clone());
+                cells.insert(addr.clone());
             }
         }
         Expr::Range { start, end } => {
-            // A range depends on every cell inside it, not just its corners
-            // (the corners themselves are visited as children).
             if let (Expr::CellRef { col: c1, row: r1 }, Expr::CellRef { col: c2, row: r2 }) =
                 (start.as_ref(), end.as_ref())
             {
@@ -819,12 +839,20 @@ fn extract_cell_refs_recursive(
                     CellAddr::new(c2.clone(), *r2),
                 );
                 if let Ok(range) = CellRange::new(&corners.0, &corners.1) {
-                    refs.extend(range.addresses());
+                    if !ranges.contains(&range) {
+                        ranges.push(range);
+                    }
                 }
             }
         }
         _ => {}
     });
+    cells.retain(|cell| {
+        !cell
+            .position()
+            .is_some_and(|(row, col)| ranges.iter().any(|range| range.contains_position(row, col)))
+    });
+    References { cells, ranges }
 }
 
 /// Read-only view of a sheet (plus workbook-level names) for the evaluator.
@@ -833,28 +861,39 @@ struct SheetContext<'a> {
     named_refs: Option<&'a HashMap<String, (f64, Unit)>>,
 }
 
+/// What a stored cell holds, as the evaluator sees it.
+fn cell_content(cell: &Cell) -> CellContent {
+    match cell.value() {
+        CellValue::Empty => CellContent::Empty,
+        CellValue::Number(n) => CellContent::Number(*n, cell.storage_unit().clone()),
+        CellValue::Text(text) => CellContent::Text(text.clone()),
+        // Lead with the error's Excel code, so formulas that read
+        // this cell (directly or through a range) fail the same way.
+        CellValue::Error(e) => CellContent::Error(match cell.error_code() {
+            Some(code) => format!("{}: {}", code, e),
+            None => e.clone(),
+        }),
+    }
+}
+
 impl EvalContext for SheetContext<'_> {
     fn cell(&self, addr: &CellAddr) -> Result<CellContent, EvalError> {
-        Ok(match self.sheet.get(addr).map(Cell::value) {
-            None => CellContent::Missing,
-            Some(CellValue::Empty) => CellContent::Empty,
-            Some(CellValue::Number(n)) => CellContent::Number(
-                *n,
-                self.sheet
-                    .get(addr)
-                    .map(|cell| cell.storage_unit().clone())
-                    .unwrap_or_else(Unit::dimensionless),
-            ),
-            Some(CellValue::Text(text)) => CellContent::Text(text.clone()),
-            // Lead with the error's Excel code, so formulas that read
-            // this cell (directly or through a range) fail the same way.
-            Some(CellValue::Error(e)) => {
-                CellContent::Error(match self.sheet.get(addr).and_then(Cell::error_code) {
-                    Some(code) => format!("{}: {}", code, e),
-                    None => e.clone(),
-                })
-            }
-        })
+        Ok(self
+            .sheet
+            .get(addr)
+            .map_or(CellContent::Missing, cell_content))
+    }
+
+    /// Only the stored cells inside the rectangle, found through the
+    /// sheet's ordered index: the cost follows the cells returned, not the
+    /// rectangle's area.
+    fn range(&self, range: &CellRange) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        self.sheet
+            .cells
+            .in_rect(range)
+            .into_iter()
+            .map(|(addr, cell)| Ok((addr.clone(), cell_content(cell))))
+            .collect()
     }
 
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {

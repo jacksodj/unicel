@@ -3,6 +3,7 @@
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
+use crate::core::formula::context::CellContent;
 use crate::core::formula::value::{EvalError, EvalResult};
 use crate::core::units::algebra::transform_unit_exponents;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -967,11 +968,15 @@ fn sumproduct(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalEr
 
     let arithmetic = scope.arithmetic();
     let mut products = Vec::new();
-    for index in 0..first.cells().len() {
+    // Only positions where the first grid holds something can have a
+    // product, so the first grid's entries are visited, in order.
+    for (index, _) in first.entries() {
         // A blank or text cell makes its whole product 0, so the position
         // adds nothing and has no say in the unit.
-        let factors: Option<Vec<EvalResult>> =
-            grids.iter().map(|g| g.cells()[index].as_number()).collect();
+        let factors: Option<Vec<EvalResult>> = grids
+            .iter()
+            .map(|g| g.at(index).and_then(CellContent::as_number))
+            .collect();
         let Some(factors) = factors else { continue };
         let Some((head, tail)) = factors.split_first() else {
             continue;

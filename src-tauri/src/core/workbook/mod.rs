@@ -441,6 +441,15 @@ impl Workbook {
         self.revision
     }
 
+    /// Mark the workbook dirty with a revision past `revision`. For a
+    /// workbook that replaces another as the same document (undo restores
+    /// an earlier state as a new `Workbook`): a save of the replaced one
+    /// that finishes afterwards must not mark this one saved.
+    pub fn mark_changed_after(&mut self, revision: u64) {
+        self.dirty = true;
+        self.revision = self.revision.max(revision).wrapping_add(1);
+    }
+
     /// Mark the workbook as saved (no unsaved changes)
     pub fn mark_clean(&mut self) {
         self.dirty = false;

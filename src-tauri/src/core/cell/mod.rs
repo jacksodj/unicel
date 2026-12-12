@@ -182,6 +182,9 @@ impl Cell {
     pub fn set_error(&mut self, code: &str, message: String) {
         self.value = CellValue::Error(message);
         self.error_code = Some(code.to_string());
+        // An error has no unit: do not keep the last good value's.
+        self.storage_unit = Unit::dimensionless();
+        self.display_unit = None;
     }
 
     /// The Excel error code of a cell in error, when recalculation set it.

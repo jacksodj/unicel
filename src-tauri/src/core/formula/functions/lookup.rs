@@ -194,37 +194,57 @@ fn cell_ordering(
         .map(Ordering::reverse)
 }
 
+/// The cells of one row or column of a lookup, kept sparse: `len`
+/// positions, of which only `entries` (position, content), in order, hold
+/// anything. A blank cell never matches a lookup value in any mode, so a
+/// search only visits the entries, whatever the length.
+struct Line<'g> {
+    len: usize,
+    entries: Vec<(usize, &'g CellContent)>,
+}
+
 /// 0-based position of the cell that matches `lookup`, searching first to
 /// last, or last to first when `reverse` is set.
 fn find(
     scope: &CallScope<'_>,
     lookup: &EvalResult,
-    cells: &[&CellContent],
+    line: &Line<'_>,
     mode: MatchMode,
     reverse: bool,
 ) -> Option<usize> {
-    let mut order: Box<dyn Iterator<Item = usize>> = if reverse {
-        Box::new((0..cells.len()).rev())
+    let entries = &line.entries;
+    let mut order: Box<dyn Iterator<Item = &(usize, &CellContent)>> = if reverse {
+        Box::new(entries.iter().rev())
     } else {
-        Box::new(0..cells.len())
+        Box::new(entries.iter())
     };
-    let ordering = |i: usize| cell_ordering(scope, lookup, cells[i]);
+    let ordering = |cell: &CellContent| cell_ordering(scope, lookup, cell);
 
     match mode {
-        MatchMode::Exact => order.find(|&i| ordering(i) == Some(Ordering::Equal)),
+        MatchMode::Exact => order
+            .find(|(_, cell)| ordering(cell) == Some(Ordering::Equal))
+            .map(|(i, _)| *i),
         MatchMode::Wildcard => match lookup.as_text().map(Pattern::parse) {
-            Some(pattern) => order.find(|&i| match cells[i] {
-                CellContent::Text(text) => pattern.matches(text),
-                _ => false,
-            }),
-            None => order.find(|&i| ordering(i) == Some(Ordering::Equal)),
+            Some(pattern) => order
+                .find(|(_, cell)| match cell {
+                    CellContent::Text(text) => pattern.matches(text),
+                    _ => false,
+                })
+                .map(|(i, _)| *i),
+            None => order
+                .find(|(_, cell)| ordering(cell) == Some(Ordering::Equal))
+                .map(|(i, _)| *i),
         },
-        MatchMode::SortedAscending => (0..cells.len())
+        MatchMode::SortedAscending => entries
+            .iter()
             .rev()
-            .find(|&i| matches!(ordering(i), Some(Ordering::Less | Ordering::Equal))),
-        MatchMode::SortedDescending => (0..cells.len())
+            .find(|(_, cell)| matches!(ordering(cell), Some(Ordering::Less | Ordering::Equal)))
+            .map(|(i, _)| *i),
+        MatchMode::SortedDescending => entries
+            .iter()
             .rev()
-            .find(|&i| matches!(ordering(i), Some(Ordering::Greater | Ordering::Equal))),
+            .find(|(_, cell)| matches!(ordering(cell), Some(Ordering::Greater | Ordering::Equal)))
+            .map(|(i, _)| *i),
         MatchMode::NextSmaller | MatchMode::NextLarger => {
             let (wanted, better) = if mode == MatchMode::NextSmaller {
                 (Ordering::Less, Ordering::Greater)
@@ -232,11 +252,11 @@ fn find(
                 (Ordering::Greater, Ordering::Less)
             };
             let mut best: Option<(usize, EvalResult)> = None;
-            for i in order {
-                match ordering(i) {
+            for &(i, cell) in order {
+                match ordering(cell) {
                     Some(Ordering::Equal) => return Some(i),
                     Some(side) if side == wanted => {
-                        let Some(candidate) = cells[i].as_value() else {
+                        let Some(candidate) = cell.as_value() else {
                             continue;
                         };
                         // Closer to the lookup value than the best so far?
@@ -401,12 +421,8 @@ fn cell_value(scope: &CallScope<'_>, cell: Option<&CellContent>) -> Result<EvalR
     }
 }
 
-/// A grid that must be one row or one column, as its cells in order.
-fn vector<'g>(
-    scope: &CallScope<'_>,
-    grid: &'g Grid,
-    what: &str,
-) -> Result<Vec<&'g CellContent>, EvalError> {
+/// A grid that must be one row or one column, as a sparse line of cells.
+fn vector<'g>(scope: &CallScope<'_>, grid: &'g Grid, what: &str) -> Result<Line<'g>, EvalError> {
     if grid.width() != 1 && grid.height() != 1 {
         return Err(EvalError::InvalidOperation(format!(
             "{}: {} must be a single row or a single column",
@@ -414,7 +430,12 @@ fn vector<'g>(
             what
         )));
     }
-    Ok(grid.cells().iter().collect())
+    // In a single row or column, the row-major position is the position
+    // along the line.
+    Ok(Line {
+        len: grid.len(),
+        entries: grid.entries().collect(),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -451,9 +472,15 @@ fn table_lookup(
     };
 
     let keys = if vertical {
-        table.column(0)
+        Line {
+            len: table.height(),
+            entries: table.column_entries(0),
+        }
     } else {
-        table.row(0)
+        Line {
+            len: table.width(),
+            entries: table.row_entries(0),
+        }
     };
     let found = find(scope, &lookup, &keys, mode, false).ok_or_else(|| no_match(scope, &lookup))?;
     let cell = if vertical {
@@ -470,11 +497,10 @@ fn xlookup(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
     let return_grid = scope.grid(&args[2])?;
     let keys = vector(scope, &lookup_grid, "lookup_range")?;
     let results = vector(scope, &return_grid, "return_range")?;
-    if keys.len() != results.len() {
+    if keys.len != results.len {
         return Err(EvalError::InvalidOperation(format!(
             "XLOOKUP: lookup_range has {} cells but return_range has {}",
-            keys.len(),
-            results.len()
+            keys.len, results.len
         )));
     }
 
@@ -506,7 +532,7 @@ fn xlookup(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
     };
 
     match find(scope, &lookup, &keys, mode, reverse) {
-        Some(found) => cell_value(scope, results.get(found).copied()),
+        Some(found) => cell_value(scope, return_grid.at(found)),
         None => match args.get(3) {
             Some(if_not_found) => scope.eval(if_not_found),
             None => Err(no_match(scope, &lookup)),

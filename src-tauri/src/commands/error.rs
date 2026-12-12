@@ -17,7 +17,7 @@
 //! | --- | --- |
 //! | `no_workbook` | a command that needs a workbook ran before one was created or loaded |
 //! | `invalid_address` | text that is not an A1 cell address or column |
-//! | `invalid_input` | anything else the caller sent that cannot be used: a bad formula or label, an invalid name, a bad display mode, metric system or currency rate, deleting the last sheet, a bad row or column edit, a bad example file name |
+//! | `invalid_input` | anything else the caller sent that cannot be used: a bad formula or label, an invalid name, a bad display mode, metric system or currency rate, deleting the last sheet, a bad row or column edit, a bad example file name, undo or redo with nothing to undo or redo |
 //! | `circular_reference` | a formula or name that would refer to itself |
 //! | `name_exists` | creating or renaming to a named range that exists |
 //! | `name_not_found` | a named range that does not exist |

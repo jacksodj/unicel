@@ -2,7 +2,7 @@
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::ast::Expr;
-use crate::core::formula::context::CellContent;
+use crate::core::formula::context::{CellContent, Grid};
 use crate::core::formula::value::{EvalError, EvalResult};
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
@@ -114,12 +114,17 @@ fn average(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
 
 fn count(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     // Only numbers count: text, blanks and errors do not, whether they sit
-    // in a range or in a single referenced cell.
-    let numbers = scope
-        .contents(args)?
+    // in a range or in a single referenced cell. Blanks are never stored
+    // entries, so only the entries are read.
+    let numbers: usize = scope
+        .grids(args)?
         .iter()
-        .filter(|content| matches!(content, CellContent::Number(..)))
-        .count();
+        .map(|grid| {
+            grid.entries()
+                .filter(|(_, content)| matches!(content, CellContent::Number(..)))
+                .count()
+        })
+        .sum();
     Ok(EvalResult::scalar(numbers as f64))
 }
 
@@ -140,22 +145,35 @@ fn max(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
 }
 
 fn counta(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let filled = scope
-        .contents(args)?
-        .iter()
-        .filter(|content| !content.is_blank())
-        .count();
+    let filled: usize = scope.grids(args)?.iter().map(filled_cells).sum();
     Ok(EvalResult::scalar(filled as f64))
 }
 
 fn countblank(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
-    let blank = scope
-        .contents(args)?
+    // Every position is blank except the entries that hold something: the
+    // count is arithmetic, so a huge range costs its entries, not its area.
+    // Empty text counts as blank, as in Excel.
+    let blank: usize = scope
+        .grids(args)?
         .iter()
-        .filter(|content| match content {
-            CellContent::Text(text) => text.is_empty(),
-            other => other.is_blank(),
+        .map(|grid| {
+            let not_blank = grid
+                .entries()
+                .filter(|(_, content)| match content {
+                    CellContent::Text(text) => !text.is_empty(),
+                    other => !other.is_blank(),
+                })
+                .count();
+            grid.len() - not_blank
         })
-        .count();
+        .fold(0usize, usize::saturating_add);
     Ok(EvalResult::scalar(blank as f64))
+}
+
+/// Positions of a grid that are not blank (blanks are never entries, but
+/// an entry can be a stored empty cell).
+fn filled_cells(grid: &Grid) -> usize {
+    grid.entries()
+        .filter(|(_, content)| !content.is_blank())
+        .count()
 }

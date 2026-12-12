@@ -211,6 +211,9 @@ proptest! {
     fn evaluator_warns_exactly_on_mismatches(f in formula()) {
         let evaluator = Evaluator::new(library());
         let result = evaluator.eval(&f.expr);
+        // A subtraction can come to exactly zero and then be divided by:
+        // that is a correct #DIV/0!, and says nothing about warnings.
+        prop_assume!(!matches!(result, Err(EvalError::DivisionByZero)));
         prop_assert!(result.is_ok(), "={} failed: {:?}", f.expr, result);
         let result = result.unwrap();
         prop_assert_eq!(
@@ -372,4 +375,16 @@ fn regression_compound_units_of_one_dimension_align() {
         .unwrap();
     assert!(sum.warning.is_none());
     assert!(close(sum.as_number().unwrap(), 1.3048, 1e-12));
+}
+
+/// Found by `evaluator_warns_exactly_on_mismatches` in CI: a fail-soft
+/// subtraction that comes to zero is still a zero to divide by.
+#[test]
+fn regression_dividing_by_a_fail_soft_zero_is_a_division_by_zero() {
+    let evaluator = Evaluator::new(library());
+    let expr = unicel_lib::core::formula::parse_formula("=1m / (1m * (70m - 70s))").unwrap();
+    assert!(matches!(
+        evaluator.eval(&expr),
+        Err(EvalError::DivisionByZero)
+    ));
 }

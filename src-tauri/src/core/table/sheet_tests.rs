@@ -105,9 +105,23 @@ fn test_extract_cell_refs() {
     let expr = Expr::new_add(Expr::cell_ref("A", 1), Expr::cell_ref("B", 2));
 
     let refs = extract_cell_refs(&expr, None);
-    assert_eq!(refs.len(), 2);
-    assert!(refs.contains(&CellAddr::new("A", 1)));
-    assert!(refs.contains(&CellAddr::new("B", 2)));
+    assert_eq!(refs.cells.len(), 2);
+    assert!(refs.cells.contains(&CellAddr::new("A", 1)));
+    assert!(refs.cells.contains(&CellAddr::new("B", 2)));
+    assert!(refs.ranges.is_empty());
+}
+
+#[test]
+fn a_range_is_extracted_as_one_rectangle() {
+    let expr = parse_formula("=SUM(A1:ZZZ9999) + A5 + B1 + SUM(A1:ZZZ9999) + AAAA1").unwrap();
+    let refs = extract_cell_refs(&expr, None);
+    let range = CellRange::new(&CellAddr::new("A", 1), &CellAddr::new("ZZZ", 9999)).unwrap();
+    assert_eq!(refs.ranges, vec![range]);
+    // Corners and cells inside the rectangle are covered by it.
+    assert_eq!(
+        refs.cells,
+        std::collections::HashSet::from([CellAddr::new("AAAA", 1)])
+    );
 }
 
 #[test]
@@ -1767,4 +1781,57 @@ fn test_median_incompatible_units() {
     assert_eq!(result.as_number(), Some(150.0));
     assert!(result.unit.is_dimensionless());
     assert!(result.warning.is_some());
+}
+
+#[test]
+fn get_range_lists_stored_cells_row_by_row_without_visiting_the_rectangle() {
+    let mut sheet = Sheet::new();
+    for addr in ["C2", "A3", "B1", "ZZ9000", "AAAA1"] {
+        sheet
+            .set(
+                CellAddr::parse(addr).unwrap(),
+                Cell::new(1.0, Unit::dimensionless()),
+            )
+            .unwrap();
+    }
+    // Not canonical, so no rectangle reaches it (as before: ranges list
+    // upper-case addresses).
+    sheet
+        .set(CellAddr::new("b", 2), Cell::new(1.0, Unit::dimensionless()))
+        .unwrap();
+    fn listed(sheet: &Sheet, a: &str, b: &str) -> Vec<String> {
+        sheet
+            .get_range(&CellAddr::parse(a).unwrap(), &CellAddr::parse(b).unwrap())
+            .into_iter()
+            .map(|(addr, _)| addr.to_string())
+            .collect()
+    }
+    assert_eq!(
+        listed(&sheet, "A1", "ZZZ9999"),
+        ["B1", "C2", "A3", "ZZ9000"]
+    );
+    assert_eq!(listed(&sheet, "C3", "A1"), ["B1", "C2", "A3"]);
+    assert_eq!(listed(&sheet, "B2", "B9999"), Vec::<String>::new());
+
+    sheet.remove(&CellAddr::new("C", 2));
+    sheet.insert_row_before(1).unwrap();
+    assert_eq!(listed(&sheet, "A1", "ZZZ9999"), ["B2", "A4", "ZZ9001"]);
+}
+
+#[test]
+fn a_range_is_one_dependency_and_covers_cells_created_later() {
+    let mut sheet = Sheet::new();
+    let formula = CellAddr::new("B", 1);
+    sheet
+        .set(formula.clone(), Cell::with_formula("=SUM(A1:A1000000)"))
+        .unwrap();
+    assert_eq!(sheet.dependency_edge_count(), 1);
+    sheet
+        .set(
+            CellAddr::new("A", 777_777),
+            Cell::new(4.0, Unit::dimensionless()),
+        )
+        .unwrap();
+    sheet.recalculate(&[CellAddr::new("A", 777_777)]).unwrap();
+    assert_eq!(sheet.get(&formula).unwrap().as_number(), Some(4.0));
 }

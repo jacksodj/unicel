@@ -619,12 +619,31 @@ impl Translator<'_, '_> {
                     .iter()
                     .take(dates)
                     .any(|a| number(a).is_some_and(|serial| serial < 61.0));
-                early.then(|| {
-                    Err(
+                if early {
+                    return Some(Err(
                         "a date before 1 March 1900 is a different day in other spreadsheet applications"
                             .to_string(),
-                    )
-                })
+                    ));
+                }
+                // Excel and LibreOffice read the DATEDIF unit in either
+                // case; Gnumeric only in lower case.
+                match (name, args.get(2)) {
+                    ("DATEDIF", Some(Expr::String(unit)))
+                        if unit.chars().any(char::is_uppercase) =>
+                    {
+                        Some((|| {
+                            Ok(XExpr::Call(
+                                "DATEDIF".to_string(),
+                                vec![
+                                    self.expr(&args[0])?,
+                                    self.expr(&args[1])?,
+                                    XExpr::Text(unit.to_lowercase()),
+                                ],
+                            ))
+                        })())
+                    }
+                    _ => None,
+                }
             }
 
             // With several most-frequent values, applications disagree on

@@ -4,7 +4,7 @@
 use tauri::{Manager, State};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use unicel_lib::commands::{
-    AppState, CellData, CommandError, ErrorKind, NamedRangeInfo, WorkbookInfo,
+    AppState, CellData, CommandError, ErrorKind, HistoryState, NamedRangeInfo, WorkbookInfo,
 };
 use unicel_lib::core::display::UnitGroup;
 use unicel_lib::core::settings::UnitPreferences;
@@ -398,6 +398,26 @@ fn delete_row(
     unicel_lib::commands::delete_row_impl(&state, sheet_index, row)
 }
 
+/// Undo the latest change; returns its label ("Edit B3"). Fails with
+/// `invalid_input` "Nothing to undo" when there is none.
+#[tauri::command]
+fn undo(state: State<AppState>) -> Result<String, CommandError> {
+    unicel_lib::commands::undo_impl(&state)
+}
+
+/// Redo the latest undone change; returns its label. Fails with
+/// `invalid_input` "Nothing to redo" when there is none.
+#[tauri::command]
+fn redo(state: State<AppState>) -> Result<String, CommandError> {
+    unicel_lib::commands::redo_impl(&state)
+}
+
+/// Whether Undo and Redo can run, and the labels of what they would do.
+#[tauri::command]
+fn get_history_state(state: State<AppState>) -> Result<HistoryState, CommandError> {
+    unicel_lib::commands::get_history_state_impl(&state)
+}
+
 fn main() {
     // Initialize logging
     tracing_subscriber::registry()
@@ -461,6 +481,9 @@ fn main() {
             insert_row_after,
             delete_column,
             delete_row,
+            undo,
+            redo,
+            get_history_state,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
