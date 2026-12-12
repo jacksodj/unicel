@@ -104,7 +104,7 @@ fn test_formula_evaluation() {
 fn test_extract_cell_refs() {
     let expr = Expr::new_add(Expr::cell_ref("A", 1), Expr::cell_ref("B", 2));
 
-    let refs = extract_cell_refs(&expr, None);
+    let refs = extract_cell_refs(&expr, "Sheet1", None);
     assert_eq!(refs.cells.len(), 2);
     assert!(refs.cells.contains(&CellAddr::new("A", 1)));
     assert!(refs.cells.contains(&CellAddr::new("B", 2)));
@@ -114,7 +114,7 @@ fn test_extract_cell_refs() {
 #[test]
 fn a_range_is_extracted_as_one_rectangle() {
     let expr = parse_formula("=SUM(A1:ZZZ9999) + A5 + B1 + SUM(A1:ZZZ9999) + AAAA1").unwrap();
-    let refs = extract_cell_refs(&expr, None);
+    let refs = extract_cell_refs(&expr, "Sheet1", None);
     let range = CellRange::new(&CellAddr::new("A", 1), &CellAddr::new("ZZZ", 9999)).unwrap();
     assert_eq!(refs.ranges, vec![range]);
     // Corners and cells inside the rectangle are covered by it.

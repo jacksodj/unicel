@@ -716,6 +716,39 @@ one path and work on another):
   offset (33.8 F/s), on display and in formulas alike. A plain
   temperature still converts with its offset (`0 C` is `32 F`).
 
+### D49. References to other sheets
+
+**Decided** (closes the rest of O11 except the currency-rate question).
+`Sheet2!A1` and `'My Sheet'!A1:B3`, in Excel's syntax.
+- The workbook keeps one dependency graph over every formula on every
+  sheet, so calculation order and circular references are worked out once,
+  across sheets, ranges and names. The existing graph code is reused,
+  generic over what a node is. Names are edges in that graph, so the old
+  "repeat until it settles" passes are gone and a cycle through names on
+  different sheets is refused up front.
+- Sheet names match ignoring case. A name is printed in quotes unless it
+  is a plain identifier that could not be read as a cell or TRUE/FALSE.
+- A reference to a missing sheet is stored and shows `#REF!`; it connects
+  when a sheet of that name appears. Deleting a sheet turns references to
+  it into `#REF!` for good. Renaming rewrites them.
+- Inserting or deleting rows and columns adjusts references to that sheet
+  from every sheet (D30's rules).
+- Excel export writes the reference in Excel's syntax on the target
+  sheet's exported columns. LibreOffice and Gnumeric recalculate the
+  cross-sheet test workbook to Unicel's values. A reference to a sheet
+  whose name contains an apostrophe is exported as a value, because
+  Gnumeric cannot read Excel's doubled-apostrophe form.
+- Whole-column references (`A:A`) remain outside the grammar.
+
+*Behaviour changes, for review:*
+- A workbook saved with a circular chain of names across sheets now loads
+  with a warning and shows a circular-reference error in one cell; it
+  used to settle on whatever the last pass gave.
+- Writes through the MCP server recalculate other sheets and refuse
+  cross-sheet cycles, as the app's own edits do.
+- After a column-width or row-height change, the next edit re-reads every
+  formula once to rebuild the graph (a cost, not a result change).
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -847,9 +880,6 @@ large ranges are read sparsely (D46).
 
 ### O11. From the second architecture review, not yet done
 
-**Mostly resolved** (D36 to D38, D43, D45, D47, D48). Still open:
-- Whether formulas should use the user's currency rates (D37, D48).
-- A cycle through names on different sheets is not detected up front;
-  recalculation stops at its pass limit.
-- `Sheet!A1` references are not in the grammar; names are the only way to
-  read another sheet.
+**Resolved** (D36 to D38, D43, D45, D47 to D49), except:
+- Whether formulas should use the user's currency rates (D37, D48). This
+  is the owner's call.

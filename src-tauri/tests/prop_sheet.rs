@@ -1,6 +1,7 @@
 //! Model-based checks of the sheet: dependency ordering, incremental
 //! recalculation against a full rebuild, cycle rejection, structural edits,
-//! and the address arithmetic underneath.
+//! and the address arithmetic underneath; and the same for workbooks whose
+//! formulas read other sheets.
 //!
 //! The model is a list of cells laid out three to a row (A, B, C), where a
 //! formula only refers to cells earlier in the list, so the sheet is
@@ -17,6 +18,7 @@ use unicel_lib::core::address::{column_to_number, number_to_column, CellRange};
 use unicel_lib::core::cell::{Cell, CellValue};
 use unicel_lib::core::formula::Expr;
 use unicel_lib::core::table::{CellAddr, DependencyGraph, Sheet, SheetError};
+use unicel_lib::core::workbook::{Workbook, WorkbookError};
 
 const COLUMNS: usize = 3;
 const LENGTHS: &[&str] = &["m", "cm", "mm", "km", "ft", "in"];
@@ -662,4 +664,294 @@ fn regression_rejected_cycle_keeps_the_old_dependencies() {
     sheet.set(a1.clone(), metres(5.0)).unwrap();
     sheet.recalculate(&[a1]).unwrap();
     assert_eq!(sheet.get(&a2).unwrap().as_number(), Some(15.0));
+}
+
+// ---------------------------------------------------------------------------
+// Workbooks of several sheets: references across sheets
+// ---------------------------------------------------------------------------
+
+/// The sheets of the multi-sheet model; one name needs quotes.
+const SHEETS: [&str; 3] = ["Alpha", "Beta Two", "Gamma"];
+
+/// A workbook model: cells in a global order, cell `g` on sheet
+/// `g % sheets` at the position of local index `g / sheets` (three to a
+/// row). A formula refers only to earlier cells, on any sheet, so the
+/// workbook is acyclic by construction.
+#[derive(Debug, Clone)]
+struct Book {
+    sheets: usize,
+}
+
+impl Book {
+    fn sheet_of(&self, g: usize) -> usize {
+        g % self.sheets
+    }
+
+    fn address_of(&self, g: usize) -> CellAddr {
+        address(g / self.sheets)
+    }
+
+    /// Cells of sheet `sheet` inside the rectangle spanned by cells `a`
+    /// and `b` (both on that sheet), as global indices.
+    fn rectangle_on(&self, sheet: usize, a: usize, b: usize) -> BTreeSet<usize> {
+        rectangle(a / self.sheets, b / self.sheets)
+            .into_iter()
+            .map(|local| local * self.sheets + sheet)
+            .collect()
+    }
+
+    /// The reference cell `from` makes to cell `to`: unqualified on the
+    /// same sheet (or, for odd `to`, qualified with the sheet's own name),
+    /// qualified on another, in upper or lower case by parity.
+    fn reference(&self, from: usize, to: usize) -> Expr {
+        let cell = {
+            let a = self.address_of(to);
+            Expr::cell_ref(a.col, a.row)
+        };
+        let sheet = self.sheet_of(to);
+        if sheet == self.sheet_of(from) && to.is_multiple_of(2) {
+            return cell;
+        }
+        Expr::sheet_ref(self.sheet_name(sheet, to), cell)
+    }
+
+    fn sheet_name(&self, sheet: usize, salt: usize) -> String {
+        if salt % 3 == 1 {
+            SHEETS[sheet].to_uppercase()
+        } else {
+            SHEETS[sheet].to_string()
+        }
+    }
+
+    fn formula(&self, g: usize, formula: &BookFormula) -> String {
+        let r = |to: usize| self.reference(g, to);
+        let expr = match *formula {
+            BookFormula::Add(a, b) => Expr::new_add(r(a), r(b)),
+            BookFormula::Scale(a, k) => Expr::new_multiply(r(a), Expr::number(f64::from(k))),
+            BookFormula::Max(a, b) => Expr::function("MAX", vec![r(a), r(b)]),
+            BookFormula::Sum(sheet, a, b) => {
+                let range = Expr::range(
+                    Expr::cell_ref(self.address_of(a).col, self.address_of(a).row),
+                    Expr::cell_ref(self.address_of(b).col, self.address_of(b).row),
+                );
+                let range = if sheet == self.sheet_of(g) {
+                    range
+                } else {
+                    Expr::sheet_ref(self.sheet_name(sheet, g), range)
+                };
+                Expr::function("SUM", vec![range])
+            }
+        };
+        format!("={expr}")
+    }
+}
+
+#[derive(Debug, Clone)]
+enum BookFormula {
+    Add(usize, usize),
+    Scale(usize, u8),
+    Max(usize, usize),
+    /// `SUM` over the rectangle on `sheet` spanned by two of its cells.
+    Sum(usize, usize, usize),
+}
+
+#[derive(Debug, Clone)]
+enum BookSpec {
+    Literal(f64, &'static str),
+    Formula(BookFormula),
+}
+
+#[derive(Debug, Clone)]
+struct BookModel {
+    sheets: usize,
+    cells: Vec<BookSpec>,
+}
+
+impl BookModel {
+    fn book(&self) -> Book {
+        Book {
+            sheets: self.sheets,
+        }
+    }
+
+    fn reads(&self, g: usize) -> BTreeSet<usize> {
+        match &self.cells[g] {
+            BookSpec::Literal(..) => BTreeSet::new(),
+            BookSpec::Formula(f) => match *f {
+                BookFormula::Add(a, b) | BookFormula::Max(a, b) => BTreeSet::from([a, b]),
+                BookFormula::Scale(a, _) => BTreeSet::from([a]),
+                BookFormula::Sum(sheet, a, b) => self.book().rectangle_on(sheet, a, b),
+            },
+        }
+    }
+
+    fn cell(&self, g: usize) -> Cell {
+        match &self.cells[g] {
+            BookSpec::Literal(x, u) => Cell::new(*x, unit(u)),
+            BookSpec::Formula(f) => Cell::with_formula(self.book().formula(g, f)),
+        }
+    }
+
+    fn literals(&self) -> Vec<usize> {
+        (0..self.cells.len())
+            .filter(|&g| matches!(self.cells[g], BookSpec::Literal(..)))
+            .collect()
+    }
+
+    /// Every cell that reads `start`, directly or through others, plus it.
+    fn downstream(&self, start: usize) -> BTreeSet<usize> {
+        let mut reached = BTreeSet::from([start]);
+        for g in 0..self.cells.len() {
+            if self.reads(g).iter().any(|r| reached.contains(r)) {
+                reached.insert(g);
+            }
+        }
+        reached
+    }
+}
+
+fn book_formula(sheets: usize, g: usize) -> impl Strategy<Value = BookFormula> {
+    let earlier = 0..g;
+    let pair = (earlier.clone(), earlier.clone());
+    prop_oneof![
+        pair.clone().prop_map(|(a, b)| BookFormula::Add(a, b)),
+        (earlier.clone(), 1u8..10).prop_map(|(a, k)| BookFormula::Scale(a, k)),
+        pair.clone().prop_map(|(a, b)| BookFormula::Max(a, b)),
+        // A rectangle on the sheet of `a`, wholly before this cell.
+        pair.prop_map(move |(a, b)| {
+            let sheet = a % sheets;
+            let b = (b / sheets) * sheets + sheet;
+            let book = Book { sheets };
+            if b < g && book.rectangle_on(sheet, a, b).iter().all(|&i| i < g) {
+                BookFormula::Sum(sheet, a, b)
+            } else {
+                BookFormula::Add(a, a)
+            }
+        }),
+    ]
+}
+
+/// A random acyclic workbook of two or three sheets and up to `max` cells.
+fn book_model(max: usize) -> impl Strategy<Value = BookModel> {
+    (2usize..=3, 1..=max).prop_flat_map(|(sheets, n)| {
+        let cells: Vec<BoxedStrategy<BookSpec>> = (0..n)
+            .map(|g| {
+                let literal = literal().prop_map(|spec| match spec {
+                    Spec::Literal(x, u) => BookSpec::Literal(x, u),
+                    Spec::Formula(_) => unreachable!(),
+                });
+                if g == 0 {
+                    literal.boxed()
+                } else {
+                    prop_oneof![
+                        2 => literal,
+                        3 => book_formula(sheets, g).prop_map(BookSpec::Formula),
+                    ]
+                    .boxed()
+                }
+            })
+            .collect();
+        cells.prop_map(move |cells| BookModel { sheets, cells })
+    })
+}
+
+/// Build the workbook by entering every cell in `order`, then calculate
+/// everything once more from scratch.
+fn build_book(model: &BookModel, order: &[usize]) -> Workbook {
+    let mut wb = Workbook::new("prop");
+    wb.rename_sheet(0, SHEETS[0]).unwrap();
+    for name in &SHEETS[1..model.sheets] {
+        wb.add_sheet_with_name(*name).unwrap();
+    }
+    let book = model.book();
+    for &g in order {
+        wb.set_cell(book.sheet_of(g), book.address_of(g), model.cell(g))
+            .unwrap_or_else(|e| panic!("cell {g}: {e}"));
+    }
+    wb.recalculate_all().unwrap();
+    wb
+}
+
+fn book_snapshot(wb: &Workbook) -> Vec<(usize, Snapshot)> {
+    (0..wb.sheet_count())
+        .map(|i| (i, snapshot(wb.get_sheet(i).unwrap())))
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(cases(64))]
+
+    /// Changing one literal of a workbook whose formulas read other sheets
+    /// (cells and ranges, quoted names, any case) recalculates exactly what
+    /// a workbook built from scratch with the new contents computes; and
+    /// entering the cells in any order gives the same workbook.
+    #[test]
+    fn incremental_recalculation_across_sheets_matches_a_rebuild(
+        model in book_model(24),
+        pick in any::<proptest::sample::Index>(),
+        replacement in new_literal(),
+        shuffle in Just(()).prop_perturb(|_, mut rng| rng.next_u64()),
+    ) {
+        let in_order: Vec<usize> = (0..model.cells.len()).collect();
+        let mut wb = build_book(&model, &in_order);
+
+        // Any entry order: dependents entered before what they read.
+        let mut shuffled = in_order.clone();
+        let mut state = shuffle | 1;
+        for i in (1..shuffled.len()).rev() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            shuffled.swap(i, (state % (i as u64 + 1)) as usize);
+        }
+        prop_assert_eq!(book_snapshot(&build_book(&model, &shuffled)), book_snapshot(&wb));
+
+        let target = *pick.get(&model.literals());
+        let Spec::Literal(x, u) = replacement else { unreachable!() };
+        let mut changed = model.clone();
+        changed.cells[target] = BookSpec::Literal(x, u);
+        let book = model.book();
+        wb.set_cell(book.sheet_of(target), book.address_of(target), changed.cell(target)).unwrap();
+
+        prop_assert_eq!(book_snapshot(&wb), book_snapshot(&build_book(&changed, &in_order)));
+    }
+
+    /// A formula that would close a cycle through other sheets is refused
+    /// with the circular-reference error, changes nothing, and leaves the
+    /// dependencies as they were.
+    #[test]
+    fn cycles_across_sheets_are_rejected_without_side_effects(
+        model in book_model(24),
+        target_pick in any::<proptest::sample::Index>(),
+        back_pick in any::<proptest::sample::Index>(),
+        literal_pick in any::<proptest::sample::Index>(),
+        replacement in new_literal(),
+    ) {
+        let in_order: Vec<usize> = (0..model.cells.len()).collect();
+        let mut wb = build_book(&model, &in_order);
+        let before = book_snapshot(&wb);
+        let book = model.book();
+
+        let target = target_pick.index(model.cells.len());
+        let back: Vec<usize> = model.downstream(target).into_iter().collect();
+        let back = *back_pick.get(&back);
+        let cyclic = Cell::with_formula(format!("={} + 1", book.reference(target, back)));
+        let result = wb.set_cell(book.sheet_of(target), book.address_of(target), cyclic);
+        prop_assert!(
+            matches!(result, Err(WorkbookError::Sheet(SheetError::CircularReference(_)))),
+            "cell {} = cell {} + 1 gave {:?}", target, back, result
+        );
+        prop_assert_eq!(&book_snapshot(&wb), &before);
+
+        let changed_index = *literal_pick.get(&model.literals());
+        let Spec::Literal(x, u) = replacement else { unreachable!() };
+        let mut changed = model.clone();
+        changed.cells[changed_index] = BookSpec::Literal(x, u);
+        wb.set_cell(
+            book.sheet_of(changed_index),
+            book.address_of(changed_index),
+            changed.cell(changed_index),
+        ).unwrap();
+        prop_assert_eq!(book_snapshot(&wb), book_snapshot(&build_book(&changed, &in_order)));
+    }
 }

@@ -438,10 +438,23 @@ When incompatible units are combined, Unicel:
 Reference cells in other sheets:
 
 ```
-='Sheet2'!A1
-='Data'!B5:B10
-=SUM('Q1 Sales'!A:A)
+=Sheet2!A1
+=SUM(Data!B5:B10)
+=SUM('Q1 Sales'!A1:A100)
 ```
+
+- Put the sheet name in single quotes when it contains a space or
+  punctuation. Sheet names match regardless of capitals.
+- Units, warnings and errors come across exactly as from a cell on the
+  same sheet, and editing a cell recalculates the formulas on other sheets
+  that read it.
+- A reference to a sheet that does not exist shows `#REF!`; it starts
+  working when a sheet of that name is added.
+- Renaming a sheet updates the formulas that refer to it. Deleting a sheet
+  turns references to it into `#REF!`.
+- Two sheets cannot refer to each other in a circle; such a formula is
+  refused.
+- Whole-column references (`A:A`) are not supported; give the rows.
 
 ---
 

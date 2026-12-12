@@ -289,6 +289,20 @@ fn check_with_libreoffice(
     (compared, mismatches)
 }
 
+/// Formulas that read other sheets (quoted sheet names, conversions,
+/// ranges, lookups, names), recalculated by LibreOffice on every sheet.
+#[test]
+fn libreoffice_agrees_on_cross_sheet_formulas() {
+    let Some(soffice) = soffice() else {
+        println!("NOTICE: soffice is not on PATH; skipping the LibreOffice check");
+        return;
+    };
+    let plans = vec![("cross-sheet".to_string(), cross_sheet_workbook().plan())];
+    let (compared, mismatches) = check_with_libreoffice(&soffice, "cross-sheet", &plans);
+    assert_eq!(compared, 19, "every exported formula was compared");
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
 #[test]
 fn libreoffice_agrees_on_the_example_workbooks() {
     let Some(soffice) = soffice() else {

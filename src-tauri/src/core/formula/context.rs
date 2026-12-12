@@ -1,7 +1,8 @@
 //! The evaluator's view of the outside world.
 //!
 //! [`EvalContext`] is the only thing the formula engine knows about where
-//! cell values come from. A sheet implements it for live evaluation; tests
+//! cell values come from. The workbook implements it for live evaluation
+//! (every sheet, names); a sheet on its own implements it for itself; tests
 //! and tools can implement it over a plain map; [`NoContext`] serves formulas
 //! that contain literals only.
 
@@ -243,6 +244,15 @@ impl Grid {
 /// - `cell` returns stored values. It does not trigger recalculation; the
 ///   caller is responsible for evaluating cells in dependency order.
 /// - `named` returns `Err(EvalError::NamedRefNotFound)` for unknown names.
+/// - `sheet_cell` and `sheet_range` answer references qualified by a sheet
+///   name (`Sheet2!A1`, `'My Sheet'!A1:B3`); see their documentation. A
+///   context that knows only one sheet keeps the defaults, which make every
+///   such reference a `#REF!` error.
+///
+/// The evaluator treats a qualified reference exactly like an unqualified
+/// one once the context has answered: the same values, units, blanks and
+/// error kinds (D27) reach the formula, and range functions see the same
+/// sparse lists.
 pub trait EvalContext {
     /// Content of one cell.
     fn cell(&self, addr: &CellAddr) -> Result<CellContent, EvalError>;
@@ -282,6 +292,60 @@ pub trait EvalContext {
         let mut cells = Vec::new();
         for addr in range.addresses() {
             match self.cell(&addr)? {
+                CellContent::Missing => {}
+                content => cells.push((addr, content)),
+            }
+        }
+        Ok(cells)
+    }
+
+    /// Content of one cell on the sheet called `sheet`.
+    ///
+    /// # Contract
+    /// - `sheet` is the name as written in the formula, without quotes. It
+    ///   is matched against the sheet names ignoring case, as Excel does
+    ///   (sheet names are unique ignoring case). A name may be the
+    ///   formula's own sheet: then the answer is what [`EvalContext::cell`]
+    ///   gives.
+    /// - A sheet that does not exist is `Err(EvalError::CellNotFound)`
+    ///   (`#REF!`): the formula stays as written and works once a sheet of
+    ///   that name exists.
+    /// - Otherwise the same as [`EvalContext::cell`] on that sheet: stored
+    ///   content (`Missing` where nothing is stored), pure for the length of
+    ///   one evaluation, never a recalculation. The caller evaluates cells
+    ///   in an order that respects references across sheets.
+    ///
+    /// The default knows no other sheet: every name is `#REF!`.
+    fn sheet_cell(&self, sheet: &str, addr: &CellAddr) -> Result<CellContent, EvalError> {
+        let _ = addr;
+        Err(EvalError::CellNotFound(format!(
+            "there is no sheet named '{}'",
+            sheet
+        )))
+    }
+
+    /// The cells of a rectangle on the sheet called `sheet` that hold
+    /// something, in row-major order.
+    ///
+    /// # Contract
+    /// The sheet is found as [`EvalContext::sheet_cell`] finds it (a missing
+    /// sheet is `Err(EvalError::CellNotFound)`); the list follows the
+    /// contract of [`EvalContext::range`] on that sheet, including its cost
+    /// rule: a context backed by real storage lists the stored cells without
+    /// visiting the rectangle's area, and must stay consistent with
+    /// `sheet_cell`.
+    ///
+    /// The default asks `sheet_cell` for every address of the rectangle (cost:
+    /// the area), which suits small map-backed contexts; a missing sheet
+    /// fails on the first address.
+    fn sheet_range(
+        &self,
+        sheet: &str,
+        range: &CellRange,
+    ) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        let mut cells = Vec::new();
+        for addr in range.addresses() {
+            match self.sheet_cell(sheet, &addr)? {
                 CellContent::Missing => {}
                 content => cells.push((addr, content)),
             }

@@ -198,6 +198,75 @@ fn several_sheets() {
     assert_eq!(number(&plan, 1, "B1"), 3.5);
 }
 
+/// References to other sheets are written in Excel's syntax, on the
+/// doubled column layout of the target sheet, with Excel's quoting, and
+/// recalculate to Unicel's values (unit conversions included).
+#[test]
+fn cross_sheet_formulas_are_faithful_and_written_as_excel_writes_them() {
+    let plan = cross_sheet_workbook().plan();
+    let tally = assert_fidelity(&plan);
+    println!(
+        "cross-sheet workbook: {} formulas, {} values",
+        tally.formulas, tally.values
+    );
+
+    for (address, excel, value) in [
+        ("B1", "'Raw Data'!A1+A1*m_to_cm_m", 250.0),
+        ("B2", "A1+'Raw Data'!A1*cm_to_m_m", 2.5),
+        ("B3", "SUM('Raw Data'!C1:C3)", 6.5),
+        // The name as the workbook spells it, whatever case was typed.
+        ("B4", "AVERAGE('Raw Data'!C1:C3)*A2", 6.5),
+        ("B5", "'Q1'!A1*2", 2.0),
+        ("B6", "SUMIF('Raw Data'!E1:E3,\"x\",'Raw Data'!C1:C3)", 4.5),
+        (
+            "B7",
+            "INDEX('Raw Data'!C1:C3,MATCH(\"y\",'Raw Data'!E1:E3,0))",
+            2.0,
+        ),
+        ("B8", "'Raw Data'!A1*cm_to_ft_m", 0.5 / 0.3048),
+        ("B11", "total*2", 7.0),
+        ("B12", "SUM('Raw Data'!C1:C3)+SUM(E1:E2)", 9.0),
+        ("B15", "MAX('Raw Data'!C1:C3,'Q1'!A1)", 3.5),
+        ("B16", "'Q1'!A3/2", 6.25),
+        ("B18", "'Raw Data'!G1+'Raw Data'!G2", 9.5),
+    ] {
+        assert_eq!(formula_of(&plan, 0, address), excel, "{address}");
+        assert!(close(number(&plan, 0, address), value), "{address}");
+    }
+    assert_eq!(formula_of(&plan, 0, "B10"), "'Raw Data'!A3&\" each\"");
+    assert_eq!(
+        formula_of(&plan, 0, "B13"),
+        "('Q1'!A1>'Raw Data'!A1*cm_to_m_m)*1"
+    );
+    assert_eq!(
+        formula_of(&plan, 0, "B14"),
+        "'Raw Data'!C2*'Q1'!A2*scale_m_times_dollar_per_ft_m"
+    );
+    assert_eq!(formula_of(&plan, 1, "D1"), "Main!A1*3");
+    assert_eq!(formula_of(&plan, 1, "D2"), "SUM(Main!E1:E2)+C1");
+    assert_eq!(formula_of(&plan, 2, "A3"), "Main!C3+'Raw Data'!G1");
+    // A reference to a sheet that does not exist is a value, with a reason;
+    // so is one to a sheet whose name has an apostrophe (Excel writes
+    // `'Bob''s'!A1`, which Gnumeric cannot read).
+    let missing = cell(&plan, 0, "B17");
+    assert!(
+        missing.value_only_reason().unwrap().contains("Missing"),
+        "{:?}",
+        missing.translation
+    );
+    let apostrophe = cell(&plan, 0, "B9");
+    assert!(
+        apostrophe
+            .value_only_reason()
+            .unwrap()
+            .contains("apostrophe"),
+        "{:?}",
+        apostrophe.translation
+    );
+    assert_eq!(number(&plan, 0, "B9"), 10.0);
+    assert_eq!((tally.formulas, tally.values), (19, 2));
+}
+
 #[test]
 fn uncalculated_formulas_are_not_claimed_faithful() {
     let mut workbook = unicel_lib::core::workbook::Workbook::new("Raw");

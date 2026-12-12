@@ -140,13 +140,22 @@ const MAX_TILES: usize = 64;
 /// that every query scans. Measured with 2,000 formulas over the same
 /// 1,000-row column, finding what to recalculate after one edit took 12 ms
 /// with the tiles and 103 ms scanning every rectangle (debug build).
-#[derive(Debug, Clone, Default)]
-pub(crate) struct RectangleIndex {
-    tiles: HashMap<(usize, usize), Vec<(CellAddr, CellRange)>>,
-    large: Vec<(CellAddr, CellRange)>,
+#[derive(Debug, Clone)]
+pub(crate) struct RectangleIndex<O = CellAddr> {
+    tiles: HashMap<(usize, usize), Vec<(O, CellRange)>>,
+    large: Vec<(O, CellRange)>,
 }
 
-impl RectangleIndex {
+impl<O> Default for RectangleIndex<O> {
+    fn default() -> Self {
+        Self {
+            tiles: HashMap::new(),
+            large: Vec::new(),
+        }
+    }
+}
+
+impl<O: Clone + PartialEq> RectangleIndex<O> {
     /// The tiles a rectangle is filed under, or `None` when it is large.
     fn tiles_of(range: &CellRange) -> Option<impl Iterator<Item = (usize, usize)>> {
         let first_block = range.first_row() / ROW_BLOCK;
@@ -163,7 +172,7 @@ impl RectangleIndex {
         )
     }
 
-    pub(crate) fn insert(&mut self, owner: &CellAddr, range: CellRange) {
+    pub(crate) fn insert(&mut self, owner: &O, range: CellRange) {
         match Self::tiles_of(&range) {
             Some(tiles) => {
                 for tile in tiles {
@@ -177,8 +186,8 @@ impl RectangleIndex {
         }
     }
 
-    pub(crate) fn remove(&mut self, owner: &CellAddr, range: &CellRange) {
-        let keep = |entry: &(CellAddr, CellRange)| !(entry.0 == *owner && entry.1 == *range);
+    pub(crate) fn remove(&mut self, owner: &O, range: &CellRange) {
+        let keep = |entry: &(O, CellRange)| !(entry.0 == *owner && entry.1 == *range);
         match Self::tiles_of(range) {
             Some(tiles) => {
                 for tile in tiles {
@@ -196,10 +205,7 @@ impl RectangleIndex {
 
     /// Owners of the rectangles that contain `position`. An owner with
     /// several such rectangles is listed once per rectangle.
-    pub(crate) fn owners_containing(
-        &self,
-        position: Position,
-    ) -> impl Iterator<Item = &CellAddr> + '_ {
+    pub(crate) fn owners_containing(&self, position: Position) -> impl Iterator<Item = &O> + '_ {
         let (row, col) = position;
         let near = self
             .tiles

@@ -88,23 +88,10 @@ impl Book {
     }
 }
 
-/// Recalculate every formula of every sheet, with the workbook's names.
+/// Recalculate every formula of every sheet, with the workbook's names,
+/// in dependency order across sheets.
 pub fn recalculate(workbook: &mut Workbook) {
-    // Named values can come from formulas: a few passes settle them.
-    for _ in 0..3 {
-        let named = workbook.resolve_named_ranges();
-        for index in 0..workbook.sheet_count() {
-            let sheet = workbook.get_sheet_mut(index).unwrap();
-            let formulas: Vec<CellAddr> = sheet
-                .cell_addresses()
-                .into_iter()
-                .filter(|a| sheet.get(a).is_some_and(|c| c.formula().is_some()))
-                .collect();
-            sheet
-                .recalculate_with_named_refs(&formulas, Some(&named))
-                .unwrap();
-        }
-    }
+    workbook.recalculate_all().unwrap();
 }
 
 /// A planned cell by sheet index and Unicel address.
@@ -334,6 +321,60 @@ pub fn fidelity_workbook() -> Book {
         .formula("I10", "=A16+1")
         .formula("I11", "=I4+1");
     b.num("J1", 9.5, "USD").name("price", "J1");
+    b
+}
+
+/// Formulas that read other sheets: values, unit conversions, ranges,
+/// lookups, text, names, sheets later in the workbook and earlier ones,
+/// and sheet names Excel must quote (`'Raw Data'`, `'Q1'`; `Bob's` is
+/// exported as values, see the translator).
+/// Sheet 0 is `Main`.
+pub fn cross_sheet_workbook() -> Book {
+    let mut b = Book::new();
+    b.workbook.rename_sheet(0, "Main").unwrap();
+    b.num("A1", 2.0, "m")
+        .num("A2", 3.0, "")
+        .num("C1", 1.0, "m")
+        .num("C2", 1.5, "m");
+    b.formula("B1", "='Raw Data'!A1 + A1") // 50 cm + 2 m, in cm
+        .formula("B2", "=A1 + 'Raw Data'!A1") // in m
+        .formula("B3", "=SUM('Raw Data'!B1:B3)")
+        .formula("B4", "=AVERAGE('raw data'!B1:B3) * A2")
+        .formula("B5", "='Q1'!A1 * 2")
+        .formula("B6", "=SUMIF('Raw Data'!C1:C3, \"x\", 'Raw Data'!B1:B3)")
+        .formula(
+            "B7",
+            "=INDEX('Raw Data'!B1:B3, MATCH(\"y\", 'Raw Data'!C1:C3, 0))",
+        )
+        .formula("B8", "=CONVERT('Raw Data'!A1, 1ft)")
+        .formula("B9", "='Bob''s'!A1 * 2")
+        .formula("B10", "='Raw Data'!A3 & \" each\"")
+        .formula("B11", "=total * 2")
+        .formula("B12", "=SUM('Raw Data'!B1:B3) + SUM(C1:C2)")
+        .formula("B13", "=Q1!A1 > 'Raw Data'!A1")
+        .formula("B14", "='Raw Data'!B2 * Q1!A2")
+        .formula("B15", "=MAX('Raw Data'!B1:B3, Q1!A1)")
+        .formula("B16", "=Q1!A3 / 2")
+        .formula("B17", "=Missing!A1 + 1")
+        .formula("B18", "='Raw Data'!D1 + 'Raw Data'!D2");
+    b.add_sheet("Raw Data");
+    b.num("A1", 50.0, "cm")
+        .text("A3", "Widget")
+        .num("B1", 1.0, "m")
+        .num("B2", 2.0, "m")
+        .num("B3", 3.5, "m")
+        .text("C1", "x")
+        .text("C2", "y")
+        .text("C3", "x")
+        .formula("D1", "=Main!A1 * 3")
+        .formula("D2", "=SUM(Main!C1:C2) + B1")
+        .name("total", "B3");
+    b.add_sheet("Q1");
+    b.num("A1", 1.0, "m")
+        .num("A2", 2.0, "$/ft")
+        .formula("A3", "=Main!B3 + 'Raw Data'!D1");
+    b.add_sheet("Bob's");
+    b.num("A1", 5.0, "USD");
     b
 }
 

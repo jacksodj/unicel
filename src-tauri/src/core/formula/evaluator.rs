@@ -115,7 +115,25 @@ impl<'a> Evaluator<'a> {
                 "a row or column this formula referred to was deleted".to_string(),
             )),
 
-            Expr::CellRef { col, row } => self.eval_cell(&CellAddr::new(col.clone(), *row)),
+            Expr::CellRef { col, row } => {
+                let addr = CellAddr::new(col.clone(), *row);
+                self.eval_cell(self.context.cell(&addr)?, &addr.to_string())
+            }
+
+            Expr::SheetRef { sheet, reference } => match reference.as_ref() {
+                Expr::CellRef { col, row } => {
+                    let addr = CellAddr::new(col.clone(), *row);
+                    let label = format!("{}!{}", super::ast::quote_sheet_name(sheet), addr);
+                    self.eval_cell(self.context.sheet_cell(sheet, &addr)?, &label)
+                }
+                Expr::Range { .. } => Err(EvalError::InvalidOperation(
+                    "Ranges can only be used in functions".to_string(),
+                )),
+                _ => Err(EvalError::InvalidOperation(format!(
+                    "a reference to sheet '{}' must name a cell or a range",
+                    sheet
+                ))),
+            },
 
             Expr::NamedRef { name } => self.context.named(name),
 
@@ -156,10 +174,11 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    /// Value of a single referenced cell. Blank and failed cells are errors:
-    /// a formula cannot compute with a value that is not there.
-    fn eval_cell(&self, addr: &CellAddr) -> Result<EvalResult, EvalError> {
-        match self.context.cell(addr)? {
+    /// Value of a single referenced cell, given its content and how to name
+    /// it in messages (`A1`, `Sheet2!A1`). Blank and failed cells are
+    /// errors: a formula cannot compute with a value that is not there.
+    fn eval_cell(&self, content: CellContent, addr: &str) -> Result<EvalResult, EvalError> {
+        match content {
             CellContent::Number(n, unit) => Ok(EvalResult::new(n, unit)),
             CellContent::Text(text) => Ok(EvalResult::text(text)),
             CellContent::Missing => Err(EvalError::CellNotFound(addr.to_string())),

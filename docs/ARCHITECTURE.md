@@ -67,6 +67,11 @@ The evaluator's only view of the world outside a formula.
 - `named(name) -> EvalResult` returns a named value or `NamedRefNotFound`.
 - `range(range)` returns every cell of a rectangle in row-major order. The
   default calls `cell` per address.
+- `sheet_cell(sheet, addr)` and `sheet_range(sheet, range)` read another
+  sheet by name (matched ignoring case) with the same rules; a sheet that
+  does not exist is `#REF!`. The defaults know no other sheet. The
+  workbook's context implements them, and keeps one dependency graph over
+  every sheet (nodes are sheet + cell) for calculation order and cycles.
 - Pure for the length of one evaluation. It never recalculates; the caller
   evaluates cells in dependency order.
 

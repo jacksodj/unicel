@@ -3,11 +3,33 @@
 //! Everything that can invalidate a named range (structural edits, deleting
 //! a sheet, creating or renaming a name) goes through a `Workbook` method,
 //! so names, dependency edges and results stay consistent with each other.
+//!
+//! # Dependencies across sheets
+//! A formula can read its own sheet (`A1`), another sheet (`Sheet2!A1`,
+//! `SUM('My Sheet'!A1:B3)`) and named cells on any sheet. The workbook keeps
+//! one [`DependencyGraph`] over every formula of every sheet, keyed by
+//! (sheet, cell), with rectangles recorded per sheet. Editing a cell
+//! recalculates, in one topologically ordered pass, exactly the formulas
+//! that read it on any sheet, directly, through a range or through a name,
+//! transitively. A formula that would close a cycle anywhere in the
+//! workbook is refused with the same circular-reference error a cycle on
+//! one sheet gets. Each sheet also keeps its own graph of the references
+//! that stay on it, so a [`Sheet`] used on its own behaves as before.
 
-use crate::core::address::{column_to_number, number_to_column};
+use crate::core::address::{column_to_number, number_to_column, CellRange};
 use crate::core::cell::Cell;
+use crate::core::formula::ast::sheet_names_match;
+use crate::core::formula::rewrite::{
+    delete_column_on, delete_row_on, remove_sheet_in_expr, rename_sheet_in_expr, shift_columns_on,
+    shift_rows_on, EditedSheet,
+};
+use crate::core::formula::{
+    parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator, Expr,
+};
 use crate::core::settings::{MetricSystem, SettingsError, UnitPreferences};
-use crate::core::table::{CellAddr, Sheet, SheetError};
+use crate::core::table::{
+    references, CellAddr, DependencyGraph, Reference, Sheet, SheetCell, SheetError,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
@@ -157,6 +179,24 @@ pub struct Workbook {
 
     /// Counts changes: every [`Workbook::mark_dirty`] adds one.
     revision: u64,
+
+    /// What every formula on every sheet reads (cells, rectangles, named
+    /// cells), keyed by (sheet index, cell).
+    graph: DependencyGraph<SheetCell>,
+
+    /// Formula cells whose dependencies could not be registered because
+    /// they would close a cycle; recalculation gives them a
+    /// circular-reference error.
+    circular: HashSet<SheetCell>,
+
+    /// Names (lower case) of sheets that formulas refer to but that do not
+    /// exist, so adding such a sheet reconnects them.
+    missing_sheets: HashSet<String>,
+
+    /// Whether a sheet was handed out mutably since the graph was built, so
+    /// the graph may not match the formulas. It is rebuilt before its next
+    /// use.
+    graph_stale: bool,
 }
 
 impl Workbook {
@@ -171,6 +211,10 @@ impl Workbook {
             created_at: None,
             dirty: false,
             revision: 0,
+            graph: DependencyGraph::new(),
+            circular: HashSet::new(),
+            missing_sheets: HashSet::new(),
+            graph_stale: false,
         }
     }
 
@@ -208,10 +252,14 @@ impl Workbook {
 
     /// Get a mutable reference to a sheet by index.
     ///
-    /// Bypasses named-range maintenance, dependency registration for names
-    /// and the dirty flag; prefer [`Workbook::set_cell`] and
-    /// [`Workbook::apply_structural_edit`].
+    /// Bypasses named-range maintenance, dependency registration and the
+    /// dirty flag, and nothing is recalculated; prefer
+    /// [`Workbook::set_cell`] and [`Workbook::apply_structural_edit`]. A
+    /// caller that changes cells this way calls
+    /// [`Workbook::recalculate_all`] afterwards (the workbook's dependency
+    /// graph is rebuilt before its next use).
     pub fn get_sheet_mut(&mut self, index: usize) -> Option<&mut Sheet> {
+        self.graph_stale = true;
         self.sheets.get_mut(index)
     }
 
@@ -220,9 +268,19 @@ impl Workbook {
         self.sheets.iter().find(|s| s.name() == name)
     }
 
-    /// Get a mutable reference to a sheet by name
+    /// Get a mutable reference to a sheet by name (same caveats as
+    /// [`Workbook::get_sheet_mut`]).
     pub fn get_sheet_by_name_mut(&mut self, name: &str) -> Option<&mut Sheet> {
+        self.graph_stale = true;
         self.sheets.iter_mut().find(|s| s.name() == name)
+    }
+
+    /// The index of the sheet a formula means by `name`: names are matched
+    /// ignoring case, as in `Sheet2!A1` and `'my sheet'!A1`.
+    pub fn sheet_index(&self, name: &str) -> Option<usize> {
+        self.sheets
+            .iter()
+            .position(|sheet| sheet_names_match(sheet.name(), name))
     }
 
     /// Get the active sheet
@@ -233,6 +291,7 @@ impl Workbook {
     /// Get a mutable reference to the active sheet (same caveats as
     /// [`Workbook::get_sheet_mut`]).
     pub fn active_sheet_mut(&mut self) -> &mut Sheet {
+        self.graph_stale = true;
         &mut self.sheets[self.active_sheet]
     }
 
@@ -286,17 +345,26 @@ impl Workbook {
         Ok(self.push_sheet(name))
     }
 
+    /// Add a sheet. Formulas that already refer to its name (and showed
+    /// `#REF!`) are connected to it and recalculated. (When the graph is
+    /// stale, a sheet was changed directly and its caller recalculates.)
     fn push_sheet(&mut self, name: String) -> usize {
+        let reconnect = !self.graph_stale && self.missing_sheets.contains(&name.to_lowercase());
         self.sheets.push(Sheet::with_name(name));
+        if reconnect {
+            self.rebuild_dependencies();
+            self.recalculate_everything();
+        }
         self.mark_dirty();
         self.sheets.len() - 1
     }
 
     /// Remove a sheet by index.
     ///
-    /// Named ranges on the removed sheet are deleted, names on later sheets
-    /// are re-indexed, and every sheet is recalculated (formulas that used a
-    /// deleted name now show an error).
+    /// References to the sheet in formulas on other sheets (`Gone!A1`)
+    /// become `#REF!`. Named ranges on the removed sheet are deleted, names
+    /// on later sheets are re-indexed, and every sheet is recalculated
+    /// (formulas that used a deleted name now show an error).
     pub fn remove_sheet(&mut self, index: usize) -> Result<Sheet, WorkbookError> {
         if self.sheets.len() <= 1 {
             return Err(WorkbookError::CannotRemoveLastSheet);
@@ -313,6 +381,13 @@ impl Workbook {
             self.active_sheet -= 1;
         }
 
+        // References to the sheet become #REF! wherever they are.
+        let name = self.sheets[index].name().to_string();
+        for (i, sheet) in self.sheets.iter_mut().enumerate() {
+            if i != index {
+                sheet.rewrite_formulas(|expr| remove_sheet_in_expr(expr, &name), false);
+            }
+        }
         let removed = self.sheets.remove(index);
 
         self.named_ranges.retain(|_, (sheet, _)| *sheet != index);
@@ -329,6 +404,11 @@ impl Workbook {
     }
 
     /// Rename a sheet.
+    ///
+    /// References to the sheet in every formula (`Old!A1`) are rewritten to
+    /// the new name, quoted where the name needs it (`'New name'!A1`), and
+    /// formulas that referred to the new name while no sheet had it now read
+    /// this sheet. Every sheet is recalculated.
     ///
     /// Fails with [`WorkbookError::SheetNameExists`] if another sheet has
     /// the same name, ignoring case. A sheet may change the case of its own
@@ -347,7 +427,19 @@ impl Workbook {
             return Err(WorkbookError::SheetNameExists(new_name));
         }
 
+        // Formulas that refer to the sheet by its old name follow it.
+        let old_name = self.sheets[index].name().to_string();
+        if old_name != new_name {
+            for sheet in &mut self.sheets {
+                sheet.rewrite_formulas(
+                    |expr| rename_sheet_in_expr(expr, &old_name, &new_name),
+                    false,
+                );
+            }
+        }
         self.sheets[index].set_name(new_name);
+        self.rebuild_dependencies();
+        self.recalculate_all()?;
         self.mark_dirty();
         Ok(())
     }
@@ -471,8 +563,7 @@ impl Workbook {
         addr: CellAddr,
         cell: Cell,
     ) -> Result<(), WorkbookError> {
-        let mapping = self.get_named_range_mapping_for_sheet(sheet_index);
-        self.write_cell(sheet_index, addr, cell, &mapping)
+        self.write_cell(sheet_index, addr, cell, None)
     }
 
     /// Store a cell and give it a name (the inline `label: value` input).
@@ -504,9 +595,8 @@ impl Workbook {
         // Register the formula as if the name already existed, so a formula
         // that reads its own label is caught as circular before anything
         // changes.
-        let mut mapping = self.get_named_range_mapping_for_sheet(sheet_index);
-        mapping.insert(label.to_string(), addr.clone());
-        self.write_cell(sheet_index, addr.clone(), cell, &mapping)?;
+        let target = SheetCell::new(sheet_index, addr.clone());
+        self.write_cell(sheet_index, addr.clone(), cell, Some((label, &target)))?;
 
         if self.named_ranges.get(label) != Some(&(sheet_index, addr.clone())) {
             let previous = self.named_ranges.clone();
@@ -517,28 +607,44 @@ impl Workbook {
         Ok(())
     }
 
+    /// Store a cell, register what its formula reads (with `label` naming a
+    /// cell as if it were a named range already), and recalculate the cell
+    /// and everything that depends on it, on every sheet.
     fn write_cell(
         &mut self,
         sheet_index: usize,
         addr: CellAddr,
         cell: Cell,
-        mapping: &HashMap<String, CellAddr>,
+        label: Option<(&str, &SheetCell)>,
     ) -> Result<(), WorkbookError> {
         if sheet_index >= self.sheets.len() {
             return Err(WorkbookError::InvalidSheetIndex(sheet_index));
         }
-        let names_before = self.named_values();
-
-        self.sheets[sheet_index].set_with_named_ranges(addr.clone(), cell, Some(mapping))?;
-        self.mark_dirty();
-
-        let named_refs = self.resolve_named_ranges();
-        self.sheets[sheet_index]
-            .recalculate_with_named_refs(std::slice::from_ref(&addr), Some(&named_refs))?;
-
-        if self.named_values() != names_before {
-            self.recalculate_all()?;
+        self.ensure_graph();
+        let node = SheetCell::new(sheet_index, addr.clone());
+        match cell.formula() {
+            Some(formula) => self.register_formula(&node, formula, label)?,
+            None => self.graph.remove_dependencies(&node),
         }
+        self.circular.remove(&node);
+
+        // The sheet keeps its own graph of the references that stay on it.
+        let mut mapping = self.get_named_range_mapping_for_sheet(sheet_index);
+        if let Some((name, target)) = label {
+            if target.sheet == sheet_index {
+                mapping.insert(name.to_string(), target.addr.clone());
+            }
+        }
+        if let Err(error) =
+            self.sheets[sheet_index].set_with_named_ranges(addr, cell, Some(&mapping))
+        {
+            // The workbook accepted what the sheet refused, so they were out
+            // of step: rebuild both from what is stored.
+            self.graph_stale = true;
+            return Err(error.into());
+        }
+        self.mark_dirty();
+        self.recalculate_cells(&[node]);
         Ok(())
     }
 
@@ -549,10 +655,12 @@ impl Workbook {
     /// Insert or delete a row or column on a sheet.
     ///
     /// Moves the cells and rewrites formulas (as the `Sheet` methods do),
-    /// then moves every named range on that sheet with its cell. A name
-    /// whose cell is deleted is removed; formulas that used it show an
-    /// error afterwards. Every sheet is then recalculated and the workbook
-    /// is marked dirty.
+    /// and rewrites references to the edited sheet in formulas on every
+    /// other sheet (`Data!A5`, `SUM(Data!A1:A9)`) the same way, leaving
+    /// their unqualified references alone. Then moves every named range on
+    /// that sheet with its cell. A name whose cell is deleted is removed;
+    /// formulas that used it show an error afterwards. Every sheet is then
+    /// recalculated and the workbook is marked dirty.
     ///
     /// Returns the names that were removed, sorted.
     pub fn apply_structural_edit(
@@ -594,6 +702,25 @@ impl Workbook {
         }
         .map_err(WorkbookError::InvalidStructuralEdit)?;
         self.mark_dirty();
+
+        // References to the edited sheet from formulas on other sheets
+        // (`Data!A5`) move with the cells; unqualified ones there do not.
+        let name = self.sheets[sheet_index].name().to_string();
+        let target = EditedSheet {
+            name: &name,
+            formula_is_on_it: false,
+        };
+        let rewrite = |expr: &Expr| match (is_row, &axis) {
+            (true, AxisEdit::InsertBefore(at)) => shift_rows_on(expr, target, *at, 1),
+            (true, AxisEdit::Delete(at)) => delete_row_on(expr, target, *at),
+            (false, AxisEdit::InsertBefore(at)) => shift_columns_on(expr, target, *at, 1),
+            (false, AxisEdit::Delete(at)) => delete_column_on(expr, target, *at),
+        };
+        for (index, sheet) in self.sheets.iter_mut().enumerate() {
+            if index != sheet_index {
+                sheet.rewrite_formulas(rewrite, false);
+            }
+        }
 
         let mut removed = Vec::new();
         let mut moved = Vec::new();
@@ -861,10 +988,9 @@ impl Workbook {
     }
 
     fn circular_cells(&self) -> HashSet<(usize, CellAddr)> {
-        self.sheets
+        self.circular
             .iter()
-            .enumerate()
-            .flat_map(|(i, sheet)| sheet.circular_cells().into_iter().map(move |a| (i, a)))
+            .map(|node| (node.sheet, node.addr.clone()))
             .collect()
     }
 
@@ -872,87 +998,239 @@ impl Workbook {
     // Dependencies and recalculation
     // ------------------------------------------------------------------
 
-    /// Re-register the dependencies of every formula cell on every sheet,
-    /// with the current named ranges, so a formula that uses a name depends
-    /// on the named cell.
+    /// Re-register the dependencies of every formula cell on every sheet:
+    /// the cells and rectangles it reads on its own sheet and on other
+    /// sheets, and the cells its names refer to.
     ///
-    /// Formulas that cannot be registered are kept (see
-    /// [`Sheet::rebuild_dependencies_with_named_ranges`]); they are returned
-    /// as `(sheet index, cell, reason)`.
+    /// A formula that cannot be registered is kept, never dropped:
+    /// - one that does not parse gets no dependencies (recalculation gives
+    ///   it a `#NAME?` error);
+    /// - one whose dependencies would close a cycle, on one sheet or across
+    ///   sheets, gets none either and is marked circular, so recalculation
+    ///   gives it a `#REF!` error rather than evaluating it.
+    ///
+    /// Sheets are registered in order, and each sheet's cells in address
+    /// order, so in a cycle the cell registered last is the one marked.
+    /// Each is returned as `(sheet index, cell, reason)`.
     pub fn rebuild_dependencies(&mut self) -> Vec<(usize, CellAddr, SheetError)> {
+        self.graph = DependencyGraph::new();
+        self.circular.clear();
+        self.missing_sheets.clear();
+        self.graph_stale = false;
+
         let mut problems = Vec::new();
         for index in 0..self.sheets.len() {
+            // The sheet's own graph, for code that uses the sheet alone.
             let mapping = self.get_named_range_mapping_for_sheet(index);
-            problems.extend(
-                self.sheets[index]
-                    .rebuild_dependencies_with_named_ranges(Some(&mapping))
-                    .into_iter()
-                    .map(|(addr, error)| (index, addr, error)),
-            );
+            self.sheets[index].rebuild_dependencies_with_named_ranges(Some(&mapping));
+
+            let mut formulas: Vec<(CellAddr, String)> = self.sheets[index]
+                .formula_addresses()
+                .into_iter()
+                .filter_map(|addr| {
+                    let formula = self.sheets[index].get(&addr)?.formula()?.to_string();
+                    Some((addr, formula))
+                })
+                .collect();
+            formulas.sort_by(|a, b| a.0.cmp(&b.0));
+            for (addr, formula) in formulas {
+                let node = SheetCell::new(index, addr.clone());
+                if let Err(error) = self.register_formula(&node, &formula, None) {
+                    if matches!(error, SheetError::CircularReference(_)) {
+                        self.circular.insert(node);
+                    }
+                    problems.push((index, addr, error));
+                }
+            }
         }
         problems
     }
 
-    /// Recalculate every formula cell on every sheet, with the workbook's
-    /// named ranges in scope.
-    ///
-    /// A name's value can depend on formulas on any sheet, so sheets are
-    /// recalculated in passes until no named value changes (at most one
-    /// pass per name, plus one). Does not mark the workbook dirty.
-    pub fn recalculate_all(&mut self) -> Result<(), SheetError> {
-        let max_passes = self.named_ranges.len() + 1;
-        for _ in 0..max_passes {
-            let before = self.named_values();
-            let named_refs = self.resolve_named_ranges();
-            for sheet in &mut self.sheets {
-                let formulas = sheet.formula_addresses();
-                if !formulas.is_empty() {
-                    sheet.recalculate_with_named_refs(&formulas, Some(&named_refs))?;
-                }
-            }
-            if self.named_values() == before {
-                return Ok(());
-            }
+    /// Rebuild the dependency graph if a sheet was changed directly.
+    fn ensure_graph(&mut self) {
+        if self.graph_stale {
+            self.rebuild_dependencies();
         }
-        tracing::warn!("named values did not settle; names may refer to each other in a cycle");
+    }
+
+    /// Register what the formula of `node` reads, replacing what it read
+    /// before. A formula that does not parse, or that would close a cycle,
+    /// is refused and the graph is left as it was.
+    fn register_formula(
+        &mut self,
+        node: &SheetCell,
+        formula: &str,
+        label: Option<(&str, &SheetCell)>,
+    ) -> Result<(), SheetError> {
+        let expr = parse_formula(formula).map_err(|e| SheetError::ParseError(e.to_string()))?;
+        let (cells, ranges, missing) = self.resolve_references(node.sheet, &expr, label);
+
+        let previous_cells = self.graph.get_dependencies(node);
+        let previous_ranges = self.graph.get_sheet_range_dependencies(node);
+        self.graph.remove_dependencies(node);
+        self.add_dependencies(node, cells, ranges);
+
+        if self.graph.has_circular_reference(node) {
+            self.graph.remove_dependencies(node);
+            self.add_dependencies(node, previous_cells, previous_ranges);
+            return Err(SheetError::CircularReference(node.addr.to_string()));
+        }
+        self.missing_sheets.extend(missing);
         Ok(())
     }
 
-    /// Recalculate every formula cell of the active sheet, with the
-    /// workbook's named ranges in scope.
-    ///
-    /// Formulas on other sheets that use a name are not updated; use
-    /// [`Workbook::recalculate_all`] where a named value can have changed.
-    pub fn recalculate_active_sheet(&mut self) -> Result<(), SheetError> {
-        let formulas = self.active_sheet().formula_addresses();
-        if formulas.is_empty() {
-            return Ok(());
+    fn add_dependencies(
+        &mut self,
+        node: &SheetCell,
+        cells: impl IntoIterator<Item = SheetCell>,
+        ranges: impl IntoIterator<Item = (usize, CellRange)>,
+    ) {
+        for cell in cells {
+            self.graph.add_dependency(node.clone(), cell);
         }
-        let named_refs = self.resolve_named_ranges();
-        self.active_sheet_mut()
-            .recalculate_with_named_refs(&formulas, Some(&named_refs))
+        for (sheet, range) in ranges {
+            self.graph
+                .add_sheet_range_dependency(node.clone(), sheet, range);
+        }
     }
 
-    /// Every name's current value as comparable text (value bits and unit),
-    /// to detect whether a recalculation changed any named value.
-    fn named_values(&self) -> Vec<(String, Option<(u64, String)>)> {
-        let mut values: Vec<_> = self
-            .named_ranges
-            .iter()
-            .map(|(name, (sheet, addr))| {
-                let value = self
-                    .sheets
-                    .get(*sheet)
-                    .and_then(|s| s.get(addr))
-                    .and_then(|cell| {
-                        cell.as_number()
-                            .map(|n| (n.to_bits(), cell.storage_unit().canonical().to_string()))
-                    });
-                (name.clone(), value)
+    /// The cells and rectangles a formula on sheet `sheet` reads, resolved
+    /// to sheet indexes, and the (lower-case) names of sheets it refers to
+    /// that do not exist. A single cell inside one of the formula's
+    /// rectangles on the same sheet is left out, as already covered.
+    #[allow(clippy::type_complexity)]
+    fn resolve_references(
+        &self,
+        sheet: usize,
+        expr: &Expr,
+        label: Option<(&str, &SheetCell)>,
+    ) -> (HashSet<SheetCell>, Vec<(usize, CellRange)>, Vec<String>) {
+        let mut cells = HashSet::new();
+        let mut ranges: Vec<(usize, CellRange)> = Vec::new();
+        let mut missing = Vec::new();
+        let mut on_sheet = |name: Option<&str>| match name {
+            None => Some(sheet),
+            Some(name) => {
+                let found = self.sheet_index(name);
+                if found.is_none() {
+                    missing.push(name.to_lowercase());
+                }
+                found
+            }
+        };
+        for reference in references(expr) {
+            match reference {
+                Reference::Cell { sheet, addr } => {
+                    if let Some(index) = on_sheet(sheet) {
+                        cells.insert(SheetCell::new(index, addr));
+                    }
+                }
+                Reference::Range { sheet, range } => {
+                    if let Some(index) = on_sheet(sheet) {
+                        if !ranges.contains(&(index, range)) {
+                            ranges.push((index, range));
+                        }
+                    }
+                }
+                Reference::Name(name) => {
+                    let target = match label {
+                        Some((label, target)) if label == name => Some(target.clone()),
+                        _ => self
+                            .named_ranges
+                            .get(name)
+                            .map(|(index, addr)| SheetCell::new(*index, addr.clone())),
+                    };
+                    cells.extend(target);
+                }
+            }
+        }
+        cells.retain(|cell| {
+            !cell.addr.position().is_some_and(|(row, col)| {
+                ranges
+                    .iter()
+                    .any(|(index, range)| *index == cell.sheet && range.contains_position(row, col))
+            })
+        });
+        (cells, ranges, missing)
+    }
+
+    /// Recalculate every formula cell on every sheet, in dependency order
+    /// across sheets, with the workbook's named ranges in scope. Does not
+    /// mark the workbook dirty.
+    pub fn recalculate_all(&mut self) -> Result<(), SheetError> {
+        self.recalculate_everything();
+        Ok(())
+    }
+
+    fn recalculate_everything(&mut self) {
+        self.ensure_graph();
+        let formulas: Vec<SheetCell> = (0..self.sheets.len())
+            .flat_map(|index| {
+                self.sheets[index]
+                    .formula_addresses()
+                    .into_iter()
+                    .map(move |addr| SheetCell::new(index, addr))
             })
             .collect();
-        values.sort();
-        values
+        self.recalculate_cells(&formulas);
+    }
+
+    /// Recalculate every formula cell of the active sheet, and everything on
+    /// any sheet that depends on them, with the workbook's named ranges in
+    /// scope.
+    pub fn recalculate_active_sheet(&mut self) -> Result<(), SheetError> {
+        self.ensure_graph();
+        let index = self.active_sheet;
+        let formulas: Vec<SheetCell> = self.sheets[index]
+            .formula_addresses()
+            .into_iter()
+            .map(|addr| SheetCell::new(index, addr))
+            .collect();
+        self.recalculate_cells(&formulas);
+        Ok(())
+    }
+
+    /// Recalculate the formula cells among `changed` and every formula that
+    /// depends on them, on any sheet, each after everything it reads.
+    fn recalculate_cells(&mut self, changed: &[SheetCell]) {
+        for node in self.graph.calculation_order(changed) {
+            let Some(formula) = self
+                .sheets
+                .get(node.sheet)
+                .and_then(|sheet| sheet.get(&node.addr))
+                .and_then(|cell| cell.formula())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let result = if self.circular.contains(&node) {
+                Err(SheetError::CircularReference(node.addr.to_string()))
+            } else {
+                parse_formula(&formula)
+                    .map_err(|e| SheetError::ParseError(e.to_string()))
+                    .and_then(|expr| Ok(self.evaluate_expr(node.sheet, &expr)?))
+            };
+            self.sheets[node.sheet].store_result(&node.addr, result);
+        }
+    }
+
+    /// Evaluate an expression as a formula cell on sheet `sheet_index`
+    /// holding it would be evaluated: references to other sheets and named
+    /// ranges read the cells' current values. Tools that need the engine's
+    /// verdict on part of a formula (the Excel exporter asks for the unit of
+    /// each operand) use this.
+    pub fn evaluate_expr(&self, sheet_index: usize, expr: &Expr) -> Result<EvalResult, EvalError> {
+        let Some(sheet) = self.sheets.get(sheet_index) else {
+            return Err(EvalError::InvalidOperation(format!(
+                "there is no sheet at index {}",
+                sheet_index
+            )));
+        };
+        let context = WorkbookContext {
+            workbook: self,
+            sheet: sheet_index,
+        };
+        Evaluator::with_context(sheet.library(), &context).eval(expr)
     }
 
     /// Resolve all named ranges to their current values
@@ -1002,6 +1280,68 @@ impl Workbook {
 
         // Rest must be alphanumeric or underscore
         chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
+}
+
+/// The evaluator's view of a workbook, from a formula on sheet `sheet`.
+///
+/// Unqualified references read that sheet; `Other!A1` and `Other!A1:B3`
+/// read the sheet named `Other` (ignoring case); a name reads its cell's
+/// current number. Nothing is recalculated here: the workbook evaluates
+/// formulas in an order that respects references across sheets.
+struct WorkbookContext<'a> {
+    workbook: &'a Workbook,
+    sheet: usize,
+}
+
+impl WorkbookContext<'_> {
+    fn sheet(&self) -> &Sheet {
+        &self.workbook.sheets[self.sheet]
+    }
+
+    fn named_sheet(&self, name: &str) -> Result<&Sheet, EvalError> {
+        self.workbook
+            .sheet_index(name)
+            .map(|index| &self.workbook.sheets[index])
+            .ok_or_else(|| EvalError::CellNotFound(format!("there is no sheet named '{}'", name)))
+    }
+}
+
+impl EvalContext for WorkbookContext<'_> {
+    fn cell(&self, addr: &CellAddr) -> Result<CellContent, EvalError> {
+        Ok(self.sheet().content(addr))
+    }
+
+    fn range(&self, range: &CellRange) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        Ok(self.sheet().contents_in(range))
+    }
+
+    fn sheet_cell(&self, sheet: &str, addr: &CellAddr) -> Result<CellContent, EvalError> {
+        Ok(self.named_sheet(sheet)?.content(addr))
+    }
+
+    fn sheet_range(
+        &self,
+        sheet: &str,
+        range: &CellRange,
+    ) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        Ok(self.named_sheet(sheet)?.contents_in(range))
+    }
+
+    /// A name reads its cell's number and unit; a name whose cell holds
+    /// anything else (or does not exist) is not found, as before.
+    fn named(&self, name: &str) -> Result<EvalResult, EvalError> {
+        self.workbook
+            .named_ranges
+            .get(name)
+            .and_then(|(sheet, addr)| self.workbook.sheets.get(*sheet)?.get(addr))
+            .and_then(|cell| {
+                cell.as_number()
+                    .map(|value| EvalResult::new(value, cell.storage_unit().clone()))
+            })
+            .ok_or_else(|| {
+                EvalError::NamedRefNotFound(format!("Named reference '{}' not found", name))
+            })
     }
 }
 

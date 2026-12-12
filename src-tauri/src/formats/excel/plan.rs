@@ -172,7 +172,6 @@ impl ExportPlan {
 /// Plan the export of a workbook.
 pub fn plan_export(workbook: &Workbook) -> ExportPlan {
     let library = UnitLibrary::new();
-    let named_values = workbook.resolve_named_ranges();
 
     // Named ranges become defined names when Excel accepts the name.
     let mut named_ranges = workbook.list_named_ranges();
@@ -225,7 +224,7 @@ pub fn plan_export(workbook: &Workbook) -> ExportPlan {
             .into_iter()
             .filter_map(|(row, col, address)| {
                 let cell = sheet.get(&address)?;
-                plan_cell(sheet, &named_values, address, row, col, cell)
+                plan_cell(workbook, index, address, row, col, cell)
             })
             .collect();
         plan.sheets.push(PlannedSheet {
@@ -240,9 +239,6 @@ pub fn plan_export(workbook: &Workbook) -> ExportPlan {
     let reserved = workbook.list_named_ranges().into_iter().map(|(n, ..)| n);
     let conversions = RefCell::new(ConversionTable::new(reserved));
     for (index, planned) in plan.sheets.iter_mut().enumerate() {
-        let Some(sheet) = workbook.get_sheet(index) else {
-            continue;
-        };
         for cell in planned.cells.iter_mut() {
             let volatile = cell.is_volatile();
             let Some(formula) = &cell.formula else {
@@ -252,8 +248,8 @@ pub fn plan_export(workbook: &Workbook) -> ExportPlan {
             let plain_eval =
                 |text: &str| plain::evaluate(&values, conversions.borrow().entries(), index, text);
             let ctx = TranslateContext {
-                sheet,
-                named_values: &named_values,
+                workbook,
+                sheet_index: index,
                 defined_names: &names,
                 library: &library,
                 registry: FunctionRegistry::standard(),
@@ -293,8 +289,8 @@ pub fn plan_export(workbook: &Workbook) -> ExportPlan {
 
 /// Phase-1 plan of one cell, `None` for cells with nothing to export.
 fn plan_cell(
-    sheet: &crate::core::table::Sheet,
-    named_values: &std::collections::HashMap<String, (f64, crate::core::units::Unit)>,
+    workbook: &Workbook,
+    sheet_index: usize,
     address: CellAddr,
     row: usize,
     col: usize,
@@ -309,7 +305,7 @@ fn plan_cell(
         },
         CellValue::Text(t) => ExportValue::Text(t.clone()),
         CellValue::Error(message) => ExportValue::Error {
-            code: error_code(sheet, named_values, cell.formula()),
+            code: error_code(workbook, sheet_index, cell.formula()),
             message: message.clone(),
         },
     };
@@ -344,14 +340,10 @@ fn plan_cell(
 
 /// The Excel error code of a formula cell in error: the engine's error for
 /// the formula, re-evaluated (the cell stores only the message).
-fn error_code(
-    sheet: &crate::core::table::Sheet,
-    named_values: &std::collections::HashMap<String, (f64, crate::core::units::Unit)>,
-    formula: Option<&str>,
-) -> String {
+fn error_code(workbook: &Workbook, sheet_index: usize, formula: Option<&str>) -> String {
     formula
         .and_then(|f| parse_formula(f).ok())
-        .and_then(|expr| sheet.evaluate_expr_result(&expr, Some(named_values)).err())
+        .and_then(|expr| workbook.evaluate_expr(sheet_index, &expr).err())
         .map(|e| e.excel_code().to_string())
         .unwrap_or_else(|| "#VALUE!".to_string())
 }

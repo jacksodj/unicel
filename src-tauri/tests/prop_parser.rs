@@ -1,6 +1,8 @@
 //! Property-based checks of the formula language: printing and parsing
 //! round-trip (decision D16), operator precedence (decision D12), and that
-//! neither the parser nor the evaluator panics on any input.
+//! neither the parser nor the evaluator panics on any input. The generated
+//! formulas include references and ranges qualified with sheet names,
+//! quoted or bare.
 
 mod prop_support;
 
@@ -63,6 +65,28 @@ impl EvalContext for MapContext {
         Ok(cells)
     }
 
+    /// One other sheet, `Data`, holding the same cells (any case of the
+    /// name finds it); every other sheet is missing.
+    fn sheet_cell(&self, sheet: &str, addr: &CellAddr) -> Result<CellContent, EvalError> {
+        if sheet.eq_ignore_ascii_case("data") {
+            self.cell(addr)
+        } else {
+            Err(EvalError::CellNotFound(format!("no sheet {sheet}")))
+        }
+    }
+
+    fn sheet_range(
+        &self,
+        sheet: &str,
+        range: &CellRange,
+    ) -> Result<Vec<(CellAddr, CellContent)>, EvalError> {
+        if sheet.eq_ignore_ascii_case("data") {
+            self.range(range)
+        } else {
+            Err(EvalError::CellNotFound(format!("no sheet {sheet}")))
+        }
+    }
+
     fn named(&self, name: &str) -> Result<EvalResult, EvalError> {
         match name {
             "x" => Ok(EvalResult::new(2.0, unit("m"))),
@@ -90,6 +114,34 @@ fn cell_ref() -> impl Strategy<Value = Expr> {
         .prop_map(|(c, r)| Expr::cell_ref(c, r))
 }
 
+/// A sheet name: plain identifiers that stand bare, names Excel needs
+/// quoted (spaces, apostrophes, a leading digit, names that read as a cell
+/// or R1C1 reference or a boolean), and arbitrary text.
+fn sheet_name() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => proptest::sample::select(vec![
+            "Data", "data", "DATA", "Sheet2", "Sheet10", "_x", "Rate", "Cost",
+            "My Sheet", "Bob's", "'", "2024", "A1", "Q1", "xfd9", "R1C1", "r", "RC",
+            "TRUE", "false", "x.y", "a!b", "Données", "SUM",
+        ])
+        .prop_map(str::to_string),
+        1 => "[A-Za-z_][A-Za-z0-9_]{0,6}",
+        1 => "[ -~]{1,8}",
+        1 => "\\PC{1,6}",
+    ]
+}
+
+/// A cell reference qualified with a sheet name (`Data!A1`).
+fn sheet_cell_ref() -> impl Strategy<Value = Expr> {
+    (sheet_name(), cell_ref()).prop_map(|(sheet, cell)| Expr::sheet_ref(sheet, cell))
+}
+
+/// A range on another sheet (`'My Sheet'!A1:B3`).
+fn sheet_range() -> impl Strategy<Value = Expr> {
+    (sheet_name(), range_corner(), range_corner())
+        .prop_map(|(sheet, a, b)| Expr::sheet_ref(sheet, Expr::range(a, b)))
+}
+
 /// A range corner: anywhere a cell reference can point (up to column ZZZ
 /// and row 9,999), so ranges span up to about 180 million cells.
 fn range_corner() -> impl Strategy<Value = Expr> {
@@ -115,6 +167,7 @@ fn leaf() -> impl Strategy<Value = Expr> {
         1 => "\"{0,2}[a\"]{0,3}\\PC{0,3}".prop_map(Expr::string),
         1 => any::<bool>().prop_map(Expr::boolean),
         3 => cell_ref(),
+        2 => sheet_cell_ref(),
         1 => prop_oneof![Just("x".to_string()), Just("rate".to_string()), "[a-z_][a-z0-9_]{0,5}"]
             .prop_map(Expr::named_ref),
     ]
@@ -127,6 +180,7 @@ fn expr() -> impl Strategy<Value = Expr> {
             // Corners range as widely as references do: a range costs the
             // cells it holds, not its area (decision O9 resolved).
             1 => (range_corner(), range_corner()).prop_map(|(a, b)| Expr::range(a, b)),
+            1 => sheet_range(),
         ];
         prop_oneof![
             6 => (inner.clone(), inner.clone(), 0..15u8).prop_map(|(l, r, op)| binary(op, l, r)),
@@ -169,6 +223,15 @@ fn as_printed(expr: &Expr) -> Expr {
         Expr::Or(l, r) => Expr::function("OR", vec![as_printed(l), as_printed(r)]),
         Expr::Not(e) => Expr::function("NOT", vec![as_printed(e)]),
         other => other.map_children(&mut as_printed),
+    }
+}
+
+/// `expr` with every unqualified cell reference and range read from
+/// `sheet` instead.
+fn qualify(expr: &Expr, sheet: &str) -> Expr {
+    match expr {
+        Expr::CellRef { .. } | Expr::Range { .. } => Expr::sheet_ref(sheet, expr.clone()),
+        other => other.map_children(&mut |child| qualify(child, sheet)),
     }
 }
 
@@ -231,6 +294,20 @@ proptest! {
         );
     }
 
+    /// A reference qualified with the name of a sheet holding the same
+    /// cells reads exactly what the unqualified one reads: values, units,
+    /// warnings and error kinds, for single cells and for ranges.
+    #[test]
+    fn qualified_references_read_like_local_ones(ast in expr(), upper in any::<bool>()) {
+        let sheet = if upper { "DATA" } else { "data" };
+        let qualified = qualify(&ast, sheet);
+        let (local, remote) = (eval(&ast), eval(&qualified));
+        prop_assert!(
+            same_outcome(&local, &remote),
+            "{} = {:?} but {} = {:?}", ast, local, qualified, remote
+        );
+    }
+
     /// Evaluating any generated tree never panics, with or without cells.
     #[test]
     fn evaluation_never_panics(ast in expr()) {
@@ -252,7 +329,7 @@ proptest! {
     /// inputs get deep into the grammar.
     #[test]
     fn parser_never_panics_on_formula_like_text(
-        text in "=?[0-9A-Ca-c$%.:,()\"+\\-*/^&=<> ]{0,30}|=?(SUM|IF|AND|MAX|ROUND|NOT)\\([0-9A-C:,()+\\-*/^&=<>\" mftsTRUEFALS]{0,24}",
+        text in "=?[0-9A-Ca-c$%.:,()\"+\\-*/^&=<> ]{0,30}|=?(SUM|IF|AND|MAX|ROUND|NOT)\\([0-9A-C:,()+\\-*/^&=<>\" mftsTRUEFALS]{0,24}|=?[A-Ca-c' !]{0,8}![0-9A-C:,()+'! ]{0,12}",
     ) {
         if let Ok(ast) = parse_formula(&text) {
             let _ = eval(&ast);

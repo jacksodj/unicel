@@ -211,6 +211,18 @@ fn parse_expr(pair: pest::iterators::Pair<Rule>) -> Result<Expr, ParseError> {
 
         Rule::range => parse_range(pair),
 
+        Rule::sheet_cell => {
+            let (sheet, cell) = parse_sheet_cell(pair)?;
+            Ok(Expr::sheet_ref(sheet, cell))
+        }
+
+        Rule::sheet_range => {
+            let mut pairs = pair.into_inner();
+            let (sheet, start) = parse_sheet_cell(pairs.next().unwrap())?;
+            let end = parse_cell_ref(pairs.next().unwrap().as_str())?;
+            Ok(Expr::sheet_ref(sheet, Expr::range(start, end)))
+        }
+
         _ => Err(ParseError::UnexpectedRule(pair.as_rule())),
     }
 }
@@ -237,6 +249,21 @@ fn parse_cell_ref(cell_str: &str) -> Result<Expr, ParseError> {
         .map_err(|_| ParseError::InvalidCellRef(cell_str.to_string()))?;
 
     Ok(Expr::cell_ref(col, row_num))
+}
+
+/// The sheet name (unquoted) and the cell of a `sheet_cell` pair.
+fn parse_sheet_cell(pair: pest::iterators::Pair<Rule>) -> Result<(String, Expr), ParseError> {
+    let mut pairs = pair.into_inner();
+    let name = pairs.next().unwrap();
+    let sheet = match name.as_rule() {
+        Rule::quoted_sheet_name => {
+            let text = name.into_inner().next().unwrap().as_str();
+            text.replace("''", "'")
+        }
+        _ => name.as_str().to_string(),
+    };
+    let cell = parse_cell_ref(pairs.next().unwrap().as_str())?;
+    Ok((sheet, cell))
 }
 
 fn parse_range(pair: pest::iterators::Pair<Rule>) -> Result<Expr, ParseError> {
@@ -516,6 +543,73 @@ mod tests {
             }
             _ => panic!("Expected Add expression"),
         }
+    }
+
+    #[test]
+    fn test_parse_sheet_references() {
+        let a1 = || Expr::cell_ref("A", 1);
+        assert_eq!(
+            parse_formula("=Sheet2!A1").unwrap(),
+            Expr::sheet_ref("Sheet2", a1())
+        );
+        assert_eq!(
+            parse_formula("='My Sheet'!A1 * 2").unwrap(),
+            Expr::new_multiply(Expr::sheet_ref("My Sheet", a1()), Expr::number(2.0))
+        );
+        assert_eq!(
+            parse_formula("='Bob''s'!A1").unwrap(),
+            Expr::sheet_ref("Bob's", a1())
+        );
+        assert_eq!(
+            parse_formula("=''''!A1").unwrap(),
+            Expr::sheet_ref("'", a1())
+        );
+        assert_eq!(
+            parse_formula("=SUM(Data!A1:B3, 'x y'!C2:C9)").unwrap(),
+            Expr::function(
+                "SUM",
+                vec![
+                    Expr::sheet_ref("Data", Expr::range(a1(), Expr::cell_ref("B", 3))),
+                    Expr::sheet_ref(
+                        "x y",
+                        Expr::range(Expr::cell_ref("C", 2), Expr::cell_ref("C", 9))
+                    ),
+                ]
+            )
+        );
+        // Names that look like other things still work before a `!`.
+        assert_eq!(
+            parse_formula("=TRUE!A1 + SUM!A1 + rate!A1 + A1!A1").unwrap(),
+            Expr::new_add(
+                Expr::new_add(
+                    Expr::new_add(Expr::sheet_ref("TRUE", a1()), Expr::sheet_ref("SUM", a1())),
+                    Expr::sheet_ref("rate", a1())
+                ),
+                Expr::sheet_ref("A1", a1())
+            )
+        );
+        // The rest of the language is unchanged.
+        assert_eq!(parse_formula("=#REF!").unwrap(), Expr::RefError);
+        assert!(matches!(
+            parse_formula("=5m").unwrap(),
+            Expr::NumberWithUnit { .. }
+        ));
+        // Malformed references are parse errors.
+        for bad in [
+            "=Sheet2!",
+            "=Sheet2 !A1",
+            "=Sheet2! A1",
+            "='Sheet2!A1",
+            "=''!A1",
+            "=Sheet2!a1",
+            "=Sheet2!A1:",
+            "=My Sheet!A1",
+            "=5m!A1",
+        ] {
+            assert!(parse_formula(bad).is_err(), "{bad} parsed");
+        }
+        // A range on another sheet is a function argument, like a range.
+        assert!(parse_formula("=Sheet2!A1:B2").is_err());
     }
 
     #[test]
