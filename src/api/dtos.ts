@@ -90,7 +90,8 @@ export type CellValueData =
   | { type: 'Empty' }
   | { type: 'Number'; value: number }
   | { type: 'Text'; text: string }
-  | { type: 'Error'; message: string };
+  | { type: 'Error'; message: string }
+  | { type: 'Boolean'; value: boolean };
 
 /**
  * A cell on the wire (`commands::workbook::CellData`). `Option<String>`

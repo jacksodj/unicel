@@ -70,6 +70,10 @@ impl Book {
         self.set(address, Cell::with_text(text))
     }
 
+    pub fn boolean(&mut self, address: &str, value: bool) -> &mut Self {
+        self.set(address, Cell::with_boolean(value))
+    }
+
     pub fn formula(&mut self, address: &str, formula: &str) -> &mut Self {
         self.set(address, Cell::with_formula(formula))
     }
@@ -173,6 +177,7 @@ fn agrees(
     match (expected, outcome) {
         (ExportValue::Number(a), Ok(r)) => r.as_number().is_some_and(|b| close(*a, b)),
         (ExportValue::Text(a), Ok(r)) => r.as_text() == Some(a.as_str()),
+        (ExportValue::Boolean(a), Ok(r)) => r.as_bool() == Some(*a),
         (ExportValue::Error { .. }, Err(PlainError::Eval(_))) => true,
         _ => false,
     }
@@ -397,8 +402,13 @@ pub fn registry_workbook() -> (Book, Vec<(String, &'static str)>) {
         .num("B3", 4.0, "")
         .num("C1", 1.0, "m")
         .num("C2", 2.0, "m")
-        .num("C3", 3.5, "m");
-    let shapes: [&[&str]; 10] = [
+        .num("C3", 3.5, "m")
+        // Booleans: a cell, and a range mixing them with a number.
+        .boolean("A9", true)
+        .boolean("D1", true)
+        .num("D2", 2.0, "")
+        .boolean("D3", false);
+    let shapes: [&[&str]; 13] = [
         &["A1", "A2", "A6", "A1", "A2"],
         &["A2", "A1", "A1", "A6", "A1"],
         &["A3", "A3", "A3", "A3", "A3"],
@@ -409,6 +419,11 @@ pub fn registry_workbook() -> (Book, Vec<(String, &'static str)>) {
         &["A7", "A1", "A8", "A6", "A6"],
         &["A8", "A6", "A1", "A1", "A1"],
         &["A6>0", "A3", "A4", "A1", "A2"],
+        // Booleans as arguments: a boolean cell, literals, and a range
+        // holding booleans and a number.
+        &["A9", "A1", "A2", "A9", "A1"],
+        &["TRUE", "A6", "FALSE", "A1", "A9"],
+        &["D1:D3", "A9", "D1:D3", "TRUE", "A1"],
     ];
     let mut row = 1;
     let mut cells = Vec::new();

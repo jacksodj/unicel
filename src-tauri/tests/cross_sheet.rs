@@ -230,9 +230,9 @@ fn each_error_kind_is_carried_across_sheets() {
     put(&mut wb, 0, "C1", "=IFNA(Data!A2, 5)");
     assert_eq!(number(&wb, 0, "C1"), 5.0);
     put(&mut wb, 0, "C2", "=ISNA(Data!A1)");
-    assert_eq!(number(&wb, 0, "C2"), 0.0);
+    assert_eq!(cell(&wb, 0, "C2").value(), &CellValue::Boolean(false));
     put(&mut wb, 0, "C3", "=ISERROR(Data!A1)");
-    assert_eq!(number(&wb, 0, "C3"), 1.0);
+    assert_eq!(cell(&wb, 0, "C3").value(), &CellValue::Boolean(true));
 }
 
 #[test]
@@ -329,9 +329,10 @@ fn every_range_function_reads_another_sheet_like_its_own() {
         // math
         "SUMPRODUCT({}B1:B3, {}B4:B6)",
         "PRODUCT({}B1:B3)",
-        // logical (AND and OR take no ranges, here as on one sheet)
+        // logical (ranges are read as Excel reads them, here as on one sheet)
         "XOR({}B1:B6)",
         "AND({}B1:B6)",
+        "OR({}A1:A6)",
         // text
         "TEXTJOIN(\"-\", TRUE, {}C1:C6)",
         "CONCAT({}C1:C3)",
@@ -369,9 +370,10 @@ fn every_range_function_reads_another_sheet_like_its_own() {
             (x, y) => assert_eq!(x, y, "{template}"),
         }
     }
-    // Only the deliberate failures fail.
-    assert_eq!(errors, ["AND({}B1:B6)"]);
-    // The ones that matter compute what they should.
+    // Only the deliberate failures fail (none, since AND reads a range).
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(cell(&wb, 0, "H27").value(), &CellValue::Boolean(true)); // AND
+                                                                        // The ones that matter compute what they should.
     assert!(close(number(&wb, 0, "H1"), 10.5)); // 1 + 2.5 + 3 + 4 metres
     assert_eq!(unit(&wb, 0, "H1"), "m");
     assert_eq!(number(&wb, 0, "H9"), 90.0); // SUMIF

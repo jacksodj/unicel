@@ -21,12 +21,16 @@ pub enum CellContent {
     Number(f64, Unit),
     /// Text.
     Text(String),
+    /// A logical value (`TRUE` or `FALSE`).
+    Boolean(bool),
     /// The cell's own formula failed; the message says why.
     Error(String),
 }
 
 impl CellContent {
-    /// The numeric value and unit, when the cell holds a number.
+    /// The numeric value and unit, when the cell holds a number. A boolean
+    /// is not a number here: functions that aggregate a range skip boolean
+    /// cells, as Excel's do.
     pub fn as_number(&self) -> Option<EvalResult> {
         match self {
             CellContent::Number(n, unit) => Some(EvalResult::new(*n, unit.clone())),
@@ -39,11 +43,13 @@ impl CellContent {
         matches!(self, CellContent::Missing | CellContent::Empty)
     }
 
-    /// The cell as an evaluated value, when it holds a number or text.
+    /// The cell as an evaluated value, when it holds a number, text or a
+    /// boolean.
     pub fn as_value(&self) -> Option<EvalResult> {
         match self {
             CellContent::Number(n, unit) => Some(EvalResult::new(*n, unit.clone())),
             CellContent::Text(text) => Some(EvalResult::text(text.clone())),
+            CellContent::Boolean(b) => Some(EvalResult::boolean(*b)),
             _ => None,
         }
     }
@@ -54,6 +60,7 @@ impl From<EvalResult> for CellContent {
         match result.value {
             EvalValue::Number(n) => CellContent::Number(n, result.unit),
             EvalValue::Text(text) => CellContent::Text(text),
+            EvalValue::Boolean(b) => CellContent::Boolean(b),
         }
     }
 }

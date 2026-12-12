@@ -198,8 +198,8 @@ fn an_error_keeps_its_kind_in_the_cells_that_refer_to_it() {
     // IFNA catches only the #N/A chain.
     assert_eq!(cell("C", 1).error_code(), Some("#DIV/0!"));
     assert_eq!(cell("C", 2).as_text(), Some("caught"));
-    assert_eq!(cell("D", 1).as_number(), Some(1.0));
-    assert_eq!(cell("D", 2).as_number(), Some(1.0));
+    assert_eq!(cell("D", 1).as_bool(), Some(true));
+    assert_eq!(cell("D", 2).as_bool(), Some(true));
 }
 
 #[test]
@@ -235,6 +235,6 @@ fn every_error_kind_travels_and_lookups_keep_it() {
     // A lookup that lands on a #N/A cell is #N/A, so IFNA and ISNA see it;
     // one that lands on another error is not caught by IFNA.
     assert_eq!(cell("B", 2).as_number(), Some(7.0));
-    assert_eq!(cell("C", 2).as_number(), Some(1.0));
+    assert_eq!(cell("C", 2).as_bool(), Some(true));
     assert_eq!(cell("C", 3).error_code(), Some("#NAME?"));
 }

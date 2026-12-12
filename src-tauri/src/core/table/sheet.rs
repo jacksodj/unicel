@@ -277,6 +277,7 @@ impl Sheet {
         let cell_value = match result.value {
             EvalValue::Number(n) => CellValue::Number(n),
             EvalValue::Text(s) => CellValue::Text(s),
+            EvalValue::Boolean(b) => CellValue::Boolean(b),
         };
         Ok((cell_value, result.unit))
     }
@@ -362,6 +363,7 @@ impl Sheet {
                 cell.set_value(match result.value {
                     EvalValue::Number(n) => CellValue::Number(n),
                     EvalValue::Text(s) => CellValue::Text(s),
+                    EvalValue::Boolean(b) => CellValue::Boolean(b),
                 });
                 cell.set_storage_unit(result.unit);
                 cell.set_warning(result.warning);
@@ -888,6 +890,7 @@ fn cell_content(cell: &Cell) -> CellContent {
         CellValue::Empty => CellContent::Empty,
         CellValue::Number(n) => CellContent::Number(*n, cell.storage_unit().clone()),
         CellValue::Text(text) => CellContent::Text(text.clone()),
+        CellValue::Boolean(b) => CellContent::Boolean(*b),
         // Lead with the error's Excel code, so formulas that read
         // this cell (directly or through a range) fail the same way.
         CellValue::Error(e) => CellContent::Error(match cell.error_code() {

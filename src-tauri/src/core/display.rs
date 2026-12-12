@@ -7,8 +7,8 @@
 //!
 //! # Display text ([`display_text`])
 //!
-//! - Empty cells show nothing, text shows as is, an error as
-//!   `#ERROR: <message>`.
+//! - Empty cells show nothing, text shows as is, a boolean as `TRUE` or
+//!   `FALSE`, an error as `#ERROR: <message>`.
 //! - A number in `%` (stored as a fraction) shows times 100 with two
 //!   decimals: `0.15` reads `15.00%`.
 //! - A number in a currency ([`is_currency_unit`]) shows with thousands
@@ -21,10 +21,11 @@
 //!
 //! The formula for a formula cell; otherwise the stored value with its
 //! storage unit (`100 m`, never the display unit), a percentage as `7%`
-//! (times 100, to 15 significant digits), text as is, and nothing for an
+//! (times 100, to 15 significant digits), text as is, a boolean as `TRUE`
+//! or `FALSE` (which reads back as the same boolean), and nothing for an
 //! empty cell or an error.
 
-use crate::core::cell::{Cell, CellValue};
+use crate::core::cell::{boolean_text, Cell, CellValue};
 use crate::core::conversion::format_unit;
 use crate::core::formula::value::display_number;
 use crate::core::settings::UnitPreferences;
@@ -60,6 +61,7 @@ pub fn display_text(
     match value {
         CellValue::Empty => String::new(),
         CellValue::Text(text) => text.clone(),
+        CellValue::Boolean(b) => boolean_text(*b).to_string(),
         CellValue::Error(message) => format!("#ERROR: {}", message),
         CellValue::Number(n) => {
             if unit == "%" {
@@ -82,6 +84,7 @@ pub fn edit_text(cell: &Cell) -> String {
     }
     match cell.value() {
         CellValue::Text(text) => text.clone(),
+        CellValue::Boolean(b) => boolean_text(*b).to_string(),
         CellValue::Number(n) => {
             let unit = cell.storage_unit().canonical();
             if unit == "%" {

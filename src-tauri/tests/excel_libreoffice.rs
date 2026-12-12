@@ -140,6 +140,8 @@ fn compare(plan: &ExportPlan, sheet: usize, rows: &[Vec<String>]) -> Comparison 
             ExportValue::Number(n) => lo_number(&got)
                 .is_some_and(|(g, tolerance)| close(*n, g) || (n - g).abs() <= tolerance.max(1e-8)),
             ExportValue::Text(t) => &got == t,
+            // LibreOffice writes a logical result as TRUE or FALSE.
+            ExportValue::Boolean(b) => got.trim() == if *b { "TRUE" } else { "FALSE" },
             ExportValue::Error { .. } => got.starts_with('#') || got.starts_with("Err:"),
             ExportValue::Empty => got.is_empty(),
         };

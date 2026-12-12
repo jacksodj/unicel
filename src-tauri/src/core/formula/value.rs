@@ -91,6 +91,10 @@ pub struct EvalResult {
 pub enum EvalValue {
     Number(f64),
     Text(String),
+    /// A logical value, as Excel's `TRUE` and `FALSE`. It has no unit. In
+    /// arithmetic it reads as 1 or 0 ([`EvalResult::require_number`]); it
+    /// is not a number for `ISNUMBER`, and aggregates skip it in a range.
+    Boolean(bool),
 }
 
 impl EvalResult {
@@ -115,10 +119,45 @@ impl EvalResult {
         self
     }
 
+    /// The number, when the value is a number. A boolean is not a number
+    /// here (use [`EvalResult::require_number`] to read it as 1 or 0).
     pub fn as_number(&self) -> Option<f64> {
         match self.value {
             EvalValue::Number(n) => Some(n),
             _ => None,
+        }
+    }
+
+    /// The logical value, when the value is a boolean.
+    pub fn as_bool(&self) -> Option<bool> {
+        match self.value {
+            EvalValue::Boolean(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Whether the value is a boolean (`TRUE` or `FALSE`).
+    pub fn is_boolean(&self) -> bool {
+        matches!(self.value, EvalValue::Boolean(_))
+    }
+
+    /// The value as a number where Excel coerces one: a number as it is, a
+    /// boolean as 1 or 0. `None` for text.
+    pub fn as_numeric(&self) -> Option<f64> {
+        match self.value {
+            EvalValue::Number(n) => Some(n),
+            EvalValue::Boolean(b) => Some(if b { 1.0 } else { 0.0 }),
+            EvalValue::Text(_) => None,
+        }
+    }
+
+    /// The value with a boolean turned into the dimensionless number 1 or
+    /// 0, as Excel reads a logical value given directly to a function that
+    /// wants a number. Numbers and text are returned unchanged.
+    pub fn into_numeric(self) -> Self {
+        match self.value {
+            EvalValue::Boolean(b) => Self::scalar(if b { 1.0 } else { 0.0 }),
+            _ => self,
         }
     }
 
@@ -137,18 +176,23 @@ impl EvalResult {
         matches!(self.value, EvalValue::Number(_))
     }
 
-    /// The numeric value, or an [`EvalError::InvalidOperation`] naming
-    /// `operation` when the value is text. Engine code uses this rather than
+    /// The numeric value (a boolean reads as 1 or 0, as in Excel), or an
+    /// [`EvalError::InvalidOperation`] naming `operation` when the value is
+    /// text. Engine code uses this rather than
     /// [`EvalResult::numeric_value`], which panics.
     pub fn require_number(&self, operation: &str) -> Result<f64, EvalError> {
-        self.as_number().ok_or_else(|| {
+        self.as_numeric().ok_or_else(|| {
             EvalError::InvalidOperation(format!("{} requires a number, got text", operation))
         })
     }
 
-    /// Whether the value counts as true in a logical test (non-zero number).
+    /// Whether the value counts as true in a logical test: a boolean as it
+    /// is, a number when it is not zero. Text is an error.
     pub fn is_truthy(&self, operation: &str) -> Result<bool, EvalError> {
-        Ok(self.require_number(operation)? != 0.0)
+        match self.value {
+            EvalValue::Boolean(b) => Ok(b),
+            _ => Ok(self.require_number(operation)? != 0.0),
+        }
     }
 
     /// The value as display text: text as is, a bare number for a
@@ -158,6 +202,7 @@ impl EvalResult {
     pub fn to_display_text(&self) -> String {
         match &self.value {
             EvalValue::Text(s) => s.clone(),
+            EvalValue::Boolean(b) => boolean_text(*b).to_string(),
             EvalValue::Number(n) if self.unit.is_dimensionless() => display_number(*n),
             EvalValue::Number(n) if self.unit.canonical() == "%" => {
                 format!("{}%", display_number(n * 100.0))
@@ -166,9 +211,13 @@ impl EvalResult {
         }
     }
 
-    /// Build the dimensionless number that represents a boolean (1 or 0).
+    /// Build a boolean (`TRUE` or `FALSE`). It has no unit.
     pub fn boolean(value: bool) -> Self {
-        Self::new(if value { 1.0 } else { 0.0 }, Unit::dimensionless())
+        Self {
+            value: EvalValue::Boolean(value),
+            unit: Unit::dimensionless(),
+            warning: None,
+        }
     }
 
     /// Build a dimensionless number.
@@ -176,18 +225,17 @@ impl EvalResult {
         Self::new(value, Unit::dimensionless())
     }
 
-    /// Get the numeric value.
+    /// Get the numeric value (a boolean reads as 1 or 0).
     ///
     /// # Panics
     /// Panics if the value is text. Call it only after checking
     /// [`EvalResult::is_number`]; otherwise use [`EvalResult::require_number`].
     pub fn numeric_value(&self) -> f64 {
-        match self.value {
-            EvalValue::Number(n) => n,
-            EvalValue::Text(_) => panic!("Expected number, got text"),
-        }
+        self.as_numeric().expect("Expected number, got text")
     }
 }
+
+pub use crate::core::value_format::boolean_text;
 
 /// A number as text, to 15 significant digits (binary noise such as
 /// `0.30000000000000004` is not shown).

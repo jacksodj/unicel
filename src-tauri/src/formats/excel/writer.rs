@@ -2,6 +2,7 @@
 
 use super::plan::{ExportPlan, ExportValue, PlannedCell};
 use super::ExcelError;
+use crate::core::cell::boolean_text;
 use rust_xlsxwriter::{Color, Format, Formula, Workbook as XlsxWorkbook, Worksheet};
 use std::path::Path;
 
@@ -115,6 +116,12 @@ fn write_cell(
             (ExportValue::Text(t), None) => {
                 worksheet.write_string(row, col, t)?;
             }
+            (ExportValue::Boolean(b), Some(f)) => {
+                worksheet.write_boolean_with_format(row, col, *b, f)?;
+            }
+            (ExportValue::Boolean(b), None) => {
+                worksheet.write_boolean(row, col, *b)?;
+            }
             // An error constant, so Excel treats the cell as an error (as
             // Unicel does) rather than as text.
             (ExportValue::Error { code, .. }, f) => {
@@ -137,6 +144,7 @@ fn cached_result(value: &ExportValue) -> String {
         ExportValue::Empty => String::new(),
         ExportValue::Number(n) => n.to_string(),
         ExportValue::Text(t) => t.clone(),
+        ExportValue::Boolean(b) => boolean_text(*b).to_string(),
         ExportValue::Error { code, .. } => code.clone(),
     }
 }

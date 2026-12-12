@@ -51,9 +51,19 @@ pub struct CellData {
 #[serde(tag = "type")]
 pub enum CellValueData {
     Empty,
-    Number { value: f64 },
-    Text { text: String },
-    Error { message: String },
+    Number {
+        value: f64,
+    },
+    Text {
+        text: String,
+    },
+    Error {
+        message: String,
+    },
+    /// `TRUE` or `FALSE`.
+    Boolean {
+        value: bool,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -79,6 +89,7 @@ fn value_to_data(value: &CellValue) -> CellValueData {
         CellValue::Number(n) => CellValueData::Number { value: *n },
         CellValue::Text(t) => CellValueData::Text { text: t.clone() },
         CellValue::Error(e) => CellValueData::Error { message: e.clone() },
+        CellValue::Boolean(b) => CellValueData::Boolean { value: *b },
     }
 }
 
@@ -700,6 +711,7 @@ fn format_cell_value(value: &CellValueData, unit: &str) -> String {
             }
         }
         CellValueData::Text { text } => text.clone(),
+        CellValueData::Boolean { value } => crate::core::cell::boolean_text(*value).to_string(),
         CellValueData::Error { message } => format!("#ERROR: {}", message),
     }
 }

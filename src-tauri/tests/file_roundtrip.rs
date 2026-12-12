@@ -419,7 +419,7 @@ fn saving_keeps_the_original_creation_time_and_writes_the_current_version() {
         value["metadata"]["modified_at"],
         "2024-01-02T03:04:05+00:00"
     );
-    assert_eq!(value["version"], "1.0");
+    assert_eq!(value["version"], "1.1");
 }
 
 // ---------------------------------------------------------------------------
@@ -573,5 +573,110 @@ fn every_example_workbook_loads_without_warnings_and_round_trips() {
         assert_eq!(snapshot(&first), snapshot(&second), "{label}");
         assert_eq!(first.created_at(), second.created_at(), "{label}");
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// ---------------------------------------------------------------------------
+// Format 1.1: booleans
+// ---------------------------------------------------------------------------
+
+#[test]
+fn format_1_1_is_the_current_minor_and_1_0_is_still_read() {
+    assert_eq!(check_format_version("1.1").unwrap(), None);
+    assert_eq!(check_format_version("1.0").unwrap(), None);
+    let newer = check_format_version("1.2").unwrap().expect("a warning");
+    assert!(newer.message.contains("1.2"), "{newer:?}");
+}
+
+/// A file written as format 1.0 (no booleans) loads without a warning,
+/// saves as 1.1 with every cell written as before, and loads again the same.
+#[test]
+fn an_older_minor_file_round_trips() {
+    // Numbers written as serde writes them (`2.0`), so the JSON compares.
+    let cell = |value: &str, unit: &str, formula: &str| {
+        format!(
+            r#"{{"value": {value}, "storage_unit": "{unit}", "display_unit": null, "formula": {formula}, "warning": null}}"#
+        )
+    };
+    let cells = format!(
+        r#"{{"name": "S", "cells": {{"A1": {}, "A2": {}, "A3": {}, "A4": {}}}}}"#,
+        cell(r#"{"type": "Number", "value": 2.0}"#, "", "null"),
+        cell(r#"{"type": "Number", "value": 25.0}"#, "m", r#""=A1*A4""#),
+        cell(r#"{"type": "Text", "text": "TRUE story"}"#, "", "null"),
+        cell(r#"{"type": "Number", "value": 12.5}"#, "m", "null"),
+    );
+    let old = file_json("1.0", &cells, "");
+    let (wb, warnings) = WorkbookFile::from_json(&old)
+        .unwrap()
+        .to_workbook_with_warnings()
+        .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let saved = WorkbookFile::from_workbook(&wb).to_json().unwrap();
+    let old_json: serde_json::Value = serde_json::from_str(&old).unwrap();
+    let new_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(new_json["version"], "1.1");
+    assert_eq!(
+        old_json["workbook"]["sheets"][0]["cells"], new_json["workbook"]["sheets"][0]["cells"],
+        "every cell is written as format 1.0 wrote it"
+    );
+
+    let again = WorkbookFile::from_json(&saved)
+        .unwrap()
+        .to_workbook()
+        .unwrap();
+    let sheet = again.get_sheet(0).unwrap();
+    let value = |a1: &str| {
+        sheet
+            .get(&CellAddr::parse(a1).unwrap())
+            .unwrap()
+            .value()
+            .clone()
+    };
+    assert_eq!(value("A1"), CellValue::Number(2.0));
+    assert_eq!(value("A2"), CellValue::Number(25.0));
+    assert_eq!(value("A3"), CellValue::Text("TRUE story".into()));
+}
+
+/// Boolean cells, typed and computed, round-trip through a file.
+#[test]
+fn booleans_round_trip_through_a_file() {
+    let dir = temp_dir("booleans");
+    let path = dir.join("flags.usheet");
+    let state = AppState::default();
+    create_workbook_impl(&state, "t".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "TRUE".into()).unwrap();
+    set_cell_impl(&state, None, "A2".into(), "false".into()).unwrap();
+    set_cell_impl(&state, None, "A3".into(), "=OR(A1, A2)".into()).unwrap();
+    save_workbook_impl(&state, path_string(&path)).unwrap();
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["version"], "1.1");
+    assert_eq!(
+        json["workbook"]["sheets"][0]["cells"]["A1"]["value"],
+        serde_json::json!({"type": "Boolean", "value": true})
+    );
+
+    let loaded = AppState::default();
+    load_workbook_impl(&loaded, path_string(&path)).unwrap();
+    assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
+    let values: BTreeMap<String, CellValueData> = get_sheet_cells_impl(&loaded, None)
+        .unwrap()
+        .into_iter()
+        .map(|(a, d)| (a, d.value))
+        .collect();
+    assert!(matches!(
+        values["A1"],
+        CellValueData::Boolean { value: true }
+    ));
+    assert!(matches!(
+        values["A2"],
+        CellValueData::Boolean { value: false }
+    ));
+    assert!(matches!(
+        values["A3"],
+        CellValueData::Boolean { value: true }
+    ));
     let _ = std::fs::remove_dir_all(dir);
 }

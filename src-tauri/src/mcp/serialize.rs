@@ -14,10 +14,10 @@ use serde_json::{json, Map, Value};
 
 /// A cell as `read_cell` returns it:
 /// `{cell_ref, value, unit: {canonical, dimension, display}, formula,
-/// warnings, is_empty, is_number, is_text, is_error}`.
+/// warnings, is_empty, is_number, is_text, is_error, is_boolean}`.
 ///
-/// `value` is a number, a string, `null` for an empty cell, or
-/// `{"error": message}`.
+/// `value` is a number, a string, a boolean (`true`/`false`), `null` for
+/// an empty cell, or `{"error": message}`.
 pub fn cell_json(addr: &CellAddr, cell: &Cell) -> Value {
     json!({
         "cell_ref": addr.to_string(),
@@ -33,6 +33,7 @@ pub fn cell_json(addr: &CellAddr, cell: &Cell) -> Value {
         "is_number": cell.is_number(),
         "is_text": cell.is_text(),
         "is_error": cell.is_error(),
+        "is_boolean": cell.is_boolean(),
     })
 }
 
@@ -40,6 +41,7 @@ fn cell_value_json(value: &CellValue) -> Value {
     match value {
         CellValue::Number(n) => json!(n),
         CellValue::Text(t) => json!(t),
+        CellValue::Boolean(b) => json!(b),
         CellValue::Error(e) => json!({ "error": e }),
         CellValue::Empty => Value::Null,
     }

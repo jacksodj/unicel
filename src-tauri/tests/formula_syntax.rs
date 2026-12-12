@@ -17,6 +17,13 @@ fn number(formula: &str) -> f64 {
         .unwrap_or_else(|| panic!("{} is not a number", formula))
 }
 
+fn boolean(formula: &str) -> bool {
+    eval(formula)
+        .unwrap_or_else(|e| panic!("{} failed: {}", formula, e))
+        .as_bool()
+        .unwrap_or_else(|| panic!("{} is not a boolean", formula))
+}
+
 fn text(formula: &str) -> String {
     eval(formula)
         .unwrap_or_else(|e| panic!("{} failed: {}", formula, e))
@@ -43,22 +50,22 @@ fn arithmetic_precedence_matches_excel() {
 }
 
 #[test]
-fn comparison_operators_return_one_or_zero() {
-    assert_eq!(number("=3>2"), 1.0);
-    assert_eq!(number("=3<2"), 0.0);
-    assert_eq!(number("=2>=2"), 1.0);
-    assert_eq!(number("=2<=1"), 0.0);
-    assert_eq!(number("=2=2"), 1.0);
-    assert_eq!(number("=2<>2"), 0.0);
+fn comparison_operators_return_booleans() {
+    assert!(boolean("=3>2"));
+    assert!(!boolean("=3<2"));
+    assert!(boolean("=2>=2"));
+    assert!(!boolean("=2<=1"));
+    assert!(boolean("=2=2"));
+    assert!(!boolean("=2<>2"));
     // Comparison is the lowest precedence.
-    assert_eq!(number("=1+1=2"), 1.0);
+    assert!(boolean("=1+1=2"));
     assert_eq!(number("=IF(2*3>5, 10, 20)"), 10.0);
 }
 
 #[test]
 fn comparisons_convert_units_and_reject_mixed_dimensions() {
-    assert_eq!(number("=1km>999m"), 1.0);
-    assert_eq!(number("=100cm=1m"), 1.0);
+    assert!(boolean("=1km>999m"));
+    assert!(boolean("=100cm=1m"));
     assert!(matches!(
         eval("=1m>1s"),
         Err(EvalError::IncompatibleUnits { .. })
@@ -67,9 +74,9 @@ fn comparisons_convert_units_and_reject_mixed_dimensions() {
 
 #[test]
 fn text_compares_ignoring_case() {
-    assert_eq!(number("=\"abc\"=\"ABC\""), 1.0);
-    assert_eq!(number("=\"a\"<\"b\""), 1.0);
-    assert_eq!(number("=\"a\"<>\"b\""), 1.0);
+    assert!(boolean("=\"abc\"=\"ABC\""));
+    assert!(boolean("=\"a\"<\"b\""));
+    assert!(boolean("=\"a\"<>\"b\""));
 }
 
 #[test]
@@ -77,15 +84,18 @@ fn ampersand_concatenates_after_arithmetic() {
     assert_eq!(text("=\"a\"&\"b\""), "ab");
     assert_eq!(text("=1+2&\"x\""), "3x");
     assert_eq!(text("=\"total: \"&5m"), "total: 5 m");
-    assert_eq!(number("=\"a\"&\"b\"=\"ab\""), 1.0);
+    assert!(boolean("=\"a\"&\"b\"=\"ab\""));
 }
 
 #[test]
 fn boolean_literals() {
-    assert_eq!(number("=TRUE"), 1.0);
-    assert_eq!(number("=FALSE"), 0.0);
+    assert!(boolean("=TRUE"));
+    assert!(!boolean("=FALSE"));
     assert_eq!(number("=IF(TRUE, 1, 2)"), 1.0);
-    assert_eq!(number("=AND(TRUE, 2>1)"), 1.0);
+    assert!(boolean("=AND(TRUE, 2>1)"));
+    // In arithmetic a boolean is the number 1 or 0, as in Excel.
+    assert_eq!(number("=TRUE+1"), 2.0);
+    assert_eq!(number("=(3>2)*5"), 5.0);
 }
 
 #[test]

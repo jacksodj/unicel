@@ -2,7 +2,7 @@
 
 Generated from the function registry by `cargo run --example function_catalog`. Do not edit by hand; a test fails when this file is out of date.
 
-Unicel provides 158 functions. 150 of the 150 functions in the Excel baseline are implemented.
+Unicel provides 159 functions. 150 of the 150 functions in the Excel baseline are implemented.
 
 ## Excel baseline
 
@@ -75,7 +75,7 @@ Every value is a number with a unit. The Units column says how a function's resu
 | `AVERAGE(value1, [value2], ...)` | Arithmetic mean of numbers. | Unit of the first value; the others are converted to it. | at least 1 argument | Same function |
 | `AVERAGEIF(range, criteria, [average_range])` | Arithmetic mean of the cells that meet a criterion. | Unit of the first matching value; the others are converted to it. A criterion with a unit (5m, ">5m") compares unit-aware; a bare number compares the stored numbers. Unlike Excel, average_range must have the shape of range. | 2 to 3 arguments | Same function |
 | `AVERAGEIFS(average_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)` | Arithmetic mean of the cells that meet every criterion. | Unit of the first matching value; the others are converted to it. A criterion with a unit (5m, ">5m") compares unit-aware; a bare number compares the stored numbers. | at least 3 arguments | Same function |
-| `COUNT(value1, [value2], ...)` | Counts numeric cells in ranges, plus each other argument. | Dimensionless. | any number of arguments | Same function |
+| `COUNT(value1, [value2], ...)` | Counts the numbers among the arguments and in ranges; TRUE and FALSE count only when given directly. | Dimensionless. | any number of arguments | Same function |
 | `COUNTA(value1, [value2], ...)` | Counts cells that are not blank, plus each other argument. | Dimensionless; units of the counted values are ignored. | any number of arguments | Same function |
 | `COUNTBLANK(range)` | Counts blank cells in a range; a cell holding empty text counts as blank. | Dimensionless. | exactly 1 argument | Same function |
 | `COUNTIF(range, criteria)` | Counts the cells that meet a criterion. | Dimensionless. A criterion with a unit (5m, ">5m") compares unit-aware; a bare number compares the stored numbers. | exactly 2 arguments | Same function |
@@ -84,7 +84,7 @@ Every value is a number with a unit. The Units column says how a function's resu
 | `MAXIFS(max_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)` | Largest of the cells that meet every criterion; 0 when none does. | Unit of the first matching value; the others are converted to it. A criterion with a unit (5m, ">5m") compares unit-aware; a bare number compares the stored numbers. | at least 3 arguments | Same function |
 | `MIN(value1, [value2], ...)` | Smallest number. | Unit of the first value; the others are converted to it. | any number of arguments | Same function |
 | `MINIFS(min_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)` | Smallest of the cells that meet every criterion; 0 when none does. | Unit of the first matching value; the others are converted to it. A criterion with a unit (5m, ">5m") compares unit-aware; a bare number compares the stored numbers. | at least 3 arguments | Same function |
-| `SUM(value1, [value2], ...)` | Adds numbers. | Unit of the first value; the others are converted to it. | any number of arguments | Same function |
+| `SUM(value1, [value2], ...)` | Adds numbers; TRUE and FALSE count as 1 and 0 when given directly, and are skipped in ranges. | Unit of the first value; the others are converted to it. | any number of arguments | Same function |
 | `SUMIF(range, criteria, [sum_range])` | Adds the cells that meet a criterion. | Unit of the first matching value; the others are converted to it. A criterion with a unit (5m, ">5m") compares unit-aware; a bare number compares the stored numbers. Unlike Excel, sum_range must have the shape of range. | 2 to 3 arguments | Same function |
 | `SUMIFS(sum_range, criteria_range1, criteria1, [criteria_range2, criteria2], ...)` | Adds the cells that meet every criterion. | Unit of the first matching value; the others are converted to it. A criterion with a unit (5m, ">5m") compares unit-aware; a bare number compares the stored numbers. | at least 3 arguments | Same function |
 
@@ -113,37 +113,38 @@ Every value is a number with a unit. The Units column says how a function's resu
 
 | Function | Description | Units | Arguments | Excel export |
 | --- | --- | --- | --- | --- |
-| `AND(condition1, [condition2], ...)` | True when every condition is true. | Dimensionless (1 for true, 0 for false). | at least 1 argument | Same function |
-| `EQ(left, right)` | True when the two values are equal. | Dimensionless (1 or 0). Operands must share a dimension; the right is converted to the left's unit. | exactly 2 arguments | Exported as the `=` operator |
-| `FALSE()` | The logical value false. | Dimensionless (0). | exactly 0 arguments | Same function |
-| `GT(left, right)` | True when left is greater than right. | Dimensionless (1 or 0). Operands must share a dimension; the right is converted to the left's unit. | exactly 2 arguments | Exported as the `>` operator |
-| `GTE(left, right)` | True when left is greater than or equal to right. | Dimensionless (1 or 0). Operands must share a dimension; the right is converted to the left's unit. | exactly 2 arguments | Exported as the `>=` operator |
-| `IF(condition, value_if_true, [value_if_false])` | Returns one of two values depending on a condition; only the chosen branch is evaluated. Without value_if_false, a false condition returns 0. | Unit of whichever branch is returned. | 2 to 3 arguments | Same function |
+| `AND(condition1, [condition2], ...)` | True when every condition is true. | A boolean (TRUE or FALSE), with no unit. Conditions are booleans or numbers (non-zero is true); in a range, booleans and numbers count and text and blanks are skipped. | at least 1 argument | Same function |
+| `EQ(left, right)` | True when the two values are equal. | A boolean (TRUE or FALSE), with no unit. Numbers must share a dimension; the right is converted to the left's unit. A boolean is greater than any number or text, as in Excel. | exactly 2 arguments | Exported as the `=` operator |
+| `FALSE()` | The logical value false. | A boolean, with no unit. | exactly 0 arguments | Same function |
+| `GT(left, right)` | True when left is greater than right. | A boolean (TRUE or FALSE), with no unit. Numbers must share a dimension; the right is converted to the left's unit. A boolean is greater than any number or text, as in Excel. | exactly 2 arguments | Exported as the `>` operator |
+| `GTE(left, right)` | True when left is greater than or equal to right. | A boolean (TRUE or FALSE), with no unit. Numbers must share a dimension; the right is converted to the left's unit. A boolean is greater than any number or text, as in Excel. | exactly 2 arguments | Exported as the `>=` operator |
+| `IF(condition, value_if_true, [value_if_false])` | Returns one of two values depending on a condition; only the chosen branch is evaluated. Without value_if_false, a false condition returns FALSE. | Unit of whichever branch is returned. | 2 to 3 arguments | Same function |
 | `IFERROR(value, value_if_error)` | Returns value, or value_if_error when value is any error. | Unit of whichever argument is returned. | exactly 2 arguments | Same function |
 | `IFNA(value, value_if_na)` | Returns value, or value_if_na when value is the #N/A error; other errors pass through. | Unit of whichever argument is returned. | exactly 2 arguments | Same function |
 | `IFS(condition1, value1, [condition2, value2], ...)` | Returns the value paired with the first true condition; #N/A when none is true. | Unit of the value that is returned. | at least 2 arguments | Same function |
-| `LT(left, right)` | True when left is less than right. | Dimensionless (1 or 0). Operands must share a dimension; the right is converted to the left's unit. | exactly 2 arguments | Exported as the `<` operator |
-| `LTE(left, right)` | True when left is less than or equal to right. | Dimensionless (1 or 0). Operands must share a dimension; the right is converted to the left's unit. | exactly 2 arguments | Exported as the `<=` operator |
-| `NE(left, right)` | True when the two values differ. | Dimensionless (1 or 0). Operands must share a dimension; the right is converted to the left's unit. | exactly 2 arguments | Exported as the `<>` operator |
-| `NOT(condition)` | Reverses a condition. | Dimensionless (1 for true, 0 for false). | exactly 1 argument | Same function |
-| `OR(condition1, [condition2], ...)` | True when any condition is true. | Dimensionless (1 for true, 0 for false). | at least 1 argument | Same function |
+| `LT(left, right)` | True when left is less than right. | A boolean (TRUE or FALSE), with no unit. Numbers must share a dimension; the right is converted to the left's unit. A boolean is greater than any number or text, as in Excel. | exactly 2 arguments | Exported as the `<` operator |
+| `LTE(left, right)` | True when left is less than or equal to right. | A boolean (TRUE or FALSE), with no unit. Numbers must share a dimension; the right is converted to the left's unit. A boolean is greater than any number or text, as in Excel. | exactly 2 arguments | Exported as the `<=` operator |
+| `NE(left, right)` | True when the two values differ. | A boolean (TRUE or FALSE), with no unit. Numbers must share a dimension; the right is converted to the left's unit. A boolean is greater than any number or text, as in Excel. | exactly 2 arguments | Exported as the `<>` operator |
+| `NOT(condition)` | Reverses a condition. | A boolean (TRUE or FALSE), with no unit. Conditions are booleans or numbers (non-zero is true); in a range, booleans and numbers count and text and blanks are skipped. | exactly 1 argument | Same function |
+| `OR(condition1, [condition2], ...)` | True when any condition is true. | A boolean (TRUE or FALSE), with no unit. Conditions are booleans or numbers (non-zero is true); in a range, booleans and numbers count and text and blanks are skipped. | at least 1 argument | Same function |
 | `SWITCH(expression, value1, result1, [value2, result2], ..., [default])` | Returns the result paired with the first value equal to the expression, or the default; #N/A when nothing matches and there is no default. | Unit of the result that is returned. Values are compared after unit conversion (100cm matches 1m); a value of another dimension or type does not match. | at least 3 arguments | Same function |
-| `TRUE()` | The logical value true. | Dimensionless (1). | exactly 0 arguments | Same function |
-| `XOR(condition1, [condition2], ...)` | True when an odd number of conditions are true. | Dimensionless (1 for true, 0 for false). | at least 1 argument | Same function |
+| `TRUE()` | The logical value true. | A boolean, with no unit. | exactly 0 arguments | Same function |
+| `XOR(condition1, [condition2], ...)` | True when an odd number of conditions are true. | A boolean (TRUE or FALSE), with no unit. Conditions are booleans or numbers (non-zero is true); in a range, booleans and numbers count and text and blanks are skipped. | at least 1 argument | Same function |
 
 ### Information
 
 | Function | Description | Units | Arguments | Excel export |
 | --- | --- | --- | --- | --- |
-| `ISBLANK(value)` | True when the argument is a reference to a blank cell. | Dimensionless (1 for true, 0 for false). The argument may have any unit. | exactly 1 argument | Same function |
-| `ISERR(value)` | True when the value is any error except #N/A. | Dimensionless (1 for true, 0 for false). The argument may have any unit. | exactly 1 argument | Same function |
-| `ISERROR(value)` | True when the value is any error. | Dimensionless (1 for true, 0 for false). The argument may have any unit. | exactly 1 argument | Same function |
-| `ISEVEN(number)` | True when the number, truncated to an integer, is even. | Dimensionless (1 or 0). The argument must be dimensionless: whether a quantity is even depends on its unit. | exactly 1 argument | Same function |
-| `ISNA(value)` | True when the value is the #N/A error. | Dimensionless (1 for true, 0 for false). The argument may have any unit. | exactly 1 argument | Same function |
-| `ISNUMBER(value)` | True when the value is a number (with or without a unit). | Dimensionless (1 for true, 0 for false). The argument may have any unit. | exactly 1 argument | Same function |
-| `ISODD(number)` | True when the number, truncated to an integer, is odd. | Dimensionless (1 or 0). The argument must be dimensionless: whether a quantity is even depends on its unit. | exactly 1 argument | Same function |
-| `ISTEXT(value)` | True when the value is text. | Dimensionless (1 for true, 0 for false). The argument may have any unit. | exactly 1 argument | Same function |
-| `N(value)` | Converts a value to a number: a number stays as it is, text and blank cells become 0. | Same unit as the argument; dimensionless for text and blanks. | exactly 1 argument | Same function |
+| `ISBLANK(value)` | True when the argument is a reference to a blank cell. | A boolean (TRUE or FALSE), with no unit. The argument may have any unit. | exactly 1 argument | Same function |
+| `ISERR(value)` | True when the value is any error except #N/A. | A boolean (TRUE or FALSE), with no unit. The argument may have any unit. | exactly 1 argument | Same function |
+| `ISERROR(value)` | True when the value is any error. | A boolean (TRUE or FALSE), with no unit. The argument may have any unit. | exactly 1 argument | Same function |
+| `ISEVEN(number)` | True when the number, truncated to an integer, is even. | A boolean (TRUE or FALSE), with no unit. The argument must be a dimensionless number: whether a quantity is even depends on its unit. | exactly 1 argument | Same function |
+| `ISLOGICAL(value)` | True when the value is a boolean (TRUE or FALSE). | A boolean (TRUE or FALSE), with no unit. The argument may have any unit. | exactly 1 argument | Same function |
+| `ISNA(value)` | True when the value is the #N/A error. | A boolean (TRUE or FALSE), with no unit. The argument may have any unit. | exactly 1 argument | Same function |
+| `ISNUMBER(value)` | True when the value is a number (with or without a unit); TRUE and FALSE are not numbers. | A boolean (TRUE or FALSE), with no unit. The argument may have any unit. | exactly 1 argument | Same function |
+| `ISODD(number)` | True when the number, truncated to an integer, is odd. | A boolean (TRUE or FALSE), with no unit. The argument must be a dimensionless number: whether a quantity is even depends on its unit. | exactly 1 argument | Same function |
+| `ISTEXT(value)` | True when the value is text. | A boolean (TRUE or FALSE), with no unit. The argument may have any unit. | exactly 1 argument | Same function |
+| `N(value)` | Converts a value to a number: a number stays as it is, TRUE is 1 and FALSE 0, text and blank cells become 0. | Same unit as the argument; dimensionless for booleans, text and blanks. | exactly 1 argument | Same function |
 | `NA()` | Returns the #N/A error, marking a value as not available. | None: the result is always an error. | exactly 0 arguments | Same function |
 
 ### Text
@@ -154,7 +155,7 @@ Every value is a number with a unit. The Units column says how a function's resu
 | `CODE(text)` | Returns the code point of the first character of a text. | Dimensionless code. A number is read as displayed, so CODE(5m) is the code of "5". | exactly 1 argument | Same function |
 | `CONCAT(text1, [text2], ...)` | Joins values and the cells of ranges (row by row) into one text. | Text. A numeric argument is read as displayed, with its unit (5 m reads "5 m"). | at least 1 argument | Same function |
 | `CONCATENATE(text1, [text2], ...)` | Joins single values into one text. | Text. A numeric argument is read as displayed, with its unit (5 m reads "5 m"). | at least 1 argument | Same function |
-| `EXACT(text1, text2)` | True when two texts are identical, including case. | Dimensionless (1 for true, 0 for false). Numbers are compared as displayed, unit included. | exactly 2 arguments | Same function |
+| `EXACT(text1, text2)` | True when two texts are identical, including case. | A boolean (TRUE or FALSE), with no unit. Numbers are compared as displayed, unit included; TRUE and FALSE as the texts TRUE and FALSE. | exactly 2 arguments | Same function |
 | `FIND(find_text, within_text, [start_num])` | Returns the position of one text inside another (case-sensitive, no wildcards). | Dimensionless position (1-based, counted in characters). The start position must be a dimensionless whole number. | 2 to 3 arguments | Same function |
 | `LEFT(text, [num_chars])` | Returns the first characters of a text (one by default). | Text. Counts and positions must be dimensionless whole numbers; a numeric text argument is read with its unit. | 1 to 2 arguments | Same function |
 | `LEN(text)` | Returns the number of characters in a text. | Dimensionless count. A number is measured as displayed, unit included (LEN(5m) is 3). | exactly 1 argument | Same function |

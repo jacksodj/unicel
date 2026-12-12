@@ -133,6 +133,8 @@ pub enum CellEntry {
     Formula(String),
     /// A number and its unit (dimensionless when none was typed).
     Number { value: f64, unit: Unit },
+    /// `TRUE` or `FALSE`, typed in any case.
+    Boolean(bool),
     /// Anything else, trimmed.
     Text(String),
 }
@@ -144,6 +146,7 @@ impl CellEntry {
             CellEntry::Empty => Cell::empty(),
             CellEntry::Formula(formula) => Cell::with_formula(formula),
             CellEntry::Number { value, unit } => Cell::new(value, unit),
+            CellEntry::Boolean(value) => Cell::with_boolean(value),
             CellEntry::Text(text) => Cell::with_text(text),
         }
     }
@@ -156,6 +159,9 @@ const CURRENCY_PREFIXES: [&str; 3] = ["USD", "EUR", "GBP"];
 ///
 /// - `=...` is a formula (the `=` must be the first character).
 /// - Empty or whitespace-only text is empty.
+/// - `TRUE` or `FALSE`, in any case (`true`, `False`), is a boolean, as
+///   Excel reads it. Text that merely contains the word (`TRUE story`,
+///   `'TRUE`) stays text.
 /// - `15%` or `15 %` is the number 0.15 in the unit `%`.
 /// - `$15` is 15 `$`; `USD 100`, `EUR 50.5` and `GBP 3` are amounts in that
 ///   currency (the code, one space, then the number).
@@ -173,6 +179,13 @@ pub fn parse_cell_entry(input: &str, library: &UnitLibrary) -> CellEntry {
     let input = input.trim();
     if input.is_empty() {
         return CellEntry::Empty;
+    }
+
+    if input.eq_ignore_ascii_case("TRUE") {
+        return CellEntry::Boolean(true);
+    }
+    if input.eq_ignore_ascii_case("FALSE") {
+        return CellEntry::Boolean(false);
     }
 
     if let Some(value) = parse_percentage(input) {

@@ -299,6 +299,8 @@ fn serial_arg(scope: &CallScope<'_>, expr: &Expr) -> Result<f64, EvalError> {
     let value = scope.eval(expr)?;
     match &value.value {
         EvalValue::Text(text) => parse_iso(scope, text),
+        // Excel reads a logical value as the serial 1 or 0.
+        EvalValue::Boolean(b) => Ok(if *b { 1.0 } else { 0.0 }),
         EvalValue::Number(serial) if value.unit.is_dimensionless() => Ok(*serial),
         EvalValue::Number(_) => Err(EvalError::InvalidOperation(format!(
             "{} needs a date as a dimensionless serial number, got: {}",

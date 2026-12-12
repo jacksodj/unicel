@@ -16,6 +16,10 @@
 //!   text cells and cells of another dimension, as in Excel.
 //! - An empty comparand (`""`, `"="`) selects blank cells and empty text;
 //!   `"<>"` selects everything else.
+//! - `TRUE`, `FALSE` and the texts `"TRUE"`, `"FALSE"` (any case, with an
+//!   optional operator) match boolean cells only, as in Excel: a cell
+//!   holding 1 does not match `TRUE`. Booleans are never summed or
+//!   averaged.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
 use crate::core::formula::arithmetic::Arithmetic;
@@ -203,6 +207,9 @@ enum Comparand {
     Quantity(EvalResult),
     /// Lower-cased text; a wildcard pattern under `=` and `<>`.
     Text(String),
+    /// `TRUE` or `FALSE` (a boolean, or the text `"TRUE"`/`"FALSE"`, as
+    /// Excel reads criteria): matches boolean cells only.
+    Boolean(bool),
 }
 
 /// One parsed criterion: an operator and what to compare with.
@@ -226,6 +233,7 @@ impl Criterion {
             }
             EvalValue::Number(_) => Self::equal_to(Comparand::Quantity(value)),
             EvalValue::Text(ref text) => Self::from_text(text, scope.library()),
+            EvalValue::Boolean(b) => Self::equal_to(Comparand::Boolean(b)),
         })
     }
 
@@ -241,6 +249,10 @@ impl Criterion {
         let (operator, rest) = Operator::split(text);
         let comparand = if rest.trim().is_empty() {
             Comparand::Blank
+        } else if rest.trim().eq_ignore_ascii_case("TRUE") {
+            Comparand::Boolean(true)
+        } else if rest.trim().eq_ignore_ascii_case("FALSE") {
+            Comparand::Boolean(false)
         } else {
             parse_quantity(rest, library).unwrap_or_else(|| Comparand::Text(rest.to_lowercase()))
         };
@@ -268,6 +280,7 @@ impl Criterion {
                 return operator == Operator::Equal && empty;
             }
             (Comparand::Number(number), CellContent::Number(value, _)) => value.partial_cmp(number),
+            (Comparand::Boolean(wanted), CellContent::Boolean(value)) => Some(value.cmp(wanted)),
             // A cell of another dimension has no order against the comparand.
             (Comparand::Quantity(quantity), CellContent::Number(value, unit)) => arithmetic
                 .compare(&EvalResult::new(*value, unit.clone()), quantity)

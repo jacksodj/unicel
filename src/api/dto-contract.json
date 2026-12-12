@@ -1,6 +1,7 @@
 {
   "enums": {
     "CellValueData": [
+      "Boolean",
       "Empty",
       "Error",
       "Number",
@@ -43,6 +44,10 @@
       "storage_unit",
       "value",
       "warning"
+    ],
+    "CellValueData.Boolean": [
+      "type",
+      "value"
     ],
     "CellValueData.Empty": [
       "type"

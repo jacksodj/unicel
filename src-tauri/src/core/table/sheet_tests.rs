@@ -1023,14 +1023,14 @@ fn test_gt_function_same_units() {
         )
         .unwrap();
 
-    // 10m > 5m → TRUE (1.0)
+    // 10m > 5m → TRUE
     let (value, unit) = sheet.evaluate_formula("=GT(A1, A2)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
     assert!(unit.is_dimensionless());
 
-    // 5m > 10m → FALSE (0.0)
+    // 5m > 10m → FALSE
     let (value, unit) = sheet.evaluate_formula("=GT(A2, A1)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
     assert!(unit.is_dimensionless());
 }
 
@@ -1051,14 +1051,14 @@ fn test_lt_function_same_units() {
         )
         .unwrap();
 
-    // 5m < 10m → TRUE (1.0)
+    // 5m < 10m → TRUE
     let (value, unit) = sheet.evaluate_formula("=LT(A2, A1)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
     assert!(unit.is_dimensionless());
 
-    // 10m < 5m → FALSE (0.0)
+    // 10m < 5m → FALSE
     let (value, unit) = sheet.evaluate_formula("=LT(A1, A2)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
     assert!(unit.is_dimensionless());
 }
 
@@ -1085,17 +1085,17 @@ fn test_gte_function() {
         )
         .unwrap();
 
-    // 10m >= 10m → TRUE (1.0)
+    // 10m >= 10m → TRUE
     let (value, _) = sheet.evaluate_formula("=GTE(A1, A2)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
-    // 10m >= 5m → TRUE (1.0)
+    // 10m >= 5m → TRUE
     let (value, _) = sheet.evaluate_formula("=GTE(A1, A3)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
-    // 5m >= 10m → FALSE (0.0)
+    // 5m >= 10m → FALSE
     let (value, _) = sheet.evaluate_formula("=GTE(A3, A1)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
 }
 
 #[test]
@@ -1121,17 +1121,17 @@ fn test_lte_function() {
         )
         .unwrap();
 
-    // 10m <= 10m → TRUE (1.0)
+    // 10m <= 10m → TRUE
     let (value, _) = sheet.evaluate_formula("=LTE(A1, A2)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
-    // 10m <= 15m → TRUE (1.0)
+    // 10m <= 15m → TRUE
     let (value, _) = sheet.evaluate_formula("=LTE(A1, A3)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
-    // 15m <= 10m → FALSE (0.0)
+    // 15m <= 10m → FALSE
     let (value, _) = sheet.evaluate_formula("=LTE(A3, A1)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
 }
 
 #[test]
@@ -1157,13 +1157,13 @@ fn test_eq_function() {
         )
         .unwrap();
 
-    // 10m == 10m → TRUE (1.0)
+    // 10m == 10m → TRUE
     let (value, _) = sheet.evaluate_formula("=EQ(A1, A2)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
-    // 10m == 5m → FALSE (0.0)
+    // 10m == 5m → FALSE
     let (value, _) = sheet.evaluate_formula("=EQ(A1, A3)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
 }
 
 #[test]
@@ -1189,13 +1189,13 @@ fn test_ne_function() {
         )
         .unwrap();
 
-    // 10m != 5m → TRUE (1.0)
+    // 10m != 5m → TRUE
     let (value, _) = sheet.evaluate_formula("=NE(A1, A3)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
-    // 10m != 10m → FALSE (0.0)
+    // 10m != 10m → FALSE
     let (value, _) = sheet.evaluate_formula("=NE(A1, A2)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
 }
 
 #[test]
@@ -1218,7 +1218,7 @@ fn test_gt_with_unit_conversion() {
 
     // 1000m > 1km → FALSE (1000m == 1km)
     let (value, _) = sheet.evaluate_formula("=GT(A1, A2)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
 
     // 50cm vs 1m
     sheet
@@ -1236,7 +1236,7 @@ fn test_gt_with_unit_conversion() {
 
     // 50cm < 1m → TRUE
     let (value, _) = sheet.evaluate_formula("=LT(B1, B2)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 }
 
 #[test]
@@ -1360,9 +1360,9 @@ fn test_if_with_comparison() {
 fn test_and_function_all_true() {
     let sheet = Sheet::new();
 
-    // AND(1, 1, 1) → 1.0
+    // AND(1, 1, 1) → TRUE
     let (value, unit) = sheet.evaluate_formula("=AND(1, 1, 1)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
     assert!(unit.is_dimensionless());
 }
 
@@ -1370,9 +1370,9 @@ fn test_and_function_all_true() {
 fn test_and_function_one_false() {
     let sheet = Sheet::new();
 
-    // AND(1, 0, 1) → 0.0
+    // AND(1, 0, 1) → FALSE
     let (value, unit) = sheet.evaluate_formula("=AND(1, 0, 1)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
     assert!(unit.is_dimensionless());
 }
 
@@ -1380,9 +1380,9 @@ fn test_and_function_one_false() {
 fn test_and_function_all_false() {
     let sheet = Sheet::new();
 
-    // AND(0, 0, 0) → 0.0
+    // AND(0, 0, 0) → FALSE
     let (value, unit) = sheet.evaluate_formula("=AND(0, 0, 0)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
     assert!(unit.is_dimensionless());
 }
 
@@ -1390,9 +1390,9 @@ fn test_and_function_all_false() {
 fn test_or_function_all_true() {
     let sheet = Sheet::new();
 
-    // OR(1, 1, 1) → 1.0
+    // OR(1, 1, 1) → TRUE
     let (value, unit) = sheet.evaluate_formula("=OR(1, 1, 1)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
     assert!(unit.is_dimensionless());
 }
 
@@ -1400,9 +1400,9 @@ fn test_or_function_all_true() {
 fn test_or_function_one_true() {
     let sheet = Sheet::new();
 
-    // OR(0, 1, 0) → 1.0
+    // OR(0, 1, 0) → TRUE
     let (value, unit) = sheet.evaluate_formula("=OR(0, 1, 0)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
     assert!(unit.is_dimensionless());
 }
 
@@ -1410,9 +1410,9 @@ fn test_or_function_one_true() {
 fn test_or_function_all_false() {
     let sheet = Sheet::new();
 
-    // OR(0, 0, 0) → 0.0
+    // OR(0, 0, 0) → FALSE
     let (value, unit) = sheet.evaluate_formula("=OR(0, 0, 0)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
     assert!(unit.is_dimensionless());
 }
 
@@ -1420,9 +1420,9 @@ fn test_or_function_all_false() {
 fn test_not_function_true() {
     let sheet = Sheet::new();
 
-    // NOT(1) → 0.0
+    // NOT(1) → FALSE
     let (value, unit) = sheet.evaluate_formula("=NOT(1)").unwrap();
-    assert_eq!(value, CellValue::Number(0.0));
+    assert_eq!(value, CellValue::Boolean(false));
     assert!(unit.is_dimensionless());
 }
 
@@ -1430,9 +1430,9 @@ fn test_not_function_true() {
 fn test_not_function_false() {
     let sheet = Sheet::new();
 
-    // NOT(0) → 1.0
+    // NOT(0) → TRUE
     let (value, unit) = sheet.evaluate_formula("=NOT(0)").unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
     assert!(unit.is_dimensionless());
 }
 
@@ -1459,17 +1459,17 @@ fn test_complex_logical_expression() {
         )
         .unwrap();
 
-    // AND(GT(A1, A2), LT(A1, A3)) → AND(10 > 5, 10 < 15) → AND(1, 1) → 1.0
+    // AND(GT(A1, A2), LT(A1, A3)) → AND(10 > 5, 10 < 15) → AND(1, 1) → TRUE
     let (value, _) = sheet
         .evaluate_formula("=AND(GT(A1, A2), LT(A1, A3))")
         .unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
-    // OR(GT(A1, A3), LT(A2, A1)) → OR(10 > 15, 5 < 10) → OR(0, 1) → 1.0
+    // OR(GT(A1, A3), LT(A2, A1)) → OR(10 > 15, 5 < 10) → OR(0, 1) → TRUE
     let (value, _) = sheet
         .evaluate_formula("=OR(GT(A1, A3), LT(A2, A1))")
         .unwrap();
-    assert_eq!(value, CellValue::Number(1.0));
+    assert_eq!(value, CellValue::Boolean(true));
 
     // IF(AND(GT(A1, A2), LT(A1, A3)), A1, A3) → IF(1, 10m, 15m) → 10m
     let (value, unit) = sheet

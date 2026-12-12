@@ -457,12 +457,24 @@ fn rept_repeats_up_to_excels_limit() {
 
 #[test]
 fn exact_compares_case_sensitively() {
-    assert_eq!(number("=EXACT(\"word\", \"word\")"), 1.0);
-    assert_eq!(number("=EXACT(\"Word\", \"word\")"), 0.0);
-    assert_eq!(number("=EXACT(\"w ord\", \"word\")"), 0.0);
-    assert_eq!(number("=EXACT(\"héllo\", \"héllo\")"), 1.0);
-    assert_eq!(number("=EXACT(5m, \"5 m\")"), 1.0);
-    assert_eq!(number("=EXACT(5m, 5)"), 0.0);
+    assert_eq!(
+        eval("=EXACT(\"word\", \"word\")").unwrap().as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        eval("=EXACT(\"Word\", \"word\")").unwrap().as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        eval("=EXACT(\"w ord\", \"word\")").unwrap().as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        eval("=EXACT(\"héllo\", \"héllo\")").unwrap().as_bool(),
+        Some(true)
+    );
+    assert_eq!(eval("=EXACT(5m, \"5 m\")").unwrap().as_bool(), Some(true));
+    assert_eq!(eval("=EXACT(5m, 5)").unwrap().as_bool(), Some(false));
     assert!(invalid("=EXACT(\"a\")").contains("exactly 2 arguments"));
 }
 

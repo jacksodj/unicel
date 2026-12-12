@@ -235,7 +235,8 @@ fn qualify(expr: &Expr, sheet: &str) -> Expr {
     }
 }
 
-/// Two evaluation outcomes agree: same number (NaN equals NaN) or text,
+/// Two evaluation outcomes agree: same number (NaN equals NaN), text or
+/// boolean,
 /// same unit and warning; or both errors with the same Excel code.
 fn same_outcome(a: &Result<EvalResult, EvalError>, b: &Result<EvalResult, EvalError>) -> bool {
     match (a, b) {
@@ -245,6 +246,7 @@ fn same_outcome(a: &Result<EvalResult, EvalError>, b: &Result<EvalResult, EvalEr
                     p == q || (p.is_nan() && q.is_nan())
                 }
                 (EvalValue::Text(p), EvalValue::Text(q)) => p == q,
+                (EvalValue::Boolean(p), EvalValue::Boolean(q)) => p == q,
                 _ => false,
             };
             values && x.unit == y.unit && x.warning == y.warning
@@ -385,7 +387,7 @@ fn regression_logical_nodes_mean_what_they_print_as() {
     let node = Expr::or(Expr::boolean(true), Expr::cell_ref("C", 1));
     let printed = parse_formula(&format!("={}", node)).unwrap();
     assert!(same_outcome(&eval(&node), &eval(&printed)));
-    assert_eq!(eval(&node).unwrap().as_number(), Some(1.0));
+    assert_eq!(eval(&node).unwrap().as_bool(), Some(true));
 }
 
 /// Regression (fixed): compound units listed their dimensions in HashMap

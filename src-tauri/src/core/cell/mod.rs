@@ -7,6 +7,7 @@
 // - Warning System: Incompatible operations are flagged but not blocked.
 
 use super::units::Unit;
+pub use super::value_format::boolean_text;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -47,6 +48,10 @@ pub enum CellValue {
 
     /// Plain text string
     Text(String),
+
+    /// A logical value, `TRUE` or `FALSE` (typed, or a formula's result).
+    /// It has no unit.
+    Boolean(bool),
 
     /// An error (e.g., division by zero, circular reference)
     Error(String),
@@ -100,6 +105,28 @@ impl Cell {
             CellValue::Number(n) => Some(n),
             _ => None,
         }
+    }
+
+    /// Create a cell holding a boolean (`TRUE` or `FALSE`).
+    pub fn with_boolean(value: bool) -> Self {
+        Self {
+            value: CellValue::Boolean(value),
+            storage_unit: Unit::dimensionless(),
+            display_unit: None,
+            formula: None,
+            warning: None,
+            error_code: None,
+        }
+    }
+
+    /// The boolean, if this cell holds one.
+    pub fn as_bool(&self) -> Option<bool> {
+        self.value.as_bool()
+    }
+
+    /// Check if this cell holds a boolean
+    pub fn is_boolean(&self) -> bool {
+        matches!(self.value, CellValue::Boolean(_))
     }
 
     /// Create a cell with plain text
@@ -226,6 +253,7 @@ impl Cell {
                 }
             }
             CellValue::Text(t) => t.clone(),
+            CellValue::Boolean(b) => boolean_text(*b).to_string(),
             CellValue::Error(e) => format!("ERROR: {}", e),
         }
     }
@@ -268,6 +296,19 @@ impl CellValue {
         }
     }
 
+    /// Check if this is a boolean
+    pub fn is_boolean(&self) -> bool {
+        matches!(self, CellValue::Boolean(_))
+    }
+
+    /// Get as a boolean if possible
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            CellValue::Boolean(b) => Some(*b),
+            _ => None,
+        }
+    }
+
     /// Get the error message if this is an error
     pub fn as_error(&self) -> Option<&str> {
         match self {
@@ -289,6 +330,7 @@ impl fmt::Display for CellValue {
             CellValue::Empty => write!(f, ""),
             CellValue::Number(n) => write!(f, "{}", n),
             CellValue::Text(t) => write!(f, "{}", t),
+            CellValue::Boolean(b) => write!(f, "{}", boolean_text(*b)),
             CellValue::Error(e) => write!(f, "ERROR: {}", e),
         }
     }

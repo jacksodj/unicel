@@ -13,7 +13,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             arity: Arity::Any,
             category: Category::Aggregate,
             signature: "SUM(value1, [value2], ...)",
-            summary: "Adds numbers.",
+            summary: "Adds numbers; TRUE and FALSE count as 1 and 0 when given directly, and are skipped in ranges.",
             units: "Unit of the first value; the others are converted to it.",
             excel: ExcelExport::Native,
         },
@@ -39,7 +39,7 @@ pub(super) fn register(registry: &mut FunctionRegistry) {
             arity: Arity::Any,
             category: Category::Aggregate,
             signature: "COUNT(value1, [value2], ...)",
-            summary: "Counts numeric cells in ranges, plus each other argument.",
+            summary: "Counts the numbers among the arguments and in ranges; TRUE and FALSE count only when given directly.",
             units: "Dimensionless.",
             excel: ExcelExport::Native,
         },
@@ -114,17 +114,22 @@ fn average(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
 
 fn count(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError> {
     // Only numbers count: text, blanks and errors do not, whether they sit
-    // in a range or in a single referenced cell. Blanks are never stored
-    // entries, so only the entries are read.
-    let numbers: usize = scope
-        .grids(args)?
-        .iter()
-        .map(|grid| {
-            grid.entries()
-                .filter(|(_, content)| matches!(content, CellContent::Number(..)))
-                .count()
-        })
-        .sum();
+    // in a range or in a single referenced cell. A boolean counts when it
+    // is given directly (`COUNT(TRUE)` is 1) but not in a reference, as in
+    // Excel. Blanks are never stored entries, so only the entries are read.
+    let mut numbers = 0usize;
+    for arg in args {
+        let grid = scope.grid(arg)?;
+        let direct = !scope.is_reference(arg);
+        numbers += grid
+            .entries()
+            .filter(|(_, content)| match content {
+                CellContent::Number(..) => true,
+                CellContent::Boolean(_) => direct,
+                _ => false,
+            })
+            .count();
+    }
     Ok(EvalResult::scalar(numbers as f64))
 }
 

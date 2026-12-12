@@ -130,6 +130,8 @@ fn compare(plan: &ExportPlan, sheet: usize, rows: &[Vec<String>]) -> Comparison 
                 .parse::<f64>()
                 .is_ok_and(|g| close(*n, g) || (n - g).abs() <= 1e-8),
             ExportValue::Text(t) => &got == t,
+            // Gnumeric writes a logical result as TRUE or FALSE.
+            ExportValue::Boolean(b) => got.trim() == if *b { "TRUE" } else { "FALSE" },
             ExportValue::Error { .. } => got.starts_with('#'),
             ExportValue::Empty => got.is_empty(),
         };

@@ -55,6 +55,7 @@ const structSamples: Record<string, object> = {
   'CellValueData.Number': { type: 'Number', value: 1 } satisfies CellValueData,
   'CellValueData.Text': { type: 'Text', text: 't' } satisfies CellValueData,
   'CellValueData.Error': { type: 'Error', message: 'e' } satisfies CellValueData,
+  'CellValueData.Boolean': { type: 'Boolean', value: true } satisfies CellValueData,
   UnitPreferences: {
     metric_system: 'MKS',
     metric_length: 'm',
@@ -111,7 +112,7 @@ const enumSamples: Record<string, readonly string[]> = {
   DisplayPreference: allOf<DisplayMode>()(['AsEntered', 'Metric', 'Imperial']),
   MetricSystem: allOf<MetricSystem>()(['CGS', 'MKS']),
   UnitSystem: allOf<UnitSystem>()(['metric', 'imperial']),
-  CellValueData: allOf<CellValueData['type']>()(['Empty', 'Number', 'Text', 'Error']),
+  CellValueData: allOf<CellValueData['type']>()(['Empty', 'Number', 'Text', 'Error', 'Boolean']),
 };
 
 const UPDATE_HINT =

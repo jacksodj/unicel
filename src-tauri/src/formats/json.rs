@@ -30,12 +30,16 @@ pub enum SerializationError {
 }
 
 /// File format version written by this build (`major.minor`).
-const FORMAT_VERSION: &str = "1.0";
+///
+/// - 1.0: the original format.
+/// - 1.1: a cell value may be a boolean (`{"type": "Boolean", "value":
+///   true}`). Everything 1.0 wrote reads the same.
+const FORMAT_VERSION: &str = "1.1";
 /// Files with this major version can be read; a different major cannot.
 const FORMAT_MAJOR: u32 = 1;
 /// The newest minor version this build knows. A file with a newer minor
 /// still loads, with a [`LoadWarning`]: it may hold data this build ignores.
-const FORMAT_MINOR: u32 = 0;
+const FORMAT_MINOR: u32 = 1;
 
 /// Something in a file that could not be loaded as written.
 ///
@@ -223,9 +227,19 @@ pub struct CellData {
 #[serde(tag = "type")]
 pub enum CellValueData {
     Empty,
-    Number { value: f64 },
-    Text { text: String },
-    Error { message: String },
+    Number {
+        value: f64,
+    },
+    Text {
+        text: String,
+    },
+    Error {
+        message: String,
+    },
+    /// `TRUE` or `FALSE` (format 1.1).
+    Boolean {
+        value: bool,
+    },
 }
 
 impl WorkbookFile {
@@ -647,6 +661,7 @@ impl CellData {
             CellValueData::Empty => Cell::empty(),
             CellValueData::Number { value } => Cell::new(*value, unit.clone()),
             CellValueData::Text { text } => Cell::with_text(text.clone()),
+            CellValueData::Boolean { value } => Cell::with_boolean(*value),
             CellValueData::Error { message } => {
                 let mut c = Cell::empty();
                 c.set_value(CellValue::Error(message.clone()));
@@ -686,6 +701,7 @@ impl CellValueData {
             CellValue::Number(n) => Self::Number { value: *n },
             CellValue::Text(t) => Self::Text { text: t.clone() },
             CellValue::Error(e) => Self::Error { message: e.clone() },
+            CellValue::Boolean(b) => Self::Boolean { value: *b },
         }
     }
 }

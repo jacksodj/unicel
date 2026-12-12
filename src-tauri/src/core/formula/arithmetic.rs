@@ -25,7 +25,13 @@
 //! - **Concatenation** (`&`): both operands become text.
 //! - **Comparison**: numbers must share a dimension and are compared in the
 //!   left operand's unit; there is no meaningful answer to `5m > 10s`, so
-//!   that is an error. Text compares with text, ignoring case.
+//!   that is an error. Text compares with text, ignoring case. Booleans
+//!   compare as Excel orders values: `FALSE < TRUE`, and a boolean is
+//!   greater than any number or text (`TRUE > 5`, and `TRUE = 1` is false).
+//!
+//! # Booleans
+//! A boolean has no unit. In `+ - * / ^` and negation it reads as the
+//! dimensionless number 1 or 0, as in Excel (`TRUE + 1` is 2).
 //!
 //! # Conversion
 //! Every conversion (aligning operands, cancelling across scales) goes
@@ -196,8 +202,8 @@ impl<'a> Arithmetic<'a> {
     ) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation(format!("Cannot {} with text values", operation));
-        let left_value = left.as_number().ok_or_else(text_error)?;
-        let right_value = right.as_number().ok_or_else(text_error)?;
+        let left_value = left.as_numeric().ok_or_else(text_error)?;
+        let right_value = right.as_numeric().ok_or_else(text_error)?;
 
         if left.unit.is_dimensionless() && right.unit.is_dimensionless() {
             return Ok(EvalResult::scalar(op(left_value, right_value)));
@@ -221,8 +227,8 @@ impl<'a> Arithmetic<'a> {
     pub fn multiply(&self, left: &EvalResult, right: &EvalResult) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation("Cannot multiply with text values".to_string());
-        let left_value = left.as_number().ok_or_else(text_error)?;
-        let right_value = right.as_number().ok_or_else(text_error)?;
+        let left_value = left.as_numeric().ok_or_else(text_error)?;
+        let right_value = right.as_numeric().ok_or_else(text_error)?;
         let value = left_value * right_value;
 
         let left_percent = is_percentage_unit(&left.unit);
@@ -262,8 +268,8 @@ impl<'a> Arithmetic<'a> {
     pub fn divide(&self, left: &EvalResult, right: &EvalResult) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation("Cannot divide with text values".to_string());
-        let left_value = left.as_number().ok_or_else(text_error)?;
-        let right_value = right.as_number().ok_or_else(text_error)?;
+        let left_value = left.as_numeric().ok_or_else(text_error)?;
+        let right_value = right.as_numeric().ok_or_else(text_error)?;
 
         if right_value == 0.0 {
             return Err(EvalError::DivisionByZero);
@@ -316,8 +322,8 @@ impl<'a> Arithmetic<'a> {
     pub fn power(&self, base: &EvalResult, exponent: &EvalResult) -> Result<EvalResult, EvalError> {
         let text_error =
             || EvalError::InvalidOperation("Cannot raise text values to a power".to_string());
-        let base_value = base.as_number().ok_or_else(text_error)?;
-        let exponent_value = exponent.as_number().ok_or_else(text_error)?;
+        let base_value = base.as_numeric().ok_or_else(text_error)?;
+        let exponent_value = exponent.as_numeric().ok_or_else(text_error)?;
         if !exponent.unit.is_dimensionless() {
             return Err(EvalError::InvalidOperation(format!(
                 "Exponent must be dimensionless, got: {}",
@@ -345,7 +351,7 @@ impl<'a> Arithmetic<'a> {
     /// `-value`.
     pub fn negate(&self, value: &EvalResult) -> Result<EvalResult, EvalError> {
         let number = value
-            .as_number()
+            .as_numeric()
             .ok_or_else(|| EvalError::InvalidOperation("Cannot negate a text value".to_string()))?;
         Ok(EvalResult::new(-number, value.unit.clone()))
     }
@@ -353,13 +359,17 @@ impl<'a> Arithmetic<'a> {
     /// Order two values.
     ///
     /// Returns `None` when a number is NaN. Errors when the operands are a
-    /// number and text, or numbers of different dimensions.
+    /// number and text, or numbers of different dimensions. A boolean
+    /// orders as in Excel: `FALSE < TRUE`, and above every number and text.
     pub fn compare(
         &self,
         left: &EvalResult,
         right: &EvalResult,
     ) -> Result<Option<Ordering>, EvalError> {
         match (&left.value, &right.value) {
+            (EvalValue::Boolean(a), EvalValue::Boolean(b)) => Ok(Some(a.cmp(b))),
+            (EvalValue::Boolean(_), _) => Ok(Some(Ordering::Greater)),
+            (_, EvalValue::Boolean(_)) => Ok(Some(Ordering::Less)),
             (EvalValue::Text(a), EvalValue::Text(b)) => {
                 Ok(Some(a.to_lowercase().cmp(&b.to_lowercase())))
             }

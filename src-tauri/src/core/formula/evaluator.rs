@@ -181,6 +181,7 @@ impl<'a> Evaluator<'a> {
         match content {
             CellContent::Number(n, unit) => Ok(EvalResult::new(n, unit)),
             CellContent::Text(text) => Ok(EvalResult::text(text)),
+            CellContent::Boolean(b) => Ok(EvalResult::boolean(b)),
             CellContent::Missing => Err(EvalError::CellNotFound(addr.to_string())),
             CellContent::Empty => Err(EvalError::InvalidOperation(format!(
                 "Cell {} is empty",

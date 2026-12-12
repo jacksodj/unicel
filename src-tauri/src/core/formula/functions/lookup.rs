@@ -179,13 +179,17 @@ enum MatchMode {
 
 /// How a cell orders against the lookup value (`Less`: the cell is smaller).
 /// `None` when they cannot be compared: a blank or failed cell, a different
-/// type, or a different dimension.
+/// type, or a different dimension. A boolean is only ever compared with a
+/// boolean, as Excel's lookups do: `TRUE` does not find a 1.
 fn cell_ordering(
     scope: &CallScope<'_>,
     lookup: &EvalResult,
     cell: &CellContent,
 ) -> Option<Ordering> {
     let value = cell.as_value()?;
+    if lookup.is_boolean() != value.is_boolean() {
+        return None;
+    }
     scope
         .arithmetic()
         .compare(lookup, &value)

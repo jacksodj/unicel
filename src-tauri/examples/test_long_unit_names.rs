@@ -64,6 +64,9 @@ fn print_cells(state: &AppState) {
             unicel_lib::commands::workbook::CellValueData::Error { message } => {
                 format!("ERROR: {}", message)
             }
+            unicel_lib::commands::workbook::CellValueData::Boolean { value } => {
+                if *value { "TRUE" } else { "FALSE" }.to_string()
+            }
         };
 
         let display_unit = cell_data

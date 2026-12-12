@@ -1146,13 +1146,17 @@ fn bad_arguments_are_one_clear_error_naming_the_field() {
     )
     .unwrap_err();
     assert!(error.contains("unknown field `sheet`"), "{error}");
+    // `true` is a boolean value now; a list still is not a value.
     let error = call(
         &handler,
         "write_cell",
-        json!({"cell_ref": "A1", "value": true}),
+        json!({"cell_ref": "A1", "value": [1]}),
     )
     .unwrap_err();
-    assert!(error.contains("expected a number, text or null"), "{error}");
+    assert!(
+        error.contains("expected a number, text, a boolean or null"),
+        "{error}"
+    );
 }
 
 #[test]
