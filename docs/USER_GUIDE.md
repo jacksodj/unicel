@@ -299,6 +299,16 @@ Find minimum or maximum:
 =MAX(A1:A10)           # Largest value (with unit)
 ```
 
+### Booleans and Dates
+
+- Comparisons and logical functions give `TRUE` or `FALSE`, as in Excel.
+  In arithmetic `TRUE` counts as 1 and `FALSE` as 0. `SUM`, `AVERAGE` and
+  `COUNT` skip boolean cells; use `COUNTIF(range, TRUE)` to count them.
+- Dates are day numbers that display as dates. `=TODAY()` shows today's
+  date, `=DATE(2024, 1, 31) + 30` is a date 30 days later, and one date
+  minus another is a number of days. Type a date as `2024-01-31` (and a
+  time as `14:30`).
+
 ### Formula Examples
 
 #### Revenue Calculation

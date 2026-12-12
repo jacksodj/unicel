@@ -111,10 +111,7 @@ digit or `(`, so `100m/A1` is a division and `2m*SUM(A1:A2)` a product.
 
 ### D15. Booleans are the numbers 1 and 0
 
-**Decided for now.** `TRUE`, `FALSE` and comparisons evaluate to
-dimensionless 1 or 0, as the existing `GT`/`AND`/`IF` functions already did.
-A cell holding `=A1>B1` shows `1`, where Excel shows `TRUE`. A separate
-boolean value type would touch the file format and the frontend; see O3.
+**Superseded by D50.** Booleans are now values of their own.
 
 ### D16. Printed formulas parse back to the same tree
 
@@ -136,11 +133,10 @@ cube functions, and anything that needs cross-sheet references.
 
 ### D18. Dates are Excel serial day numbers
 
-**Decided for now.** Date functions take and return serial day numbers
-(1900 date system), as Excel does internally. There is no date value type or
-date display format yet, so `=TODAY()` shows a number unless wrapped in
-`TEXT(..., "yyyy-mm-dd")`. Durations that date functions return (`DAYS`,
-`DATEDIF`) carry time units. See O4.
+**Decided.** Date functions take and return serial day numbers (1900 date
+system), as Excel does internally. Durations that date functions return
+(`DAYS`, `DATEDIF`) carry time units. Since D51 a date also displays as a
+date.
 
 ## Unit rules
 
@@ -749,6 +745,81 @@ one path and work on another):
 - After a column-width or row-height change, the next edit re-reads every
   formula once to rebuild the graph (a cost, not a result change).
 
+### D50. Booleans are values of their own, following Excel
+
+**Decided** (closes O3, supersedes D15). `TRUE`, `FALSE`, comparisons,
+`AND`/`OR`/`NOT`/`XOR`, the `IS…` functions and `EXACT` return a boolean
+with no unit. A cell shows `TRUE` or `FALSE`. The rules are Excel's:
+- In arithmetic a boolean is 1 or 0 (`TRUE+1` is 2, `(A1>B1)*5 m`).
+- Ordering is numbers, then text, then booleans: `TRUE>5` is TRUE and
+  `TRUE=1` is FALSE.
+- `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT` and the like skip booleans found
+  in a range or cell reference but count one typed as an argument.
+  `COUNTA` counts them.
+- Lookups and criteria match a boolean only with a boolean. Text functions
+  see `"TRUE"`/`"FALSE"`.
+- Unit comparisons still convert first (`1 m > 50 cm` is TRUE) and still
+  error across dimensions.
+- Typing `TRUE` or `false` in a cell enters a boolean.
+- File format 1.1 adds a boolean cell value. Version 1.0 files load and
+  save back unchanged. **A file that contains a boolean cell cannot be
+  opened by an older build** (it rejects the unknown value type).
+- Excel export writes booleans as booleans and no longer wraps results in
+  `*1`. A boolean reaching a text function, an aggregate, a lookup or a
+  comparison with a number or text is still exported as a value: Excel
+  agrees with Unicel there, but LibreOffice treats booleans as 1 and 0 and
+  Gnumeric skips booleans typed into aggregates, so the formula would not
+  be portable (D39). 72 of the awkward-argument test calls moved from
+  value to formula and 4 the other way.
+- `ISLOGICAL` is new (159 functions in all; see `docs/FUNCTIONS.md`).
+
+*Behaviour changes, for review:*
+- Every comparison or logical result shows `TRUE`/`FALSE` where it showed
+  `1`/`0`; `IF` without an else shows `FALSE`.
+- **Sums, counts and averages over cells that hold comparison results now
+  skip them**, as Excel does. A workbook that added up a column of `=A1>5`
+  results gets 0 where it got the count; use `COUNTIF` or `--`-style
+  arithmetic (`=(A1>5)*1`) for that.
+- `ISNUMBER(TRUE)` is FALSE; `COUNTIF(range, TRUE)` and `MATCH(TRUE, …)`
+  no longer match the number 1; `SUMPRODUCT(A1:A3>0)` is 0;
+  concatenating a boolean gives `TRUE`, not `1`.
+- `AND`/`OR` accept ranges and evaluate every argument, so
+  `AND(FALSE, 1/0)` is `#DIV/0!` (Excel does not short-circuit either).
+- Typed `TRUE`/`FALSE` used to be text.
+
+### D51. Dates display as dates: a format on the number, as in Excel
+
+**Decided** (closes O4). A date is still a serial number (D18, D26). A cell
+or result can carry one of four display formats: General, Date
+(`yyyy-mm-dd`), DateTime, Time. This was chosen over a separate date type
+or a `date` unit because it is what Excel does, it leaves arithmetic and
+the export untouched, and it is a small additive field in the file.
+- `DATE`, `TODAY`, `EDATE`, `EOMONTH` give Date; `NOW` DateTime; `TIME`
+  Time.
+- A reference to a date cell is a date. Date plus or minus a plain number
+  or a duration in seconds to days (`3 day`, `12 hr`) is a date; date plus
+  time is a date-time. Date minus date is a number of days. `IF`, `IFS`,
+  `CHOOSE` and `IFERROR` keep the chosen value's format. Everything else,
+  including lookups and `MIN`/`MAX`, gives General.
+- Typing `2024-01-31`, `2024-01-31 14:30` or `14:30` enters a date or
+  time. Only these ISO forms: `1/2` and `3-4` are not dates.
+- The editor shows the same ISO text, so a date round-trips. Serial 60
+  shows `1900-02-29` (D26). A serial outside the calendar shows as the
+  number.
+- Stored as `"format": "date"` in file format 1.1; older builds ignore it.
+- Excel export writes the matching Excel number format.
+
+*Behaviour changes, for review:*
+- `=TODAY()` and the other date functions show a date where they showed a
+  serial number.
+- Typed ISO dates and `hh:mm` times used to be text.
+- `date - 12 hr` is now half a day earlier, with no warning; it used to
+  subtract 12 from the serial with a unit warning.
+
+*Not done:* typing a plain number over a date cell gives a plain number
+(Excel would keep the date format); lookups returning a date show the
+serial.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -824,14 +895,11 @@ Unicel departs from Excel on purpose, or where a judgement was made.
 
 ### O3. A boolean value type
 
-**Open.** See D15. Adding `Boolean` to `CellValue`/`EvalValue` would let
-cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
-`.usheet` schema and the frontend cell type.
+**Resolved.** See D50.
 
 ### O4. A date value type
 
-**Open.** See D18. Options: a `date` unit with special arithmetic
-(`date - date = days`), or a number format on the cell as in Excel.
+**Resolved.** See D51.
 
 ### O5. Two date epochs before 1 March 1900
 
