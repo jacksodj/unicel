@@ -5,7 +5,6 @@ use crate::core::address::CellAddr;
 use crate::core::formula::ast::Expr;
 use crate::core::formula::context::CellContent;
 use crate::core::formula::value::{EvalError, EvalResult};
-use crate::core::units::algebra::convert_compound_unit;
 use crate::core::units::{parse_unit, BaseDimension, Unit};
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
@@ -73,26 +72,13 @@ fn convert(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
         right: target.to_string(),
     };
 
-    if !value.unit.is_compatible(&target) {
-        return Err(incompatible());
-    }
-    if value.unit.is_equal(&target) {
-        return Ok(EvalResult::new(number, target));
-    }
-
-    // Compound units first ($/quarter -> $/year), then simple units.
-    let converted = convert_compound_unit(
-        number,
-        value.unit.canonical(),
-        target.canonical(),
-        scope.library(),
-    )
-    .or_else(|| {
-        scope
-            .library()
-            .convert(number, value.unit.canonical(), target.canonical())
-    })
-    .ok_or_else(incompatible)?;
+    // The conversion service formulas use; any reason it cannot convert
+    // (different dimensions, no known factor) is an error here.
+    let converted = scope
+        .arithmetic()
+        .converter()
+        .convert_unit(number, &value.unit, &target)
+        .map_err(|_| incompatible())?;
 
     Ok(EvalResult::new(converted, target))
 }

@@ -10,18 +10,40 @@
 //! uses, so `ft^2/s`, `kg*m/s^2` and `USD/GB/month` are understood the same
 //! way here as in a formula.
 //!
-//! **Currency rates.** Display conversion between two currencies uses the
-//! rates in [`UnitPreferences::currency_rates`] (units per US dollar): a
-//! rate set there overrides the unit library's fixed rate for that
-//! currency, and a currency without one falls back to the library. Formula
-//! arithmetic does not use these rates: formulas (`=A1 + 5USD`, `CONVERT`)
-//! keep the library's fixed rates, so changing a rate changes what is shown,
-//! never what is stored. Whether formulas should follow the workbook's rates
-//! too is an open decision for the owner.
+//! The conversion itself is the unit conversion service
+//! ([`crate::core::units::Converter`]), the same one formulas use; this
+//! module only chooses the unit to show and the rates to convert with.
+//!
+//! **Currency rates.** Display converts with [`display_converter`]: the
+//! rates in [`UnitPreferences::currency_rates`] (units per US dollar)
+//! override the unit library's fixed rate for that currency, and a currency
+//! without one falls back to the library. Formula arithmetic does not use
+//! these rates: formulas (`=A1 + 5USD`, `CONVERT`) keep the library's fixed
+//! rates, so changing a rate changes what is shown, never what is stored.
+//! Whether formulas should follow the workbook's rates too is an open
+//! decision for the owner.
 
 use crate::core::settings::UnitPreferences;
-use crate::core::units::{symbol_dimension, BaseDimension, UnitLibrary, UnitTerm, UnitTerms};
+use crate::core::units::{
+    symbol_dimension, BaseDimension, Converter, RateSource, UnitLibrary, UnitTerm, UnitTerms,
+};
 use crate::core::workbook::DisplayPreference;
+
+impl RateSource for UnitPreferences {
+    /// The workbook's display rate for a currency (units per US dollar).
+    fn units_per_usd(&self, currency: &str) -> Option<f64> {
+        self.currency_rate(currency)
+    }
+}
+
+/// The converter display uses: the unit library, with the workbook's
+/// currency rates overriding the library's fixed ones.
+pub fn display_converter<'a>(
+    preferences: &'a UnitPreferences,
+    library: &'a UnitLibrary,
+) -> Converter<'a> {
+    Converter::with_rates(library, preferences)
+}
 
 /// A value as it should be shown: the converted number and the unit text
 /// (internal notation such as `m^2`; see [`format_unit`] for the pretty form).
@@ -41,7 +63,7 @@ pub fn display_value(
     library: &UnitLibrary,
 ) -> Option<DisplayValue> {
     let unit = display_unit(storage_unit, preference, preferences, library)?;
-    let value = convert_with(value, storage_unit, &unit, library, Some(preferences))?;
+    let value = convert_value_for_display(value, storage_unit, &unit, preferences, library)?;
     Some(DisplayValue { value, unit })
 }
 
@@ -134,26 +156,27 @@ pub fn preferred_unit(
     (symbol != preferred.as_str()).then(|| preferred.clone())
 }
 
-/// Convert a value between two units of the same shape.
+/// Convert a value between two units of the same shape, for display, at
+/// the library's fixed currency rates.
 ///
-/// Plain symbols convert through the library (temperature offsets
-/// included). Compound units convert term by term: both units must have the
-/// same number of terms, in the same places (numerator or denominator) with
-/// the same exponents, as [`display_unit`] produces. Currency symbols `$`,
-/// `€` and `£` are read as USD, EUR and GBP. Time units in a denominator use
-/// fixed rate factors (a month is 730 hours, a quarter 2190, a year 8760).
-///
-/// Currencies convert at the library's fixed rates; [`display_value`] uses
-/// [`convert_value_for_display`], which applies the user's rates.
+/// The conversion is the unit conversion service's
+/// ([`Converter::convert`]); display adds one rule of its own: a value is
+/// shown in a unit of the same shape as its storage unit (the same number
+/// of terms, in the same places with the same exponents, as
+/// [`display_unit`] produces), so units written in different shapes
+/// (`ft*ft` and `m^2`) are not converted here. Currency signs `$`, `€` and
+/// `£` are read as USD, EUR and GBP.
 ///
 /// Returns `None` when the units cannot be converted.
 pub fn convert_value(value: f64, from: &str, to: &str, library: &UnitLibrary) -> Option<f64> {
-    convert_with(value, from, to, library, None)
+    same_shape(from, to)
+        .then(|| Converter::new(library).convert(value, from, to).ok())
+        .flatten()
 }
 
-/// [`convert_value`] for display: between two currencies, a rate set in
-/// `preferences.currency_rates` overrides the library's fixed rate (see the
-/// module documentation). Not for formula arithmetic.
+/// [`convert_value`] at the workbook's rates ([`display_converter`]): a
+/// rate set in `preferences.currency_rates` overrides the library's fixed
+/// rate. What [`display_value`] uses; not for formula arithmetic.
 pub fn convert_value_for_display(
     value: f64,
     from: &str,
@@ -161,128 +184,24 @@ pub fn convert_value_for_display(
     preferences: &UnitPreferences,
     library: &UnitLibrary,
 ) -> Option<f64> {
-    convert_with(value, from, to, library, Some(preferences))
-}
-
-fn convert_with(
-    value: f64,
-    from: &str,
-    to: &str,
-    library: &UnitLibrary,
-    rates: Option<&UnitPreferences>,
-) -> Option<f64> {
-    if from == to {
-        return Some(value);
-    }
-    if !is_compound_text(from) && !is_compound_text(to) {
-        if let Some(factor) = user_currency_factor(from, to, rates, library) {
-            return Some(value * factor);
-        }
-        return library.convert(value, normalize_currency(from), normalize_currency(to));
-    }
-
-    let from_terms = UnitTerms::split(from).terms;
-    let to_terms = UnitTerms::split(to).terms;
-    if from_terms.len() != to_terms.len() {
-        return None;
-    }
-
-    let mut factor = 1.0;
-    for (source, target) in from_terms.iter().zip(&to_terms) {
-        if source.in_denominator != target.in_denominator || source.power != target.power {
-            return None;
-        }
-        let term_factor = term_factor(source, target, library, rates)?.powi(source.power);
-        if source.in_denominator {
-            factor /= term_factor;
-        } else {
-            factor *= term_factor;
-        }
-    }
-    Some(value * factor)
-}
-
-/// How many `target` units one `source` unit is.
-fn term_factor(
-    source: &UnitTerm,
-    target: &UnitTerm,
-    library: &UnitLibrary,
-    rates: Option<&UnitPreferences>,
-) -> Option<f64> {
-    if source.symbol == target.symbol {
-        return Some(1.0);
-    }
-    if let Some(factor) = user_currency_factor(&source.symbol, &target.symbol, rates, library) {
-        return Some(factor);
-    }
-    if source.in_denominator {
-        if let (Some(from), Some(to)) = (rate_hours(&source.symbol), rate_hours(&target.symbol)) {
-            return Some(from / to);
-        }
-    }
-    library.convert(
-        1.0,
-        normalize_currency(&source.symbol),
-        normalize_currency(&target.symbol),
-    )
-}
-
-/// How many `to` one `from` is, when both are currencies and at least one
-/// has a user rate; `None` leaves the conversion to the library.
-///
-/// Rates are units per US dollar. A currency without a user rate uses the
-/// library's rate from USD; a symbol that is neither (not a currency) makes
-/// this `None`.
-fn user_currency_factor(
-    from: &str,
-    to: &str,
-    preferences: Option<&UnitPreferences>,
-    library: &UnitLibrary,
-) -> Option<f64> {
-    let preferences = preferences?;
-    let (from, to) = (normalize_currency(from), normalize_currency(to));
-    if from == to {
-        return None;
-    }
-    let (user_from, user_to) = (
-        preferences.currency_rate(from),
-        preferences.currency_rate(to),
-    );
-    if user_from.is_none() && user_to.is_none() {
-        return None;
-    }
-    let per_dollar = |code: &str, user: Option<f64>| {
-        user.or_else(|| {
-            (symbol_dimension(code, library) == Some(BaseDimension::Currency))
-                .then(|| library.convert(1.0, "USD", code))
-                .flatten()
+    same_shape(from, to)
+        .then(|| {
+            display_converter(preferences, library)
+                .convert(value, from, to)
+                .ok()
         })
-    };
-    Some(per_dollar(to, user_to)? / per_dollar(from, user_from)?)
+        .flatten()
 }
 
-/// Hours in a time unit, with the fixed period lengths used for rates.
-fn rate_hours(symbol: &str) -> Option<f64> {
-    match symbol {
-        "s" => Some(1.0 / 3600.0),
-        "min" => Some(1.0 / 60.0),
-        "hr" | "h" => Some(1.0),
-        "day" => Some(24.0),
-        "month" => Some(730.0),    // average month, 30.42 days
-        "quarter" => Some(2190.0), // 3 months
-        "year" => Some(8760.0),    // 365 days
-        _ => None,
-    }
-}
-
-/// The library symbol for a currency sign (`$` is `USD`).
-fn normalize_currency(symbol: &str) -> &str {
-    match symbol {
-        "$" => "USD",
-        "€" => "EUR",
-        "£" => "GBP",
-        other => other,
-    }
+/// Whether two units are written in the same shape: as many terms, each in
+/// the same place (numerator or denominator) with the same exponent.
+fn same_shape(from: &str, to: &str) -> bool {
+    let (from, to) = (UnitTerms::split(from).terms, UnitTerms::split(to).terms);
+    from.len() == to.len()
+        && from
+            .iter()
+            .zip(&to)
+            .all(|(a, b)| a.in_denominator == b.in_denominator && a.power == b.power)
 }
 
 /// Whether unit text has an operator or exponent (`*`, `/` or `^`).

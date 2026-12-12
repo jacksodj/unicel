@@ -27,6 +27,12 @@
 //!   left operand's unit; there is no meaningful answer to `5m > 10s`, so
 //!   that is an error. Text compares with text, ignoring case.
 //!
+//! # Conversion
+//! Every conversion (aligning operands, cancelling across scales) goes
+//! through the unit conversion service, [`Converter`], built by
+//! [`formula_converter`]: formulas convert currencies at the unit library's
+//! fixed rates, never at the workbook's display rates.
+//!
 //! # Warnings
 //! A fail-soft operation records its warning in the [`WarningSink`] the
 //! arithmetic was created with (the evaluator supplies one and attaches what
@@ -36,20 +42,30 @@
 use super::value::{EvalError, EvalResult, EvalValue};
 use crate::core::units::algebra::transform_unit_exponents_in;
 use crate::core::units::algebra::{
-    build_unit_from_symbols, cancel_and_convert_units, convert_by_symbols, convert_compound_unit,
-    extract_unit_symbols, is_percentage_unit,
+    build_unit_from_symbols, cancel_and_convert_units, extract_unit_symbols, is_percentage_unit,
 };
-use crate::core::units::{Unit, UnitLibrary};
+use crate::core::units::{Converter, Unit, UnitLibrary};
 use std::cell::RefCell;
 use std::cmp::Ordering;
 
 /// Collects the warnings raised while one formula is evaluated.
 pub type WarningSink = RefCell<Vec<String>>;
 
+/// The converter formulas use: the unit library with its own fixed
+/// currency rates.
+///
+/// This is the one place that decides which currency rates formulas follow.
+/// Making formulas use the workbook's rates (an open decision, D37 and O11)
+/// means passing them here, `Converter::with_rates(library, rates)`, once
+/// the evaluator is given the workbook's preferences.
+pub fn formula_converter(library: &UnitLibrary) -> Converter<'_> {
+    Converter::new(library)
+}
+
 /// Unit-aware arithmetic bound to a unit library.
 #[derive(Clone, Copy)]
 pub struct Arithmetic<'a> {
-    library: &'a UnitLibrary,
+    converter: Converter<'a>,
     warnings: Option<&'a WarningSink>,
 }
 
@@ -59,7 +75,7 @@ impl<'a> Arithmetic<'a> {
     /// [`Arithmetic::with_warnings`] to collect all of them.
     pub fn new(library: &'a UnitLibrary) -> Self {
         Self {
-            library,
+            converter: formula_converter(library),
             warnings: None,
         }
     }
@@ -67,7 +83,7 @@ impl<'a> Arithmetic<'a> {
     /// Create arithmetic that also records every warning in `sink`.
     pub fn with_warnings(library: &'a UnitLibrary, sink: &'a WarningSink) -> Self {
         Self {
-            library,
+            converter: formula_converter(library),
             warnings: Some(sink),
         }
     }
@@ -84,7 +100,12 @@ impl<'a> Arithmetic<'a> {
 
     /// The unit library in use.
     pub fn library(&self) -> &'a UnitLibrary {
-        self.library
+        self.converter.library()
+    }
+
+    /// The conversion service in use.
+    pub fn converter(&self) -> Converter<'a> {
+        self.converter
     }
 
     /// Express `value` in `target`, converting if the units differ.
@@ -104,25 +125,9 @@ impl<'a> Arithmetic<'a> {
             right: value.unit.to_string(),
         };
 
-        if !value.unit.is_compatible(target) {
-            return Err(incompatible());
-        }
-        if value.unit.is_equal(target) {
-            return Ok(number);
-        }
-
-        self.library
-            .convert(number, value.unit.canonical(), target.canonical())
-            .or_else(|| {
-                convert_compound_unit(
-                    number,
-                    value.unit.canonical(),
-                    target.canonical(),
-                    self.library,
-                )
-            })
-            .or_else(|| convert_by_symbols(number, &value.unit, target, self.library))
-            .ok_or_else(incompatible)
+        self.converter
+            .convert_unit(number, &value.unit, target)
+            .map_err(|_| incompatible())
     }
 
     /// Express every value in the unit of the first one.
@@ -290,7 +295,7 @@ impl<'a> Arithmetic<'a> {
             let (right_numerator, right_denominator) = extract_unit_symbols(&right.unit);
             return Ok(EvalResult::new(
                 value,
-                build_unit_from_symbols(right_denominator, right_numerator, self.library),
+                build_unit_from_symbols(right_denominator, right_numerator, self.library()),
             ));
         }
 
@@ -323,7 +328,7 @@ impl<'a> Arithmetic<'a> {
         let unit = if exponent_value == 0.0 {
             Unit::dimensionless()
         } else {
-            transform_unit_exponents_in(&base.unit, exponent_value, self.library)
+            transform_unit_exponents_in(&base.unit, exponent_value, self.library())
         };
         Ok(EvalResult::new(base_value.powf(exponent_value), unit))
     }
@@ -388,10 +393,10 @@ impl<'a> Arithmetic<'a> {
         denominator: std::collections::HashMap<String, i32>,
     ) -> EvalResult {
         let (numerator, denominator, factor) =
-            cancel_and_convert_units(numerator, denominator, self.library);
+            cancel_and_convert_units(numerator, denominator, &self.converter);
         EvalResult::new(
             value * factor,
-            build_unit_from_symbols(numerator, denominator, self.library),
+            build_unit_from_symbols(numerator, denominator, self.library()),
         )
     }
 }

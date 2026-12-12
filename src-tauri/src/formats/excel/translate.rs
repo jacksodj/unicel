@@ -26,7 +26,6 @@ use crate::core::formula::{
     Arithmetic, EvalError, EvalResult, ExcelExport, Expr, FunctionRegistry,
 };
 use crate::core::table::Sheet;
-use crate::core::units::algebra::convert_compound_unit;
 use crate::core::units::{parse_unit, Unit, UnitLibrary};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -786,13 +785,10 @@ impl Translator<'_, '_> {
         if from.is_equal(&to) {
             return Ok(x);
         }
-        // The same order of attempts as the CONVERT function: compound
-        // conversion first, then the library's table.
+        // The conversion service, as the CONVERT function uses it.
         let library = self.ctx.library;
-        let convert = |v: f64| {
-            convert_compound_unit(v, from.canonical(), to.canonical(), library)
-                .or_else(|| library.convert(v, from.canonical(), to.canonical()))
-        };
+        let converter = self.arithmetic().converter();
+        let convert = |v: f64| converter.convert_unit(v, &from, &to).ok();
         match affine(
             convert,
             library.get_conversion(from.canonical(), to.canonical()),

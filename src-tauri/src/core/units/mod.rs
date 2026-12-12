@@ -10,9 +10,11 @@
 // This is sufficient for Tier 1 units and keeps the implementation straightforward.
 
 pub mod algebra;
+mod convert;
 mod library;
 mod parser;
 
+pub use convert::{ConversionError, Converter, LibraryRates, RateSource, Ratio};
 pub use library::{ConversionFactor, UnitLibrary};
 pub use parser::{
     parse_unit, parse_unit_lenient, parse_unit_with_mode, symbol_dimension, ParseError, ParseMode,

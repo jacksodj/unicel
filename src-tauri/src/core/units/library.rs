@@ -113,7 +113,10 @@ impl UnitLibrary {
         symbols.into_iter()
     }
 
-    /// Convert a value from one unit to another
+    /// Convert a value from one library symbol to another through the
+    /// table (the single-symbol primitive). Code outside `core::units`
+    /// converts through [`super::Converter`], which builds compound units,
+    /// currency rates and currency signs on top of this.
     /// Returns None if units are not compatible or conversion doesn't exist
     /// Uses BFS to find multi-hop conversion paths if no direct conversion exists
     pub fn convert(&self, value: f64, from: &str, to: &str) -> Option<f64> {

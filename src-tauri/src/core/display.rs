@@ -28,7 +28,7 @@ use crate::core::cell::{Cell, CellValue};
 use crate::core::conversion::format_unit;
 use crate::core::formula::value::display_number;
 use crate::core::settings::UnitPreferences;
-use crate::core::units::{symbol_dimension, BaseDimension, UnitLibrary};
+use crate::core::units::{symbol_dimension, BaseDimension, Converter, UnitLibrary};
 use serde::Serialize;
 
 /// Currency signs that display conversion reads as currencies
@@ -363,9 +363,10 @@ fn dimension_name(dimension: &BaseDimension) -> String {
 /// Whether `symbol` is another spelling of `other` (`meters` of `m`, `h` of
 /// `hr`): one converts to the other one to one, with no offset.
 fn is_spelling_of(symbol: &str, other: &str, library: &UnitLibrary) -> bool {
+    let converter = Converter::new(library);
     symbol != other
-        && library.convert(1.0, symbol, other) == Some(1.0)
-        && library.convert(0.0, symbol, other) == Some(0.0)
+        && converter.convert(1.0, symbol, other) == Ok(1.0)
+        && converter.convert(0.0, symbol, other) == Ok(0.0)
 }
 
 /// Every unit of the library, grouped by dimension, for the preferences:
