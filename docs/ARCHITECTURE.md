@@ -147,6 +147,10 @@ workbooks, the example workbooks and every registered function, and that
 the important cases really are formulas. `tests/excel_libreoffice.rs`
 exports, lets LibreOffice recalculate with cached results off, and compares
 every formula cell; it skips with a notice where `soffice` is not installed.
+`cargo run --example excel_check -- <dir>` writes the same workbooks with
+an `Excel Check` sheet that reports, in whatever application opens them,
+how many formulas differ from Unicel's values (D52): the way to verify in
+Excel itself.
 `tests/excel_gnumeric.rs` does the same with Gnumeric (`ssconvert`), an
 unrelated implementation, with its five known departures from Excel named
 and counted (D44).

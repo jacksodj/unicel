@@ -590,3 +590,48 @@ pub fn dates_and_money_plan() -> (ExportPlan, usize) {
 
     (plan, formulas.len())
 }
+
+/// Every workbook the export checks cover, planned: the fidelity workbook,
+/// cross-sheet formulas, dates and money, the example workbooks and every
+/// registered function. File-name stem and plan.
+pub fn check_plans() -> Vec<(String, ExportPlan)> {
+    let mut plans = vec![
+        ("fidelity".to_string(), fidelity_workbook().plan()),
+        ("cross_sheet".to_string(), cross_sheet_workbook().plan()),
+        ("dates_and_money".to_string(), dates_and_money_plan().0),
+    ];
+    plans.extend(
+        example_plans()
+            .into_iter()
+            .map(|(name, plan)| (format!("example_{name}"), plan)),
+    );
+    plans.push(("all_functions".to_string(), registry_workbook().0.plan()));
+    plans
+}
+
+/// The failure count and the number of formulas checked, as the self-check
+/// sheet (`write_plan_with_check`) shows them in B1 and B2.
+pub fn check_sheet_totals(rows: &[Vec<String>]) -> (usize, usize) {
+    let cell = |row: usize| {
+        rows.get(row)
+            .and_then(|r| r.get(1))
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("no number in B{} of the check sheet: {rows:?}", row + 1))
+            as usize
+    };
+    (cell(0), cell(1))
+}
+
+/// How many formulas of a plan the self-check sheet lists.
+pub fn checked_formulas(plan: &ExportPlan) -> usize {
+    plan.sheets
+        .iter()
+        .flat_map(|s| &s.cells)
+        .filter(|c| c.excel_formula().is_some() && !c.is_volatile())
+        .filter(|c| match &c.value {
+            ExportValue::Empty => false,
+            ExportValue::Text(text) => !text.chars().any(char::is_control),
+            _ => true,
+        })
+        .count()
+}

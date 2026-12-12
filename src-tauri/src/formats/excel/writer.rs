@@ -29,7 +29,37 @@ pub fn write_plan(
     path: impl AsRef<Path>,
     options: WriteOptions,
 ) -> Result<(), ExcelError> {
+    write(plan, path.as_ref(), options, false)
+}
+
+/// The name of the sheet [`write_plan_with_check`] adds.
+pub const CHECK_SHEET: &str = "Excel Check";
+
+/// Write a plan to `path` as a workbook that checks itself: a first sheet,
+/// [`CHECK_SHEET`], lists every exported formula with Unicel's value beside
+/// the value the spreadsheet application computes, marks each `OK` or
+/// `FAIL`, and counts the failures in `B1` (`B2` is the number checked).
+/// Formulas carry no cached results, so the application has to calculate
+/// them. Opening the file in Excel and reading `B1` verifies the export
+/// there.
+pub fn write_plan_with_check(plan: &ExportPlan, path: impl AsRef<Path>) -> Result<(), ExcelError> {
+    let options = WriteOptions {
+        cached_results: false,
+    };
+    write(plan, path.as_ref(), options, true)
+}
+
+fn write(
+    plan: &ExportPlan,
+    path: &Path,
+    options: WriteOptions,
+    check: bool,
+) -> Result<(), ExcelError> {
     let mut xlsx = XlsxWorkbook::new();
+
+    if check {
+        xlsx.push_worksheet(create_check_sheet(plan)?);
+    }
 
     let mut warning_sheet = create_warning_sheet()?;
     warning_sheet.set_name("⚠️ READ THIS FIRST")?;
@@ -150,6 +180,110 @@ fn write_cell(
         worksheet.write_string(row, col + 1, &cell.unit)?;
     }
     Ok(())
+}
+
+/// The self-check sheet: see [`write_plan_with_check`].
+fn create_check_sheet(plan: &ExportPlan) -> Result<Worksheet, ExcelError> {
+    const FIRST: u32 = 5; // 0-based row of the first checked formula
+    let mut sheet = Worksheet::new();
+    sheet.set_name(CHECK_SHEET)?;
+    sheet.set_formula_result_default("");
+    let bold = Format::new().set_bold();
+
+    let checked: Vec<(&str, &PlannedCell)> = plan
+        .sheets
+        .iter()
+        .flat_map(|s| s.cells.iter().map(move |c| (s.name.as_str(), c)))
+        // A clock or random-number formula has no fixed value to compare.
+        .filter(|(_, c)| c.excel_formula().is_some() && !c.is_volatile())
+        .filter(|(_, c)| match &c.value {
+            ExportValue::Empty => false,
+            // A control character is stored escaped in the file, which not
+            // every application reads back; there is nothing portable to
+            // compare it with.
+            ExportValue::Text(text) => !text.chars().any(char::is_control),
+            _ => true,
+        })
+        .collect();
+    let last = FIRST + checked.len().max(1) as u32; // 1-based last row
+    let checks = format!("G{}:G{last}", FIRST + 1);
+
+    sheet.write_string_with_format(0, 0, "Formulas computed differently from Unicel", &bold)?;
+    sheet.write_formula(0, 1, Formula::new(format!("=COUNTIF({checks},\"FAIL\")")))?;
+    sheet.write_string_with_format(1, 0, "Formulas checked", &bold)?;
+    sheet.write_formula(
+        1,
+        1,
+        Formula::new(format!(
+            "=COUNTIF({checks},\"OK\")+COUNTIF({checks},\"FAIL\")"
+        )),
+    )?;
+    sheet.write_string_with_format(2, 0, "Result", &bold)?;
+    sheet.write_formula(
+        2,
+        1,
+        Formula::new("=IF(B1=0,\"ALL MATCH\",\"DIFFERENCES FOUND\")"),
+    )?;
+    for (col, title) in [
+        "Sheet",
+        "Cell",
+        "Unicel formula",
+        "Exported formula",
+        "Unicel value",
+        "Computed here",
+        "Check",
+    ]
+    .iter()
+    .enumerate()
+    {
+        sheet.write_string_with_format(FIRST - 1, col as u16, *title, &bold)?;
+    }
+
+    for (index, (sheet_name, cell)) in checked.iter().enumerate() {
+        let row = FIRST + index as u32;
+        let n = row + 1; // 1-based
+        sheet.write_string(row, 0, *sheet_name)?;
+        sheet.write_string(row, 1, &cell.excel_ref)?;
+        sheet.write_string(row, 2, cell.formula.as_deref().unwrap_or_default())?;
+        let exported = cell.excel_formula().unwrap_or_default();
+        sheet.write_string(row, 3, format!("={exported}"))?;
+        let quoted = sheet_name.replace('\'', "''");
+        let direct = format!("'{quoted}'!{}", cell.excel_ref);
+        sheet.write_formula(row, 5, Formula::new(format!("={direct}")))?;
+        let test = match &cell.value {
+            ExportValue::Number(value) => {
+                sheet.write_number(row, 4, *value)?;
+                // Nine significant digits, or 1e-8 for results that are
+                // zero but for rounding (the tolerance the tests use).
+                format!("IF(ISNUMBER(F{n}),ABS(F{n}-E{n})<=MAX(1E-8,1E-9*ABS(E{n})),FALSE)")
+            }
+            // An empty text is tested on the cell itself: read through a
+            // reference, some applications turn it into 0.
+            ExportValue::Text(text) if text.is_empty() => {
+                format!("IF(ISERROR({direct}),FALSE,LEN({direct})=0)")
+            }
+            ExportValue::Text(text) => {
+                sheet.write_string(row, 4, text)?;
+                format!("IF(ISTEXT(F{n}),EXACT(F{n},E{n}),FALSE)")
+            }
+            ExportValue::Boolean(value) => {
+                sheet.write_boolean(row, 4, *value)?;
+                format!("IF(ISLOGICAL(F{n}),F{n}=E{n},FALSE)")
+            }
+            ExportValue::Error { code, .. } => {
+                sheet.write_string(row, 4, code)?;
+                format!("ISERROR(F{n})")
+            }
+            ExportValue::Empty => continue,
+        };
+        sheet.write_formula(row, 6, Formula::new(format!("=IF({test},\"OK\",\"FAIL\")")))?;
+    }
+    sheet.set_column_width(0, 44)?;
+    sheet.set_column_width(2, 36)?;
+    sheet.set_column_width(3, 36)?;
+    sheet.set_column_width(4, 18)?;
+    sheet.set_column_width(5, 18)?;
+    Ok(sheet)
 }
 
 fn cached_result(value: &ExportValue) -> String {
