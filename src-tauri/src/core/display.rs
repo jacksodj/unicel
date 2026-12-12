@@ -86,8 +86,12 @@ pub fn edit_text(cell: &Cell) -> String {
             let unit = cell.storage_unit().canonical();
             if unit == "%" {
                 format!("{}%", display_number(n * 100.0))
+            } else if unit.is_empty() {
+                script_number_text(*n)
             } else {
-                with_unit(script_number_text(*n), unit)
+                // The unit as stored (`ft^2`), not as displayed (`ft²`), so
+                // committing the text unchanged gives back the same unit.
+                format!("{} {}", script_number_text(*n), unit)
             }
         }
         CellValue::Empty | CellValue::Error(_) => String::new(),
@@ -571,6 +575,25 @@ mod tests {
         assert_eq!(edit_text(&cell), "100 m");
         assert_eq!(edit_text(&number_cell(1234.5, "USD")), "1234.5 USD");
         assert_eq!(edit_text(&number_cell(7.0, "")), "7");
+    }
+
+    #[test]
+    fn edit_text_round_trips_units_with_exponents() {
+        // The editor shows the unit as stored, so committing the text
+        // unchanged gives back the same cell: `ft²` would not parse as ft^2.
+        let library = crate::core::units::UnitLibrary::new();
+        for unit in ["ft^2", "kg*m/s^2", "USD/GB/month", "1/ft^2", "mi/hr"] {
+            let cell = number_cell(3.0, unit);
+            let text = edit_text(&cell);
+            assert_eq!(text, format!("3 {unit}"));
+            let reparsed = crate::core::cell_input::parse_cell_entry(&text, &library).into_cell();
+            assert_eq!(reparsed.as_number(), Some(3.0), "{unit}");
+            assert_eq!(
+                reparsed.storage_unit().dimension().exponents(),
+                cell.storage_unit().dimension().exponents(),
+                "{unit}"
+            );
+        }
     }
 
     #[test]

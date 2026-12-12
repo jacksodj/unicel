@@ -332,16 +332,20 @@ export default function Grid({
     if (e.key === 'Tab') {
       e.preventDefault();
 
-      if (!isModified && onCellSelect && onCellEdit && onCellDoubleClick) {
-        // If cell is not dirty, move to next/previous cell and enter edit mode
+      if (onCellSelect && onCellEdit && onCellDoubleClick) {
         const currentColNum = colLetterToNumber(col);
         const newColNum = e.shiftKey
           ? Math.max(1, currentColNum - 1)
           : Math.min(colCount, currentColNum + 1);
         const newCol = colNumberToLetter(newColNum);
 
-        // Cancel editing without saving (cell was not modified)
-        onCancelEdit?.({ col, row });
+        // A changed edit is committed, an untouched one is left alone;
+        // either way Tab moves on and starts editing the next cell.
+        if (isModified) {
+          onCellEdit({ col, row }, editValue);
+        } else {
+          onCancelEdit?.({ col, row });
+        }
         setTimeout(() => onCellDoubleClick({ col: newCol, row }), 50);
       }
       return;

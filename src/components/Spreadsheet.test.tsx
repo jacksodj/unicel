@@ -309,6 +309,25 @@ describe('leaving a cell without committing', () => {
     expect(backend.commands()).not.toContain('set_cell');
   });
 
+  it('commits a changed edit and moves on when Tab leaves it', async () => {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    await userEvent.click(document.querySelector('[data-cell="A1"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    await userEvent.clear(editor);
+    await userEvent.type(editor, '42{Tab}');
+
+    await waitFor(() =>
+      expect(backend.calls).toContainEqual([
+        'set_cell',
+        { address: 'A1', value: '42', sheetIndex: 0, keepUnit: true },
+      ])
+    );
+    expect(await screen.findByRole('textbox', { name: 'Edit cell B1' })).toBeInTheDocument();
+  });
+
   it('commits a changed edit when an arrow key leaves it', async () => {
     await renderApp();
     await openFileWithShortcut('/work/book.usheet');

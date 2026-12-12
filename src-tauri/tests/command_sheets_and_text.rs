@@ -135,7 +135,9 @@ fn a_bare_number_typed_over_a_number_keeps_its_unit() {
     set_cell_impl(&state, None, "A3".into(), "3".into()).unwrap();
     let data = cell(&state, "A3");
     assert_eq!(number_and_unit(&data).0, 3.0);
-    assert_eq!(data.edit_text, format!("3 {}", data.storage_unit));
+    // The editor shows the unit as stored, so committing it unchanged
+    // gives the same unit back.
+    assert_eq!(data.edit_text, "3 kg*m/s^2");
     assert_eq!(
         get_units_in_use_impl(&state, None).unwrap(),
         ["%", "kg", "kg*m/s^2", "m", "m/s^2"]

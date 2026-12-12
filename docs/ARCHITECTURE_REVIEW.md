@@ -15,7 +15,7 @@ interface contracts, with what was changed as a result and what is left.
 | Unit parsing | Three parsers (formulas, typed cells, file loading) that disagreed | One parser with a strict and a lenient mode |
 | Command layer | 1,680 lines including unit parsing and conversion maths; string errors; `unwrap()` on every lock | Orchestration only; typed errors; no panics on locks; the rules are in `core` |
 | Excel export | One 1,835-line file rewriting formula text with string matching | `translate` / `plan` / `write`, with an invariant checked for every formula |
-| Tests | Example-based Rust tests only; no frontend tests | 905 Rust tests, including five property-based suites and LibreOffice recalculation of the export; 76 frontend tests |
+| Tests | Example-based Rust tests only; no frontend tests | 950 Rust tests, including five property-based suites and LibreOffice recalculation of the export; 80 frontend tests |
 | CI | Red on `main` (lint) | Green on Linux, macOS and Windows |
 
 ## Findings and what was done, by principle
@@ -173,14 +173,13 @@ Open items are listed with their reasons under "Open questions" in
   format and the frontend.
 - **Ranges are expanded cell by cell** (O9); fine at today's sizes, slow
   for very large ranges.
-- **Two compound-unit converters** with a deliberate difference in how they
-  treat rate periods (O8).
+- **Two conversion implementations** (display and formula arithmetic).
+  They are tested to agree (D42) but are still separate code (O8).
 - **Whether formulas follow the user's currency rates** (D37). Display
   does; formula arithmetic uses the library's fixed rates.
-- **The frontend still re-implements display rules** (O11): number and
-  currency formatting and the unit lists. Two components hold nearly all
-  UI state, and the grid's key handling listens on `document`.
-- **"Active sheet" is still how most commands choose a sheet** (O11).
+- **Frontend structure** (O11). Display rules now come from the backend
+  (D43), but two components still hold nearly all UI state, the command
+  types are written by hand in TypeScript, and there is no undo.
 - **CI** lints Rust without `--all-targets`; that needs a workflow change
   this work could not push (O10). The frontend's lint and tests do run in
   CI, through the build (D41).
