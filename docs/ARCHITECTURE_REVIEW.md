@@ -15,7 +15,7 @@ interface contracts, with what was changed as a result and what is left.
 | Unit parsing | Three parsers (formulas, typed cells, file loading) that disagreed | One parser with a strict and a lenient mode |
 | Command layer | 1,680 lines including unit parsing and conversion maths; string errors; `unwrap()` on every lock | Orchestration only; typed errors; no panics on locks; the rules are in `core` |
 | Excel export | One 1,835-line file rewriting formula text with string matching | `translate` / `plan` / `write`, with an invariant checked for every formula |
-| Tests | Example-based Rust tests only; no frontend tests | 996 Rust tests, including five property-based suites and recalculation of the export by LibreOffice and Gnumeric; 85 frontend tests |
+| Tests | Example-based Rust tests only; no frontend tests | 1,014 Rust tests, including five property-based suites and recalculation of the export by LibreOffice and Gnumeric; 180 frontend tests |
 | CI | Red on `main` (lint) | Green on Linux, macOS and Windows |
 
 ## Findings and what was done, by principle
@@ -171,13 +171,8 @@ Open items are listed with their reasons under "Open questions" in
   and 0 and dates are serial numbers. Both work, but a cell cannot show
   `TRUE` or a formatted date without `TEXT`. Either change touches the file
   format and the frontend.
-- **Two conversion implementations** (display and formula arithmetic).
-  They are tested to agree (D42) but are still separate code (O8).
 - **Whether formulas follow the user's currency rates** (D37). Display
   does; formula arithmetic uses the library's fixed rates.
-- **Frontend structure** (O11). Display rules now come from the backend
-  (D43), but two components still hold nearly all UI state, the command
-  types are written by hand in TypeScript. Undo and redo exist (D45).
 - **CI** lints Rust without `--all-targets`; that needs a workflow change
   this work could not push (O10). The frontend's lint and tests do run in
   CI, through the build (D41).

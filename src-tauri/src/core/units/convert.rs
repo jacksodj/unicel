@@ -55,11 +55,9 @@
 //!   value is scaled by the ratio of the two. Either way converting a to b
 //!   and b to c gives a to c up to rounding.
 //! - **Temperature**: a plain temperature converts with its offset
-//!   (`0 C` is `32 F`). Inside a compound unit of the same shape a
-//!   temperature term converts by the library's mapping of one degree
-//!   (offset included), which is what display and formulas always did;
-//!   where the shapes differ a temperature has no single factor and the
-//!   conversion is [`ConversionError::NoConversion`].
+//!   (`0 C` is `32 F`). Inside a compound unit a temperature is a
+//!   difference of degrees and converts by the size of the degree only
+//!   (`1 C/s` is `1.8 F/s`).
 //! - **Currency signs**: `$`, `€` and `£` are read as `USD`, `EUR`, `GBP`.
 //!   A code the rate source has a rate for (`JPY`) is a currency even when
 //!   the library does not define it.
@@ -238,12 +236,17 @@ impl<'a> Converter<'a> {
             .ok_or_else(|| self.missing(from, to))
     }
 
-    /// How many `to` one `from` is (single symbols), offset included.
+    /// How many `to` one `from` is (single symbols) as a pure scale: for
+    /// a temperature, the size of one degree, without the offset.
     fn factor(&self, from: &str, to: &str) -> Result<f64, ConversionError> {
         if from == to {
             return Ok(1.0);
         }
-        self.plain(1.0, from, to)
+        let one = self.plain(1.0, from, to)?;
+        let zero = self.plain(0.0, from, to)?;
+        // Without an offset the factor is used as it is, so exact factors
+        // stay exact.
+        Ok(if zero == 0.0 { one } else { one - zero })
     }
 
     /// Whether the two term lists pair up one to one: each pair in the same
@@ -259,8 +262,8 @@ impl<'a> Converter<'a> {
     }
 
     /// How many standard units (`m`, `kg`, `s`, `USD`, `B`, ...) one of the
-    /// unit is, symbol by symbol. A symbol with an offset to its standard
-    /// unit (a temperature) has no such factor.
+    /// unit is, symbol by symbol. A temperature counts by the size of its
+    /// degree.
     fn standard_factor(&self, terms: &[UnitTerm]) -> Result<f64, ConversionError> {
         let mut numerator: BTreeMap<&str, i32> = BTreeMap::new();
         let mut denominator: BTreeMap<&str, i32> = BTreeMap::new();
@@ -282,17 +285,6 @@ impl<'a> Converter<'a> {
                     .and_then(|unit| unit.dimension().as_simple())
                     .ok_or_else(|| ConversionError::UnknownUnit(symbol.to_string()))?;
                 let standard = super::algebra::standard_symbol(base);
-                let zero = if symbol == standard {
-                    0.0
-                } else {
-                    self.plain(0.0, symbol, &standard)?
-                };
-                if zero != 0.0 {
-                    return Err(ConversionError::NoConversion {
-                        from: symbol.to_string(),
-                        to: standard,
-                    });
-                }
                 factor *= self.factor(symbol, &standard)?.powi(sign * power);
             }
         }

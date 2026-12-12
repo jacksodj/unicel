@@ -667,6 +667,55 @@ else would need to change, since commands only see `edit_workbook`.
   still re-reads its 1,000 cells; that part is not changed).
 - No results, units, warnings or orderings change.
 
+### D47. The frontend is composed of hooks; command types are checked against Rust
+
+**Decided** (closes most of O11). No behaviour change; the existing
+frontend tests pass unedited.
+- `Spreadsheet.tsx` (1,042 lines to 215) and `Grid.tsx` (830 to 333) now
+  compose hooks under `src/hooks/` and small components, each owning one
+  responsibility (file operations, the workbook view, sheets, selection
+  and editing, the name box, history, preferences, structure edits,
+  shortcuts; grid sizing, selection, keyboard and the cell editor). Hooks
+  use each other only through what they return.
+- Command DTO types live in `src/api/dtos.ts`. A fixture
+  (`src/api/dto-contract.json`) lists every DTO's fields and every enum's
+  strings; `tests/dto_contract.rs` checks the Rust side against it and a
+  Vitest test checks the TypeScript side, so a field added on one side
+  only fails a test that says which side to update.
+- Two UI checks that only repeated backend rules are gone ("cannot delete
+  the last sheet", "enter both name and address"); the backend's typed
+  error is shown instead, under the field it concerns.
+
+### D48. One unit conversion service
+
+**Decided** (closes O8). `core::units::Converter` is the only code that
+converts a value between units. Display, formula arithmetic, `CONVERT`,
+unit cancellation, the MCP tools and the Excel export all call it; the
+separate display converter, its table of period lengths and the two
+compound-unit fallbacks are deleted.
+- Currency rates are an explicit parameter (`RateSource`). Display passes
+  the workbook's rates and formulas the library's fixed ones, as before.
+  Making formulas follow the workbook's rates is now a one-line choice in
+  `formula_converter` (plus passing the preferences to recalculation);
+  that question stays open for the owner (D37).
+- Checked before the old code was removed: about 2,450 unit pairs gave
+  bit-identical results on display, `CONVERT` and MCP; formula alignment
+  of some compound units moved by at most 5 units in the last place.
+
+*Behaviour changes, for review* (each is a conversion that used to fail on
+one path and work on another):
+- `$`, `€` and `£` are the same currency as `USD`, `EUR`, `GBP` in
+  formulas: `$15 + USD 100` is `115 $`, where it used to warn and drop
+  the unit.
+- `CONVERT` handles every compound unit that `+` could already align
+  (`kg*m/s^2` to `lb*ft/s^2`).
+- A unit written in a different order or shape converts on display and in
+  the MCP tools too.
+- **A temperature inside a compound unit converts by the size of the
+  degree only**: `1 C/s` is `1.8 F/s`. It used to apply the 32-degree
+  offset (33.8 F/s), on display and in formulas alike. A plain
+  temperature still converts with its offset (`0 C` is `32 F`).
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -765,11 +814,7 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
 
 ### O8. Loose ends in the unit layer
 
-**Partly resolved** (D29). Still open:
-- Display conversion and formula arithmetic are still two
-  implementations. They are now tested to agree (D42); folding them into
-  one would remove the duplicated table of rate periods in
-  `core::conversion`.
+**Resolved** (D29, D48).
 
 ### O9. Found by the property checks
 
@@ -802,18 +847,9 @@ large ranges are read sparsely (D46).
 
 ### O11. From the second architecture review, not yet done
 
-**Mostly resolved** (D36 to D38, D43, D45). Still open:
-- Whether formulas should use the user's currency rates (D37).
-- `Spreadsheet.tsx` and `Grid.tsx` still hold nearly all UI state;
-  splitting them into hooks or a store is a refactor without a behaviour
-  change.
-- TypeScript types for the command DTOs are written by hand; generating
-  them from Rust would catch drift at build time.
-- A few UI-side checks repeat what the backend also enforces (cannot
-  delete the last sheet, both fields required in the named-ranges
-  dialog); they only save a round trip.
+**Mostly resolved** (D36 to D38, D43, D45, D47, D48). Still open:
+- Whether formulas should use the user's currency rates (D37, D48).
 - A cycle through names on different sheets is not detected up front;
   recalculation stops at its pass limit.
 - `Sheet!A1` references are not in the grammar; names are the only way to
   read another sheet.
-

@@ -17,7 +17,7 @@ src-tauri/                  Rust crate `unicel` (lib `unicel_lib` + the app bina
   src/core/formula/         Grammar (formula.pest), parser, AST, evaluator, unit-aware arithmetic, EvalContext
   src/core/formula/functions/     Formula functions, one file per category, and the FunctionRegistry
   src/core/cell/, cell_input.rs   Cell values and parsing user input into value + unit
-  src/core/conversion/      Display conversion (storage unit vs display unit)
+  src/core/conversion/      Which unit a cell is displayed in (the conversion itself is core/units/convert.rs)
   src/core/table/, workbook/      Sheets (storage, dependency graph, recalculation) and workbook model
   src/core/settings.rs      Workbook settings (unit preferences)
   src/formats/              json.rs (.usheet load/save), excel/ (one-way export: translate, plan, write)
@@ -57,7 +57,7 @@ cargo run --example unit_conversion_tutorial   # regenerate a sample workbook (r
 
 Cargo commands work from the root (workspace) or with `--manifest-path=./src-tauri/Cargo.toml`, as CI does.
 
-The frontend has no tests yet (`npm run test` runs vitest over nothing), and there is no ESLint config yet, so `npm run lint` is not a working check.
+The frontend has ESLint and a Vitest suite: `npm run check` runs both, and `npm run build` runs them first. Command DTO types (`src/api/dtos.ts`) are checked against the Rust structs through `src/api/dto-contract.json` (`cargo test --test dto_contract`; rerun with `UPDATE_DTO_CONTRACT=1` after changing a DTO).
 
 The standalone MCP server binary is deliberately not declared in `src-tauri/Cargo.toml`, so Tauri does not bundle it. To build it, add the commented `[[bin]]` block there locally (see `docs/MCP_SERVER.md`).
 

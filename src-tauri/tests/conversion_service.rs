@@ -241,11 +241,20 @@ fn identity_and_temperature_offsets() {
     assert_eq!(converter.convert(0.0, "C", "F"), Ok(32.0));
     assert_eq!(converter.convert(100.0, "C", "F"), Ok(212.0));
     assert_eq!(converter.convert(0.0, "C", "K"), Ok(273.15));
-    // A temperature has no factor when the compound shapes differ.
-    assert!(matches!(
-        converter.convert(1.0, "C*s", "s*F"),
-        Err(ConversionError::NoConversion { .. })
-    ));
+    // Inside a compound unit a temperature is a difference of degrees:
+    // it converts by the size of the degree, without the offset, whatever
+    // order the unit is written in.
+    let near = |got: Result<f64, ConversionError>, want: f64| {
+        assert!(
+            got.as_ref().is_ok_and(|g| (g - want).abs() < 1e-12),
+            "{got:?} vs {want}"
+        )
+    };
+    near(converter.convert(1.0, "C/s", "F/s"), 1.8);
+    near(converter.convert(1.8, "F/s", "C/s"), 1.0);
+    near(converter.convert(1.0, "C*s", "s*F"), 1.8);
+    near(converter.convert(0.0, "C/s", "F/s"), 0.0);
+    near(converter.convert(5.0, "K/m", "C/m"), 5.0);
     // Offsets never become cancellation ratios.
     assert_eq!(converter.ratio("C", "F"), None);
 }
