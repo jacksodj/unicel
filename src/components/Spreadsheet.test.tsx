@@ -18,6 +18,8 @@ class FakeBackend {
   names = new Map<string, string>(); // name -> cell address (sheet 0)
   loadWarnings: LoadWarning[] = [];
   displayMode = 'AsEntered';
+  sheetNames = ['Sheet1'];
+  activeSheet = 0;
   setCellError: unknown = null;
   calls: Array<[string, Record<string, unknown> | undefined]> = [];
 
@@ -32,10 +34,13 @@ class FakeBackend {
       case 'get_workbook_info':
         return {
           name: this.name,
-          sheet_names: ['Sheet1'],
-          active_sheet_index: 0,
+          sheet_names: this.sheetNames,
+          active_sheet_index: this.activeSheet,
           is_dirty: this.dirty,
         };
+      case 'set_active_sheet':
+        this.activeSheet = Number(args?.index);
+        return null;
       case 'get_sheet_cells':
         return [...this.cells.entries()];
       case 'set_cell': {
@@ -46,6 +51,8 @@ class FakeBackend {
           display_unit: null,
           formula: null,
           warning: null,
+          display_text: String(args?.value),
+          edit_text: String(args?.value),
         };
         this.cells.set(String(args?.address), data);
         this.dirty = true;
@@ -55,7 +62,7 @@ class FakeBackend {
         this.currentFile = String(args?.path);
         this.name = 'Loaded';
         this.dirty = false;
-        this.cells = new Map([
+        this.cells = new Map<string, CellData>([
           [
             'A1',
             {
@@ -64,6 +71,20 @@ class FakeBackend {
               display_unit: null,
               formula: null,
               warning: null,
+              display_text: '5 m',
+              edit_text: '5 m',
+            },
+          ],
+          [
+            'A2',
+            {
+              value: { type: 'Number', value: 0.07 },
+              storage_unit: '%',
+              display_unit: null,
+              formula: null,
+              warning: null,
+              display_text: '7.00%',
+              edit_text: '7%',
             },
           ],
         ]);
@@ -193,7 +214,10 @@ describe('unsaved-changes indicator', () => {
     await userEvent.type(editor, 'hello{Enter}');
 
     await waitFor(() => expect(title()).toHaveTextContent(/^Unicel - Untitled \*$/));
-    expect(backend.calls).toContainEqual(['set_cell', { address: 'C3', value: 'hello' }]);
+    expect(backend.calls).toContainEqual([
+      'set_cell',
+      { address: 'C3', value: 'hello', sheetIndex: 0, keepUnit: true },
+    ]);
 
     // Save to the current file: the backend clears its flag and the title follows
     backend.currentFile = '/work/book.usheet';
@@ -252,24 +276,55 @@ describe('leaving a cell without committing', () => {
     expect(backend.cells.get('A1')?.value).toEqual({ type: 'Number', value: 5 });
   });
 
-  it('never blanks the cell when an arrow key leaves an untouched edit', async () => {
+  it('writes nothing when an arrow key leaves an untouched edit', async () => {
     await renderApp();
     await openFileWithShortcut('/work/book.usheet');
     await screen.findByText('Workbook loaded successfully');
 
     await userEvent.click(document.querySelector('[data-cell="A1"]')!);
     const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    expect(editor).toHaveValue('5 m');
     await userEvent.type(editor, '{ArrowDown}');
 
     await waitFor(() =>
       expect(screen.queryByRole('textbox', { name: 'Edit cell A1' })).not.toBeInTheDocument()
     );
-    // Whether or not the grid re-commits the unchanged text, it must not
-    // send an empty value, which would erase the cell.
-    const blanked = backend.calls.filter(
-      ([command, args]) => command === 'set_cell' && args?.value === ''
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(backend.commands()).not.toContain('set_cell');
+  });
+
+  it('moves to the next cell and writes nothing when Tab leaves an untouched edit', async () => {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    await userEvent.click(document.querySelector('[data-cell="A1"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    await userEvent.type(editor, '{Tab}');
+
+    expect(await screen.findByRole('textbox', { name: 'Edit cell B1' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Edit cell A1' })).not.toBeInTheDocument();
+    expect(backend.commands()).not.toContain('set_cell');
+  });
+
+  it('commits a changed edit when an arrow key leaves it', async () => {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    await userEvent.click(document.querySelector('[data-cell="A1"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    await userEvent.clear(editor);
+    await userEvent.type(editor, '42{ArrowDown}');
+
+    await waitFor(() =>
+      expect(backend.calls).toContainEqual([
+        'set_cell',
+        { address: 'A1', value: '42', sheetIndex: 0, keepUnit: true },
+      ])
     );
-    expect(blanked).toEqual([]);
   });
 
   it('still clears the cell when its text is deleted and Enter is pressed', async () => {
@@ -283,7 +338,10 @@ describe('leaving a cell without committing', () => {
     await userEvent.type(editor, '{Enter}');
 
     await waitFor(() =>
-      expect(backend.calls).toContainEqual(['set_cell', { address: 'A1', value: '' }])
+      expect(backend.calls).toContainEqual([
+        'set_cell',
+        { address: 'A1', value: '', sheetIndex: 0, keepUnit: true },
+      ])
     );
   });
 });
@@ -310,5 +368,95 @@ describe('renaming a named range from the formula bar', () => {
     expect(backend.commands()).not.toContain('create_named_range');
     expect(backend.names.get('new_name')).toBe('B2');
     await waitFor(() => expect(title()).toHaveTextContent(/\*$/));
+  });
+});
+
+describe('text from the backend', () => {
+  it('shows the display text and pre-fills the editor with the edit text', async () => {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+
+    expect(document.querySelector('[data-cell="A2"]')).toHaveTextContent('7.00%');
+    await userEvent.click(document.querySelector('[data-cell="A2"]')!);
+    expect(await screen.findByRole('textbox', { name: 'Edit cell A2' })).toHaveValue('7%');
+    expect(screen.getByPlaceholderText('Select a cell to edit...')).toHaveValue('7%');
+  });
+});
+
+describe('the formula bar', () => {
+  async function selectA1WithoutEditing() {
+    await renderApp();
+    await openFileWithShortcut('/work/book.usheet');
+    await screen.findByText('Workbook loaded successfully');
+    await userEvent.click(document.querySelector('[data-cell="A1"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell A1' });
+    await userEvent.type(editor, '{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Edit cell A1' })).not.toBeInTheDocument()
+    );
+    return screen.getByPlaceholderText('Select a cell to edit...');
+  }
+
+  it('keeps what is typed in it instead of starting a cell edit', async () => {
+    const formulaBar = await selectA1WithoutEditing();
+    await userEvent.clear(formulaBar);
+    await userEvent.type(formulaBar, '42');
+
+    expect(formulaBar).toHaveValue('42');
+    expect(screen.queryByRole('textbox', { name: /^Edit cell/ })).not.toBeInTheDocument();
+    // Backspace edits the formula bar; it does not clear the selected cell.
+    await userEvent.type(formulaBar, '{Backspace}');
+    expect(formulaBar).toHaveValue('4');
+    expect(backend.commands()).not.toContain('set_cell');
+  });
+
+  it('commits as typed for a cell that was selected without editing it', async () => {
+    const formulaBar = await selectA1WithoutEditing();
+    await userEvent.clear(formulaBar);
+    await userEvent.type(formulaBar, '42{Enter}');
+
+    await waitFor(() =>
+      expect(backend.calls).toContainEqual([
+        'set_cell',
+        { address: 'A1', value: '42', sheetIndex: 0, keepUnit: false },
+      ])
+    );
+  });
+});
+
+describe('sheets', () => {
+  it('passes the sheet it shows to the commands that act on cells', async () => {
+    backend.sheetNames = ['Sheet1', 'Sheet2'];
+    await renderApp();
+    expect(backend.calls).toContainEqual(['get_sheet_cells', { sheetIndex: 0 }]);
+
+    await userEvent.click(screen.getByRole('button', { name: /^Sheet2/ }));
+    await waitFor(() =>
+      expect(backend.calls).toContainEqual(['get_sheet_cells', { sheetIndex: 1 }])
+    );
+    expect(backend.calls).toContainEqual(['set_active_sheet', { index: 1 }]);
+
+    await userEvent.click(document.querySelector('[data-cell="B2"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell B2' });
+    await userEvent.type(editor, 'x{Enter}');
+    await waitFor(() =>
+      expect(backend.calls).toContainEqual([
+        'set_cell',
+        { address: 'B2', value: 'x', sheetIndex: 1, keepUnit: true },
+      ])
+    );
+  });
+});
+
+describe('undo and redo', () => {
+  it('are shown disabled, since they are not available yet', async () => {
+    await renderApp();
+    for (const name of [/undo/i, /redo/i]) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAttribute('title', expect.stringMatching(/not available yet/));
+    }
   });
 });

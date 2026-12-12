@@ -235,15 +235,20 @@ export default function Ribbon({
 
         {/* Quick actions */}
         <div className="flex items-center gap-2">
+          {/* Undo and Redo are not implemented yet: shown disabled, not offered. */}
           <button
-            className="px-3 py-1 bg-white border border-gray-300 hover:bg-gray-50 rounded text-sm"
-            title="Undo (Ctrl+Z)"
+            className="px-3 py-1 bg-white border border-gray-300 rounded text-sm opacity-50 cursor-not-allowed"
+            title="Undo is not available yet"
+            disabled
+            aria-disabled="true"
           >
             ↶ Undo
           </button>
           <button
-            className="px-3 py-1 bg-white border border-gray-300 hover:bg-gray-50 rounded text-sm"
-            title="Redo (Ctrl+Y)"
+            className="px-3 py-1 bg-white border border-gray-300 rounded text-sm opacity-50 cursor-not-allowed"
+            title="Redo is not available yet"
+            disabled
+            aria-disabled="true"
           >
             ↷ Redo
           </button>

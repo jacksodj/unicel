@@ -84,7 +84,7 @@ fn test_area_conversion_ft2_to_m2() {
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
     // Get the cell data
-    let cells = workbook::get_sheet_cells_impl(&state).unwrap();
+    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     // Extract the value
@@ -137,7 +137,7 @@ fn test_reciprocal_area_conversion_1_per_ft2() {
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
     // Get the cell data
-    let cells = workbook::get_sheet_cells_impl(&state).unwrap();
+    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     // Extract the value
@@ -178,7 +178,7 @@ fn test_volume_conversion_ft3_to_m3() {
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state).unwrap();
+    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {
@@ -223,7 +223,7 @@ fn test_price_per_area_conversion() {
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state).unwrap();
+    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {
@@ -280,7 +280,7 @@ fn test_mixed_compound_unit_mi_per_hr2() {
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state).unwrap();
+    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {
@@ -329,7 +329,7 @@ fn test_area_with_numerator_exponent_ft2_per_s() {
 
     workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state).unwrap();
+    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {

@@ -8,6 +8,8 @@ function wire(overrides: Partial<CellData>): CellData {
     display_unit: null,
     formula: null,
     warning: null,
+    display_text: '',
+    edit_text: '',
     ...overrides,
   };
 }
@@ -37,6 +39,8 @@ describe('toCell', () => {
         display_unit: 'ft',
         formula: '=A1*2',
         warning: 'Incompatible units: m + s',
+        display_text: '328.084 ft',
+        edit_text: '=A1*2',
       })
     );
     expect(cell).toEqual({
@@ -45,6 +49,8 @@ describe('toCell', () => {
       displayUnit: 'ft',
       formula: '=A1*2',
       warning: 'Incompatible units: m + s',
+      displayText: '328.084 ft',
+      editText: '=A1*2',
     });
   });
 
@@ -57,13 +63,15 @@ describe('toCell', () => {
 
   it('accepts the exact JSON the backend sends', () => {
     const json =
-      '{"value":{"type":"Number","value":0.15},"storage_unit":"%","display_unit":null,"formula":null,"warning":null}';
+      '{"value":{"type":"Number","value":0.15},"storage_unit":"%","display_unit":null,"formula":null,"warning":null,"display_text":"15.00%","edit_text":"15%"}';
     expect(toCell(JSON.parse(json) as CellData)).toEqual({
       value: { type: 'number', value: 0.15 },
       storageUnit: '%',
       displayUnit: undefined,
       formula: undefined,
       warning: undefined,
+      displayText: '15.00%',
+      editText: '15%',
     });
   });
 });

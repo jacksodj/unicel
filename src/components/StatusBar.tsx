@@ -11,6 +11,8 @@ interface StatusBarProps {
   selectedCell?: CellAddress | null;
   cellUnit?: string;
   onSelectCell?: (cell: CellAddress) => void;
+  /** The sheet shown; units are listed and found on it. */
+  sheetIndex?: number;
 }
 
 export default function StatusBar({
@@ -20,6 +22,7 @@ export default function StatusBar({
   selectedCell,
   cellUnit,
   onSelectCell,
+  sheetIndex = 0,
 }: StatusBarProps) {
   const [baseUnits, setBaseUnits] = useState<string[]>([]);
 
@@ -35,7 +38,7 @@ export default function StatusBar({
   useEffect(() => {
     const loadBaseUnits = async () => {
       try {
-        const units = await tauriApi.getBaseUnitsInUse();
+        const units = await tauriApi.getBaseUnitsInUse(sheetIndex);
         setBaseUnits(units);
       } catch (error) {
         console.warn('Failed to load base units:', errorMessage(error));
@@ -47,12 +50,12 @@ export default function StatusBar({
     } else {
       setBaseUnits([]);
     }
-  }, [cellCount]);
+  }, [cellCount, sheetIndex]);
 
   // Handle unit click - find cells with that unit and navigate to first one
   const handleUnitClick = async (unit: string) => {
     try {
-      const cells = await tauriApi.getCellsWithBaseUnit(unit);
+      const cells = await tauriApi.getCellsWithBaseUnit(unit, sheetIndex);
       const firstCell = cells[0];
       if (firstCell && onSelectCell) {
         const cellAddress = parseCellAddress(firstCell);

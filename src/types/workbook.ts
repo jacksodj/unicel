@@ -17,6 +17,10 @@ export interface Cell {
   formula?: string;
   /** A soft unit warning (the value still calculated). */
   warning?: string;
+  /** What the grid shows for the cell, computed by the backend (`core::display`). */
+  displayText: string;
+  /** What an editor starts with, computed by the backend (`core::display`). */
+  editText: string;
 }
 
 export interface CellAddress {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import Grid from './Grid';
 import type { Cell, CellAddress } from '../types/workbook';
 
@@ -24,8 +24,24 @@ beforeEach(() => {
 
 function sampleCells(): Map<string, Cell> {
   return new Map<string, Cell>([
-    ['A1', { value: { type: 'number', value: 100 }, storageUnit: 'm' }],
-    ['B1', { value: { type: 'text', text: 'Label' }, storageUnit: '' }],
+    [
+      'A1',
+      {
+        value: { type: 'number', value: 100 },
+        storageUnit: 'm',
+        displayText: '100 m',
+        editText: '100 m',
+      },
+    ],
+    [
+      'B1',
+      {
+        value: { type: 'text', text: 'Label' },
+        storageUnit: '',
+        displayText: 'Label',
+        editText: 'Label',
+      },
+    ],
     [
       'A2',
       {
@@ -33,25 +49,55 @@ function sampleCells(): Map<string, Cell> {
         storageUnit: 'm',
         formula: '=A1+5s',
         warning: 'Incompatible units: m + s',
+        displayText: '15 m',
+        editText: '=A1+5s',
       },
     ],
-    ['B2', { value: { type: 'error', message: 'Division by zero' }, storageUnit: '' }],
+    [
+      'B2',
+      {
+        value: { type: 'error', message: 'Division by zero' },
+        storageUnit: '',
+        displayText: '#ERROR: Division by zero',
+        editText: '',
+      },
+    ],
+    [
+      'C1',
+      {
+        value: { type: 'number', value: 1234.5 },
+        storageUnit: 'JPY',
+        displayText: '1,234.50 JPY',
+        editText: '1234.5 JPY',
+      },
+    ],
   ]);
 }
 
 /** A grid whose selection is owned by the test, as Spreadsheet owns it in the app. */
-function Harness({ initial = null }: { initial?: CellAddress | null }) {
+function Harness({
+  initial = null,
+  onCellDoubleClick = () => {},
+  children,
+}: {
+  initial?: CellAddress | null;
+  onCellDoubleClick?: (address: CellAddress) => void;
+  children?: ReactNode;
+}) {
   const [selected, setSelected] = useState<CellAddress | null>(initial);
   return (
-    <Grid
-      cells={sampleCells()}
-      rowCount={5}
-      colCount={3}
-      selectedCell={selected}
-      onCellSelect={setSelected}
-      onCellDoubleClick={() => {}}
-      onEditValueChange={() => {}}
-    />
+    <>
+      {children}
+      <Grid
+        cells={sampleCells()}
+        rowCount={5}
+        colCount={3}
+        selectedCell={selected}
+        onCellSelect={setSelected}
+        onCellDoubleClick={onCellDoubleClick}
+        onEditValueChange={() => {}}
+      />
+    </>
   );
 }
 
@@ -95,6 +141,8 @@ describe('Grid accessibility structure', () => {
     render(<Harness />);
     expect(cell('A1')).toHaveTextContent('100 m');
     expect(cell('B2')).toHaveTextContent('#ERROR: Division by zero');
+    // The text is the backend's, as sent (money in any currency it knows).
+    expect(cell('C1')).toHaveTextContent('1,234.50 JPY');
     expect(screen.getByRole('gridcell', { name: '15 m' })).toBe(cell('A2'));
     await act(async () => {});
   });
@@ -196,5 +244,85 @@ describe('Grid keyboard navigation', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('keys typed outside the grid', () => {
+  it('does not start a cell edit when typing in another text field', async () => {
+    const onCellDoubleClick = vi.fn();
+    render(
+      <Harness initial={{ col: 'A', row: 1 }} onCellDoubleClick={onCellDoubleClick}>
+        <input aria-label="Formula bar" />
+      </Harness>
+    );
+    const formulaBar = screen.getByRole('textbox', { name: 'Formula bar' });
+    const notPrevented = fireEvent.keyDown(formulaBar, { key: '7' });
+    fireEvent.keyDown(formulaBar, { key: 'Enter' });
+    fireEvent.keyDown(formulaBar, { key: 'ArrowDown' });
+
+    expect(onCellDoubleClick).not.toHaveBeenCalled();
+    expect(notPrevented).toBe(true); // the field keeps its keystroke
+    expect(cell('A1')).toHaveAttribute('aria-selected', 'true');
+    await act(async () => {});
+  });
+
+  it('ignores Enter and arrows pressed in an open dialog', async () => {
+    const onCellDoubleClick = vi.fn();
+    render(
+      <Harness initial={{ col: 'B', row: 2 }} onCellDoubleClick={onCellDoubleClick}>
+        <div role="dialog" aria-label="Some dialog">
+          <button>OK</button>
+        </div>
+      </Harness>
+    );
+    const ok = screen.getByRole('button', { name: 'OK' });
+    fireEvent.keyDown(ok, { key: 'Enter' });
+    fireEvent.keyDown(ok, { key: 'ArrowUp' });
+
+    expect(onCellDoubleClick).not.toHaveBeenCalled();
+    expect(cell('B2')).toHaveAttribute('aria-selected', 'true');
+    await act(async () => {});
+  });
+
+  it('ignores keys while a modal dialog is open, wherever focus is', async () => {
+    const onCellDoubleClick = vi.fn();
+    render(
+      <Harness initial={{ col: 'A', row: 1 }} onCellDoubleClick={onCellDoubleClick}>
+        <div role="dialog" aria-modal="true" aria-label="Modal" />
+      </Harness>
+    );
+    fireEvent.keyDown(document, { key: 'Enter' });
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(onCellDoubleClick).not.toHaveBeenCalled();
+    expect(cell('A1')).toHaveAttribute('aria-selected', 'true');
+    await act(async () => {});
+  });
+
+  it('still navigates and starts editing when the grid has focus', async () => {
+    const onCellDoubleClick = vi.fn();
+    render(
+      <Harness initial={{ col: 'A', row: 1 }} onCellDoubleClick={onCellDoubleClick}>
+        <input aria-label="Formula bar" />
+      </Harness>
+    );
+    act(() => cell('A1').focus());
+    fireEvent.keyDown(cell('A1'), { key: 'ArrowRight' });
+    expect(cell('B1')).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(cell('B1'));
+
+    fireEvent.keyDown(cell('B1'), { key: 'Enter' });
+    expect(onCellDoubleClick).toHaveBeenLastCalledWith({ col: 'B', row: 1 });
+    fireEvent.keyDown(cell('B1'), { key: 'x' });
+    expect(onCellDoubleClick).toHaveBeenCalledTimes(2);
+    await act(async () => {});
+  });
+});
+
+describe('Grid sheet sizes', () => {
+  it('reads the column widths and row heights of the sheet it shows', async () => {
+    render(<Grid cells={sampleCells()} rowCount={2} colCount={2} activeSheetIndex={3} />);
+    await act(async () => {});
+    expect(invoke).toHaveBeenCalledWith('get_all_column_widths', { sheetIndex: 3 });
+    expect(invoke).toHaveBeenCalledWith('get_all_row_heights', { sheetIndex: 3 });
   });
 });

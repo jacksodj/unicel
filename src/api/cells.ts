@@ -19,6 +19,10 @@ export interface CellData {
   display_unit: string | null;
   formula: string | null;
   warning: string | null;
+  /** What the grid shows (value, in the unit shown, with that unit). */
+  display_text: string;
+  /** What an editor starts with (the formula, or the value with its storage unit). */
+  edit_text: string;
 }
 
 function toCellValue(data: CellValueData): CellValue {
@@ -42,5 +46,7 @@ export function toCell(data: CellData): Cell {
     displayUnit: data.display_unit ?? undefined,
     formula: data.formula ?? undefined,
     warning: data.warning ?? undefined,
+    displayText: data.display_text,
+    editText: data.edit_text,
   };
 }

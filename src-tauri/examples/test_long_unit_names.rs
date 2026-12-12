@@ -22,10 +22,10 @@ fn main() {
     println!("  A3: 2 hours");
     println!("  A4: 100 pounds\n");
 
-    set_cell_impl(&state, "A1".to_string(), "60 miles".to_string()).unwrap();
-    set_cell_impl(&state, "A2".to_string(), "100 feet".to_string()).unwrap();
-    set_cell_impl(&state, "A3".to_string(), "2 hours".to_string()).unwrap();
-    set_cell_impl(&state, "A4".to_string(), "100 pounds".to_string()).unwrap();
+    set_cell_impl(&state, None, "A1".to_string(), "60 miles".to_string()).unwrap();
+    set_cell_impl(&state, None, "A2".to_string(), "100 feet".to_string()).unwrap();
+    set_cell_impl(&state, None, "A3".to_string(), "2 hours".to_string()).unwrap();
+    set_cell_impl(&state, None, "A4".to_string(), "100 pounds".to_string()).unwrap();
 
     // Display in AsEntered mode (no conversion)
     println!("Display Mode: AsEntered (no conversion)");
@@ -53,7 +53,7 @@ fn main() {
 }
 
 fn print_cells(state: &AppState) {
-    let cells = get_sheet_cells_impl(state).unwrap();
+    let cells = get_sheet_cells_impl(state, None).unwrap();
     for (addr, cell_data) in cells {
         let value_str = match &cell_data.value {
             unicel_lib::commands::workbook::CellValueData::Number { value } => {

@@ -207,6 +207,57 @@ pub fn parse_cell_entry(input: &str, library: &UnitLibrary) -> CellEntry {
     }
 }
 
+/// The unit a bare number typed over `previous` keeps: the storage unit of a
+/// number that has one and is not a formula. `None` for a formula, text,
+/// an error, an empty cell or a plain number.
+pub fn inherited_unit(previous: &Cell) -> Option<&Unit> {
+    let unit = previous.storage_unit();
+    (previous.is_number() && !previous.is_formula() && !unit.is_dimensionless()).then_some(unit)
+}
+
+/// [`parse_cell_entry`] for text typed over a cell whose unit is
+/// `previous_unit` (see [`inherited_unit`]): a bare number keeps that unit,
+/// so `42` typed over `10 m` is `42 m`, and `20` typed over `15%` is `20%`.
+///
+/// A bare number is a number alone, without a unit, sign of currency or
+/// percent: `42`, `-3.5`, `.5`, `5.`, `1e3`. Anything else (a number with
+/// its own unit, which replaces the old one, `12%`, `$5`, a formula, text,
+/// `1,000`) is read by [`parse_cell_entry`] as if nothing had been there.
+pub fn parse_cell_entry_inheriting(
+    input: &str,
+    previous_unit: Option<&Unit>,
+    library: &UnitLibrary,
+) -> CellEntry {
+    if let (Some(unit), Some(value)) = (previous_unit, bare_number(input)) {
+        if !unit.is_dimensionless() {
+            let value = if unit.canonical() == "%" {
+                value / 100.0
+            } else {
+                value
+            };
+            return CellEntry::Number {
+                value,
+                unit: unit.clone(),
+            };
+        }
+    }
+    parse_cell_entry(input, library)
+}
+
+/// A finite number written alone (`42`, `-3.5`, `.5`, `1e3`), ignoring
+/// surrounding whitespace; `None` for anything else, including `inf`.
+fn bare_number(input: &str) -> Option<f64> {
+    let text = input.trim();
+    let starts_like_a_number = text
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || matches!(c, '.' | '+' | '-'));
+    if !starts_like_a_number || text.contains(char::is_whitespace) {
+        return None;
+    }
+    text.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
 /// `15%` or `15 %` as the fraction 0.15.
 fn parse_percentage(input: &str) -> Option<f64> {
     let number = input.strip_suffix('%')?.trim();
@@ -479,6 +530,144 @@ mod tests {
         // A number written against its unit is text, as are thousands separators.
         assert_eq!(entry("100m"), CellEntry::Text("100m".to_string()));
         assert_eq!(entry("1,000"), CellEntry::Text("1,000".to_string()));
+    }
+
+    // ---- parse_cell_entry_inheriting ----
+
+    fn inheriting(text: &str, previous: &str) -> CellEntry {
+        let library = UnitLibrary::new();
+        let cell = if previous.starts_with('=') {
+            let mut cell = Cell::with_formula(previous);
+            cell.set_value(crate::core::cell::CellValue::Number(3.0));
+            cell.set_storage_unit(Unit::simple("m", BaseDimension::Length));
+            cell
+        } else {
+            parse_cell_entry(previous, &library).into_cell()
+        };
+        parse_cell_entry_inheriting(text, inherited_unit(&cell), &library)
+    }
+
+    #[test]
+    fn inheriting_keeps_the_unit_for_a_bare_number() {
+        let m = Unit::simple("m", BaseDimension::Length);
+        assert_eq!(
+            inheriting("42", "10 m"),
+            CellEntry::Number {
+                value: 42.0,
+                unit: m.clone()
+            }
+        );
+        assert_eq!(
+            inheriting("  7  ", "10 m"),
+            CellEntry::Number {
+                value: 7.0,
+                unit: m.clone()
+            }
+        );
+        assert_eq!(
+            inheriting("5.", "10 m"),
+            CellEntry::Number {
+                value: 5.0,
+                unit: m.clone()
+            }
+        );
+        let (value, unit) = match inheriting("-3.5", "USD 1") {
+            CellEntry::Number { value, unit } => (value, unit),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((value, unit.canonical()), (-3.5, "USD"));
+        // Fixed: the frontend's pattern did not count these as numbers.
+        assert_eq!(
+            inheriting(".5", "10 m"),
+            CellEntry::Number {
+                value: 0.5,
+                unit: m.clone()
+            }
+        );
+        assert_eq!(
+            inheriting("1e3", "10 m"),
+            CellEntry::Number {
+                value: 1000.0,
+                unit: m
+            }
+        );
+    }
+
+    #[test]
+    fn inheriting_keeps_a_compound_unit_as_stored() {
+        match inheriting("3", "5 kg*m/s^2") {
+            CellEntry::Number { value, unit } => {
+                assert_eq!(value, 3.0);
+                assert_eq!(unit.canonical(), "kg*m/s^2");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn inheriting_reads_a_number_over_a_percentage_as_percent() {
+        let percent = Unit::simple("%", BaseDimension::Custom("%".to_string()));
+        assert_eq!(
+            inheriting("20", "15%"),
+            CellEntry::Number {
+                value: 0.2,
+                unit: percent.clone()
+            }
+        );
+        assert_eq!(
+            inheriting("20%", "15%"),
+            CellEntry::Number {
+                value: 0.2,
+                unit: percent
+            }
+        );
+    }
+
+    #[test]
+    fn inheriting_lets_a_typed_unit_replace_the_old_one() {
+        assert_eq!(number_of(inheriting("42 ft", "10 m")).1.canonical(), "ft");
+        assert_eq!(number_of(inheriting("12%", "10 m")).1.canonical(), "%");
+        assert_eq!(number_of(inheriting("$5", "10 m")).1.canonical(), "$");
+    }
+
+    #[test]
+    fn inheriting_leaves_everything_else_alone() {
+        assert_eq!(
+            inheriting("=A1*2", "10 m"),
+            CellEntry::Formula("=A1*2".to_string())
+        );
+        assert_eq!(inheriting("", "10 m"), CellEntry::Empty);
+        assert_eq!(
+            inheriting("abc", "10 m"),
+            CellEntry::Text("abc".to_string())
+        );
+        assert_eq!(
+            inheriting("1,000", "10 m"),
+            CellEntry::Text("1,000".to_string())
+        );
+        assert_eq!(
+            number_of(inheriting("inf", "10 m")).1,
+            Unit::dimensionless()
+        );
+    }
+
+    #[test]
+    fn inheriting_needs_a_number_with_a_unit_that_is_not_a_formula() {
+        // No unit, text, an empty cell, or a formula: the number stays bare.
+        for previous in ["5", "abc", "", "=A1"] {
+            assert_eq!(
+                number_of(inheriting("42", previous)).1,
+                Unit::dimensionless(),
+                "over {previous:?}"
+            );
+        }
+    }
+
+    fn number_of(entry: CellEntry) -> (f64, Unit) {
+        match entry {
+            CellEntry::Number { value, unit } => (value, unit),
+            other => panic!("expected a number, got {:?}", other),
+        }
     }
 
     #[test]

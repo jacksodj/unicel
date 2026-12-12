@@ -11,7 +11,7 @@ import { DeleteConfirmDialog } from './DeleteConfirmDialog';
 import LoadWarningsDialog from './LoadWarningsDialog';
 import type { Cell, CellAddress, DisplayMode } from '../types/workbook';
 import { getCellAddress } from '../lib/address';
-import { cellEditText, inheritUnit } from '../lib/formatCell';
+import { isKeyForAnotherControl } from '../lib/keyboard';
 import { tauriApi, LoadWarning } from '../api/tauri';
 import { toCell } from '../api/cells';
 import { errorMessage } from '../api/errors';
@@ -31,35 +31,47 @@ function createMockCells(): Map<string, Cell> {
     value: { type: 'number', value: 100 },
     storageUnit: 'm',
     displayUnit: 'm',
+    displayText: '100 m',
+    editText: '100 m',
   });
 
   cells.set('A2', {
     value: { type: 'number', value: 200 },
     storageUnit: 'm',
     displayUnit: 'm',
+    displayText: '200 m',
+    editText: '200 m',
   });
 
   cells.set('A3', {
     value: { type: 'number', value: 300 },
     storageUnit: 'm',
     formula: '=A1 + A2',
+    displayText: '300 m',
+    editText: '=A1 + A2',
   });
 
   cells.set('B1', {
     value: { type: 'number', value: 3.28084 },
     storageUnit: 'm',
     displayUnit: 'ft',
+    displayText: '3.28084 ft',
+    editText: '1 m',
   });
 
   cells.set('C1', {
     value: { type: 'number', value: 50 },
     storageUnit: 'USD',
+    displayText: '50.00 USD',
+    editText: '50 USD',
   });
 
   cells.set('C2', {
     value: { type: 'number', value: 100 },
     storageUnit: 'USD',
     warning: 'Unit mismatch in formula',
+    displayText: '100.00 USD',
+    editText: '100 USD',
   });
 
   return cells;
@@ -85,7 +97,14 @@ export default function Spreadsheet() {
   const [activeSheetIndex, setActiveSheetIndex] = useState(0);
   const [renamingSheetIndex, setRenamingSheetIndex] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  const [previousUnit, setPreviousUnit] = useState<string | null>(null);
+  // Whether committing the edit keeps the unit of the cell it overwrites (a
+  // bare number typed over "10 m" stays in metres; the backend applies the
+  // rule). Set when an edit starts in a cell; a value typed in the formula
+  // bar for a cell selected without editing it is taken as typed.
+  const [keepUnit, setKeepUnit] = useState(false);
+  // The text the current edit started with, so the grid can tell whether it
+  // was modified. Captured when the edit starts.
+  const [editStartValue, setEditStartValue] = useState('');
   const [cellNamedRange, setCellNamedRange] = useState<string | null>(null);
   const [editingNamedRange, setEditingNamedRange] = useState(false);
   const [namedRangeEditValue, setNamedRangeEditValue] = useState('');
@@ -106,29 +125,38 @@ export default function Spreadsheet() {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   };
 
-  const loadCellsFromBackend = useCallback(async () => {
-    try {
-      const [cellsData, workbookInfo, mode] = await Promise.all([
-        tauriApi.getSheetCells(),
-        tauriApi.getWorkbookInfo(),
-        tauriApi.getDisplayMode(),
-      ]);
+  /**
+   * Reload the cells of a sheet, the sheet names and the display mode. With
+   * no sheet (after New, Open or deleting a sheet) the sheet shown is the
+   * one the backend made active.
+   */
+  const loadCellsFromBackend = useCallback(
+    async (sheetIndex?: number) => {
+      try {
+        const [workbookInfo, mode] = await Promise.all([
+          tauriApi.getWorkbookInfo(),
+          tauriApi.getDisplayMode(),
+        ]);
+        const index = sheetIndex ?? workbookInfo.active_sheet_index;
+        const cellsData = await tauriApi.getSheetCells(index);
 
-      const newCells = new Map<string, Cell>();
-      for (const [address, cellData] of cellsData) {
-        newCells.set(address, toCell(cellData));
+        const newCells = new Map<string, Cell>();
+        for (const [address, cellData] of cellsData) {
+          newCells.set(address, toCell(cellData));
+        }
+
+        setCells(newCells);
+        setSheetNames(workbookInfo.sheet_names);
+        setActiveSheetIndex(index);
+        setIsDirty(workbookInfo.is_dirty);
+        // The display mode is saved with the workbook; follow the open file.
+        setDisplayMode(mode);
+      } catch (error) {
+        addToast(`Failed to load cells: ${errorMessage(error)}`, 'error');
       }
-
-      setCells(newCells);
-      setSheetNames(workbookInfo.sheet_names);
-      setActiveSheetIndex(workbookInfo.active_sheet_index);
-      setIsDirty(workbookInfo.is_dirty);
-      // The display mode is saved with the workbook; follow the open file.
-      setDisplayMode(mode);
-    } catch (error) {
-      addToast(`Failed to load cells: ${errorMessage(error)}`, 'error');
-    }
-  }, [addToast]);
+    },
+    [addToast]
+  );
 
   const dismissLoadWarnings = useCallback(() => setLoadWarnings([]), []);
 
@@ -159,12 +187,12 @@ export default function Spreadsheet() {
   const handleCellSelect = async (address: CellAddress) => {
     setSelectedCell(address);
     setEditingCell(null); // Stop editing when selecting a different cell
-    setPreviousUnit(null); // Clear previous unit when selecting a different cell
+    setKeepUnit(false);
     setEditingNamedRange(false); // Stop editing named range
 
     // Update formula bar
     const cellAddr = getCellAddress(address.col, address.row);
-    setFormulaBarValue(cellEditText(cells.get(cellAddr)));
+    setFormulaBarValue(cells.get(cellAddr)?.editText ?? '');
 
     // Fetch named range for this cell
     try {
@@ -182,22 +210,20 @@ export default function Spreadsheet() {
     const cellAddr = getCellAddress(address.col, address.row);
 
     try {
-      // A bare number typed over a cell with a unit keeps that unit
-      const processedValue = inheritUnit(value, previousUnit);
-
-      // Set the cell (backend will recalculate all dependent cells)
-      await tauriApi.setCell(cellAddr, processedValue);
+      // Set the cell (backend will recalculate all dependent cells, and
+      // decides whether a bare number keeps the cell's unit)
+      await tauriApi.setCell(cellAddr, value, activeSheetIndex, keepUnit);
 
       // Reload all cells from backend to get recalculated values
-      await loadCellsFromBackend();
+      await loadCellsFromBackend(activeSheetIndex);
 
       setEditingCell(null);
       setSelectedCell(address);
-      setPreviousUnit(null); // Clear previous unit after edit
+      setKeepUnit(false);
     } catch (error) {
       addToast(`Failed to set cell: ${errorMessage(error)}`, 'error');
       setEditingCell(null);
-      setPreviousUnit(null); // Clear previous unit on error too
+      setKeepUnit(false);
     }
   };
 
@@ -205,18 +231,16 @@ export default function Spreadsheet() {
   const handleCancelEdit = (address: CellAddress) => {
     setEditingCell(null);
     setSelectedCell(address);
-    setPreviousUnit(null);
+    setKeepUnit(false);
   };
 
   const handleCellDoubleClick = (address: CellAddress) => {
     // Initialize formula bar with cell's current value when editing starts
     const cellAddr = getCellAddress(address.col, address.row);
-    const cell = cells.get(cellAddr);
+    const initialValue = cells.get(cellAddr)?.editText ?? '';
 
-    // Store the previous unit for later use
-    setPreviousUnit(cell?.storageUnit || null);
-    const initialValue = cellEditText(cell);
-
+    setKeepUnit(true);
+    setEditStartValue(initialValue);
     setFormulaBarValue(initialValue);
     setEditingCell(address);
   };
@@ -231,7 +255,7 @@ export default function Spreadsheet() {
     try {
       setDisplayMode(mode);
       await tauriApi.setDisplayMode(mode);
-      await loadCellsFromBackend(); // Reload cells with new display mode
+      await loadCellsFromBackend(activeSheetIndex); // Reload cells with new display mode
       addToast(`Display mode changed to ${mode}`, 'success');
     } catch (error) {
       addToast(`Failed to change display mode: ${errorMessage(error)}`, 'error');
@@ -379,13 +403,13 @@ export default function Spreadsheet() {
 
   const handleSavePreferences = async () => {
     // Reload cells to apply new preferences
-    await loadCellsFromBackend();
+    await loadCellsFromBackend(activeSheetIndex);
     addToast('Unit preferences saved', 'success');
   };
 
   const handleDebugExport = async () => {
     try {
-      await tauriApi.exportDebugToClipboard();
+      await tauriApi.exportDebugToClipboard(activeSheetIndex);
       addToast('Debug info copied to clipboard', 'success');
     } catch (error) {
       addToast(`Failed to export debug info: ${errorMessage(error)}`, 'error');
@@ -457,7 +481,7 @@ export default function Spreadsheet() {
   const handleSheetChange = async (index: number) => {
     try {
       await tauriApi.setActiveSheet(index);
-      await loadCellsFromBackend();
+      await loadCellsFromBackend(index);
       setSelectedCell(null); // Clear selection when switching sheets
     } catch (error) {
       addToast(`Failed to switch sheet: ${errorMessage(error)}`, 'error');
@@ -467,9 +491,8 @@ export default function Spreadsheet() {
   const handleAddSheet = async () => {
     try {
       const newIndex = await tauriApi.addSheet();
-      await loadCellsFromBackend(); // Reload to get updated sheet names
       await tauriApi.setActiveSheet(newIndex); // Switch to new sheet
-      await loadCellsFromBackend(); // Reload cells for new sheet
+      await loadCellsFromBackend(newIndex); // Reload sheet names and the new sheet's cells
       addToast('New sheet created', 'success');
     } catch (error) {
       addToast(`Failed to add sheet: ${errorMessage(error)}`, 'error');
@@ -489,7 +512,7 @@ export default function Spreadsheet() {
 
     try {
       await tauriApi.renameSheet(renamingSheetIndex, renameValue.trim());
-      await loadCellsFromBackend(); // Reload to get updated sheet names
+      await loadCellsFromBackend(activeSheetIndex); // Reload to get updated sheet names
       setRenamingSheetIndex(null);
       addToast('Sheet renamed successfully', 'success');
     } catch (error) {
@@ -586,8 +609,8 @@ export default function Spreadsheet() {
     try {
       setLoadingMessage('Inserting column...');
       setIsLoading(true);
-      await tauriApi.insertColumnBefore(col);
-      await loadCellsFromBackend();
+      await tauriApi.insertColumnBefore(col, activeSheetIndex);
+      await loadCellsFromBackend(activeSheetIndex);
       addToast(`Column inserted before ${col}`, 'success');
     } catch (error) {
       addToast(`Failed to insert column: ${errorMessage(error)}`, 'error');
@@ -600,8 +623,8 @@ export default function Spreadsheet() {
     try {
       setLoadingMessage('Inserting column...');
       setIsLoading(true);
-      await tauriApi.insertColumnAfter(col);
-      await loadCellsFromBackend();
+      await tauriApi.insertColumnAfter(col, activeSheetIndex);
+      await loadCellsFromBackend(activeSheetIndex);
       addToast(`Column inserted after ${col}`, 'success');
     } catch (error) {
       addToast(`Failed to insert column: ${errorMessage(error)}`, 'error');
@@ -614,8 +637,8 @@ export default function Spreadsheet() {
     try {
       setLoadingMessage('Inserting row...');
       setIsLoading(true);
-      await tauriApi.insertRowBefore(row);
-      await loadCellsFromBackend();
+      await tauriApi.insertRowBefore(row, activeSheetIndex);
+      await loadCellsFromBackend(activeSheetIndex);
       addToast(`Row inserted before ${row}`, 'success');
     } catch (error) {
       addToast(`Failed to insert row: ${errorMessage(error)}`, 'error');
@@ -628,8 +651,8 @@ export default function Spreadsheet() {
     try {
       setLoadingMessage('Inserting row...');
       setIsLoading(true);
-      await tauriApi.insertRowAfter(row);
-      await loadCellsFromBackend();
+      await tauriApi.insertRowAfter(row, activeSheetIndex);
+      await loadCellsFromBackend(activeSheetIndex);
       addToast(`Row inserted after ${row}`, 'success');
     } catch (error) {
       addToast(`Failed to insert row: ${errorMessage(error)}`, 'error');
@@ -654,14 +677,14 @@ export default function Spreadsheet() {
       setIsLoading(true);
 
       if (deleteConfirm.type === 'column') {
-        await tauriApi.deleteColumn(deleteConfirm.identifier as string);
+        await tauriApi.deleteColumn(deleteConfirm.identifier as string, activeSheetIndex);
         addToast(`Column ${deleteConfirm.identifier} deleted`, 'success');
       } else {
-        await tauriApi.deleteRow(deleteConfirm.identifier as number);
+        await tauriApi.deleteRow(deleteConfirm.identifier as number, activeSheetIndex);
         addToast(`Row ${deleteConfirm.identifier} deleted`, 'success');
       }
 
-      await loadCellsFromBackend();
+      await loadCellsFromBackend(activeSheetIndex);
       setDeleteConfirm(null);
     } catch (error) {
       addToast(`Failed to delete: ${errorMessage(error)}`, 'error');
@@ -703,8 +726,14 @@ export default function Spreadsheet() {
       } else if (isMod && e.key === 'n') {
         e.preventDefault();
         handleNew();
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedCell && !editingCell) {
-        // Clear selected cell when Delete or Backspace is pressed (not in edit mode)
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedCell &&
+        !editingCell &&
+        !isKeyForAnotherControl(e)
+      ) {
+        // Clear selected cell when Delete or Backspace is pressed (not in
+        // edit mode, and not while typing in the formula bar or a dialog)
         e.preventDefault();
         handleCellEdit(selectedCell, '');
       }
@@ -736,6 +765,7 @@ export default function Spreadsheet() {
         isOpen={showPreferences}
         onClose={handleClosePreferences}
         onSave={handleSavePreferences}
+        sheetIndex={activeSheetIndex}
       />
       <ExamplePickerDialog
         isOpen={showExamplePicker}
@@ -896,6 +926,7 @@ export default function Spreadsheet() {
             selectedCell={selectedCell}
             editingCell={editingCell}
             editValue={formulaBarValue}
+            editStartValue={editStartValue}
             onEditValueChange={setFormulaBarValue}
             onCellSelect={handleCellSelect}
             onCellEdit={handleCellEdit}
@@ -920,6 +951,7 @@ export default function Spreadsheet() {
           selectedCell={selectedCell}
           cellUnit={getSelectedCellUnit()}
           onSelectCell={setSelectedCell}
+          sheetIndex={activeSheetIndex}
         />
       </div>
     </>
