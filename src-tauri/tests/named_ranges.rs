@@ -131,17 +131,17 @@ fn deleting_a_named_cell_leaves_formulas_that_used_it_in_error() {
 fn the_structural_commands_move_names() {
     let state = AppState::default();
     create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, "B2".into(), "5".into()).unwrap();
+    set_cell_impl(&state, None, "B2".into(), "5".into()).unwrap();
     create_named_range_impl(&state, "x".into(), 0, "B2".into()).unwrap();
 
-    insert_row_before_impl(&state, 1).unwrap();
+    insert_row_before_impl(&state, None, 1).unwrap();
     assert_eq!(
         get_named_range_impl(&state, "x".into())
             .unwrap()
             .cell_address,
         "B3"
     );
-    insert_column_before_impl(&state, "A".into()).unwrap();
+    insert_column_before_impl(&state, None, "A".into()).unwrap();
     assert_eq!(
         get_named_range_impl(&state, "x".into())
             .unwrap()
@@ -277,7 +277,7 @@ fn rename_named_range_validates_before_removing_the_old_name() {
 }
 
 fn command_number(state: &AppState, a1: &str) -> Option<f64> {
-    get_sheet_cells_impl(state)
+    get_sheet_cells_impl(state, None)
         .unwrap()
         .into_iter()
         .find(|(a, _)| a == a1)
@@ -294,19 +294,19 @@ fn a_label_is_registered_only_after_the_cell_write_succeeds() {
 
     // A labelled formula that reads its own label is circular: rejected,
     // and the label is not left behind.
-    assert!(set_cell_impl(&state, "A1".into(), "loop: =loop * 2".into()).is_err());
+    assert!(set_cell_impl(&state, None, "A1".into(), "loop: =loop * 2".into()).is_err());
     assert!(get_named_range_impl(&state, "loop".into()).is_err());
 
-    set_cell_impl(&state, "A1".into(), "price: 10".into()).unwrap();
-    set_cell_impl(&state, "B1".into(), "=price * 3".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "price: 10".into()).unwrap();
+    set_cell_impl(&state, None, "B1".into(), "=price * 3".into()).unwrap();
     assert_eq!(command_number(&state, "B1"), Some(30.0));
 
     // Re-labelling the same cell is fine.
-    set_cell_impl(&state, "A1".into(), "price: 11".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "price: 11".into()).unwrap();
     assert_eq!(command_number(&state, "B1"), Some(33.0));
 
     // A label that already names another cell is refused, not moved.
-    assert!(set_cell_impl(&state, "A2".into(), "price: 99".into()).is_err());
+    assert!(set_cell_impl(&state, None, "A2".into(), "price: 99".into()).is_err());
     assert_eq!(
         get_named_range_impl(&state, "price".into())
             .unwrap()

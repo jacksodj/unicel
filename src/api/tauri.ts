@@ -32,6 +32,20 @@ export interface UnitPreferences {
   imperial_temperature: string;
 }
 
+/** A unit the preferences can choose (`core::display::UnitOption`). */
+export interface UnitOption {
+  symbol: string;
+  label: string;
+  /** The system it belongs to; null for units both use (time, bytes). */
+  system: 'metric' | 'imperial' | null;
+}
+
+/** The units of one dimension (`core::display::UnitGroup`). */
+export interface UnitGroup {
+  dimension: string;
+  units: UnitOption[];
+}
+
 export interface NamedRangeInfo {
   name: string;
   sheet_index: number;
@@ -47,7 +61,10 @@ export interface LoadWarning {
   message: string;
 }
 
-// Tauri command wrappers
+// Tauri command wrappers.
+//
+// Commands that act on cells, structure or sizes take the sheet to act on
+// (`sheetIndex`); the frontend always passes the sheet it shows.
 export const tauriApi = {
   // Workbook operations
   async createWorkbook(name: string): Promise<void> {
@@ -58,12 +75,21 @@ export const tauriApi = {
     return invoke('get_workbook_info');
   },
 
-  async getSheetCells(): Promise<Array<[string, CellData]>> {
-    return invoke('get_sheet_cells');
+  async getSheetCells(sheetIndex: number): Promise<Array<[string, CellData]>> {
+    return invoke('get_sheet_cells', { sheetIndex });
   },
 
-  async setCell(address: string, value: string): Promise<CellData> {
-    return invoke('set_cell', { address, value });
+  /**
+   * Set a cell from typed text. With `keepUnit` (the default) a bare number
+   * typed over a number with a unit keeps that unit; the backend decides.
+   */
+  async setCell(
+    address: string,
+    value: string,
+    sheetIndex: number,
+    keepUnit = true
+  ): Promise<CellData> {
+    return invoke('set_cell', { address, value, sheetIndex, keepUnit });
   },
 
   async saveWorkbook(path: string): Promise<void> {
@@ -104,18 +130,29 @@ export const tauriApi = {
     return invoke('update_unit_preferences', { preferences });
   },
 
-  async getBaseUnitsInUse(): Promise<string[]> {
-    return invoke('get_base_units_in_use');
+  /** Choose CGS or MKS; the backend sets the metric length and mass units to match. */
+  async setMetricSystem(system: 'CGS' | 'MKS'): Promise<void> {
+    return invoke('set_metric_system', { system });
   },
 
-  async getCellsWithBaseUnit(baseUnit: string): Promise<string[]> {
-    return invoke('get_cells_with_base_unit', { baseUnit });
+  /** The unit library's units, grouped by dimension, with labels. */
+  async listUnits(): Promise<UnitGroup[]> {
+    return invoke('list_units');
   },
 
-  async exportDebugToClipboard(): Promise<void> {
+  async getBaseUnitsInUse(sheetIndex: number): Promise<string[]> {
+    return invoke('get_base_units_in_use', { sheetIndex });
+  },
+
+  async getCellsWithBaseUnit(baseUnit: string, sheetIndex: number): Promise<string[]> {
+    return invoke('get_cells_with_base_unit', { baseUnit, sheetIndex });
+  },
+
+  async exportDebugToClipboard(sheetIndex: number): Promise<void> {
     return invoke('export_debug_to_clipboard', {
       frontendVersion: __APP_VERSION__,
       frontendCommit: __GIT_COMMIT__,
+      sheetIndex,
     });
   },
 
@@ -174,45 +211,45 @@ export const tauriApi = {
   },
 
   // Column and row sizing
-  async setColumnWidth(col: string, width: number): Promise<void> {
-    return invoke('set_column_width', { col, width });
+  async setColumnWidth(col: string, width: number, sheetIndex: number): Promise<void> {
+    return invoke('set_column_width', { col, width, sheetIndex });
   },
 
-  async setRowHeight(row: number, height: number): Promise<void> {
-    return invoke('set_row_height', { row, height });
+  async setRowHeight(row: number, height: number, sheetIndex: number): Promise<void> {
+    return invoke('set_row_height', { row, height, sheetIndex });
   },
 
-  async getAllColumnWidths(): Promise<Record<string, number>> {
-    return invoke('get_all_column_widths');
+  async getAllColumnWidths(sheetIndex: number): Promise<Record<string, number>> {
+    return invoke('get_all_column_widths', { sheetIndex });
   },
 
-  async getAllRowHeights(): Promise<Record<number, number>> {
-    return invoke('get_all_row_heights');
+  async getAllRowHeights(sheetIndex: number): Promise<Record<number, number>> {
+    return invoke('get_all_row_heights', { sheetIndex });
   },
 
   // Insert and delete operations
-  async insertColumnBefore(col: string): Promise<void> {
-    return invoke('insert_column_before', { col });
+  async insertColumnBefore(col: string, sheetIndex: number): Promise<void> {
+    return invoke('insert_column_before', { col, sheetIndex });
   },
 
-  async insertColumnAfter(col: string): Promise<void> {
-    return invoke('insert_column_after', { col });
+  async insertColumnAfter(col: string, sheetIndex: number): Promise<void> {
+    return invoke('insert_column_after', { col, sheetIndex });
   },
 
-  async insertRowBefore(row: number): Promise<void> {
-    return invoke('insert_row_before', { row });
+  async insertRowBefore(row: number, sheetIndex: number): Promise<void> {
+    return invoke('insert_row_before', { row, sheetIndex });
   },
 
-  async insertRowAfter(row: number): Promise<void> {
-    return invoke('insert_row_after', { row });
+  async insertRowAfter(row: number, sheetIndex: number): Promise<void> {
+    return invoke('insert_row_after', { row, sheetIndex });
   },
 
-  async deleteColumn(col: string): Promise<void> {
-    return invoke('delete_column', { col });
+  async deleteColumn(col: string, sheetIndex: number): Promise<void> {
+    return invoke('delete_column', { col, sheetIndex });
   },
 
-  async deleteRow(row: number): Promise<void> {
-    return invoke('delete_row', { row });
+  async deleteRow(row: number, sheetIndex: number): Promise<void> {
+    return invoke('delete_row', { row, sheetIndex });
   },
 
   // File dialogs

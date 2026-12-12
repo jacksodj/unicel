@@ -30,7 +30,7 @@ fn path_string(path: &Path) -> String {
 }
 
 fn number(state: &AppState, a1: &str) -> Option<f64> {
-    get_sheet_cells_impl(state)
+    get_sheet_cells_impl(state, None)
         .unwrap()
         .into_iter()
         .find(|(a, _)| a == a1)
@@ -74,16 +74,16 @@ fn after_loading_a_file_formulas_using_a_name_follow_the_named_cell() {
 
     let state = AppState::default();
     create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, "A1".into(), "5".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "5".into()).unwrap();
     create_named_range_impl(&state, "x".into(), 0, "A1".into()).unwrap();
-    set_cell_impl(&state, "B1".into(), "=x * 2".into()).unwrap();
+    set_cell_impl(&state, None, "B1".into(), "=x * 2".into()).unwrap();
     assert_eq!(number(&state, "B1"), Some(10.0));
     save_workbook_impl(&state, path_string(&path)).unwrap();
 
     let loaded = AppState::default();
     load_workbook_impl(&loaded, path_string(&path)).unwrap();
     assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
-    set_cell_impl(&loaded, "A1".into(), "7".into()).unwrap();
+    set_cell_impl(&loaded, None, "A1".into(), "7".into()).unwrap();
     assert_eq!(number(&loaded, "B1"), Some(14.0));
 
     let _ = std::fs::remove_dir_all(dir);
@@ -377,17 +377,17 @@ fn the_dirty_flag_follows_edits_saves_and_loads() {
     create_workbook_impl(&state, "t".into()).unwrap();
     assert!(!is_dirty(&state));
 
-    set_cell_impl(&state, "A1".into(), "5 m".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "5 m".into()).unwrap();
     assert!(is_dirty(&state), "editing a cell marks the workbook dirty");
 
     save_workbook_impl(&state, path_string(&path)).unwrap();
     assert!(!is_dirty(&state), "saving marks it clean");
 
-    set_column_width_impl(&state, "A".into(), 120.0).unwrap();
+    set_column_width_impl(&state, None, "A".into(), 120.0).unwrap();
     assert!(is_dirty(&state), "resizing a column is an unsaved change");
     save_workbook_impl(&state, path_string(&path)).unwrap();
 
-    delete_row_impl(&state, 3).unwrap();
+    delete_row_impl(&state, None, 3).unwrap();
     assert!(is_dirty(&state), "a structural edit marks it dirty");
 
     let loaded = AppState::default();

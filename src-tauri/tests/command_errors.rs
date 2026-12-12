@@ -53,9 +53,9 @@ fn every_kind_serialises_to_a_stable_object() {
     let no_workbook = get_workbook_info_impl(&state).unwrap_err();
     create_workbook_impl(&state, "t".into()).unwrap();
 
-    let invalid_address = set_cell_impl(&state, "1A".into(), "5".into()).unwrap_err();
+    let invalid_address = set_cell_impl(&state, None, "1A".into(), "5".into()).unwrap_err();
     let invalid_input = set_display_mode_impl(&state, "Bogus".into()).unwrap_err();
-    let circular = set_cell_impl(&state, "A1".into(), "=A1 + 1".into()).unwrap_err();
+    let circular = set_cell_impl(&state, None, "A1".into(), "=A1 + 1".into()).unwrap_err();
     create_named_range_impl(&state, "price".into(), 0, "B1".into()).unwrap();
     let name_exists = create_named_range_impl(&state, "price".into(), 0, "B2".into()).unwrap_err();
     let name_not_found = get_named_range_impl(&state, "nope".into()).unwrap_err();
@@ -140,13 +140,13 @@ fn the_message_is_the_display_text() {
 #[test]
 fn a_panic_under_the_lock_becomes_an_internal_error_and_new_recovers() {
     let state = with_workbook();
-    set_cell_impl(&state, "A1".into(), "5".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "5".into()).unwrap();
     poison(&state);
 
     for error in [
         get_workbook_info_impl(&state).map(|_| ()).unwrap_err(),
-        get_sheet_cells_impl(&state).map(|_| ()).unwrap_err(),
-        set_cell_impl(&state, "A2".into(), "1".into())
+        get_sheet_cells_impl(&state, None).map(|_| ()).unwrap_err(),
+        set_cell_impl(&state, None, "A2".into(), "1".into())
             .map(|_| ())
             .unwrap_err(),
         save_workbook_impl(&state, "unused.usheet".into()).unwrap_err(),
@@ -160,14 +160,14 @@ fn a_panic_under_the_lock_becomes_an_internal_error_and_new_recovers() {
     // and makes the session usable again.
     create_workbook_impl(&state, "fresh".into()).unwrap();
     assert_eq!(get_workbook_info_impl(&state).unwrap().name, "fresh");
-    set_cell_impl(&state, "A1".into(), "7".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "7".into()).unwrap();
 }
 
 #[test]
 fn io_failures_are_io_and_leave_the_workbook_unsaved() {
     let dir = temp_dir("io");
     let state = with_workbook();
-    set_cell_impl(&state, "A1".into(), "5 m".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "5 m".into()).unwrap();
 
     let missing_dir = dir.join("no_such_dir").join("book.usheet");
     let error = save_workbook_impl(&state, missing_dir.to_string_lossy().into_owned()).unwrap_err();
@@ -205,12 +205,12 @@ fn io_failures_are_io_and_leave_the_workbook_unsaved() {
 fn a_failed_load_keeps_the_open_workbook() {
     let dir = temp_dir("failed_load");
     let state = with_workbook();
-    set_cell_impl(&state, "A1".into(), "5".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "5".into()).unwrap();
     let bad = dir.join("bad.usheet");
     std::fs::write(&bad, r#"{"version": "9.0"}"#).unwrap();
     let error = load_workbook_impl(&state, bad.to_string_lossy().into_owned()).unwrap_err();
     assert_eq!(error.kind, ErrorKind::FileFormat, "{error:?}");
-    assert_eq!(get_sheet_cells_impl(&state).unwrap().len(), 1);
+    assert_eq!(get_sheet_cells_impl(&state, None).unwrap().len(), 1);
     assert!(get_recent_files_impl(&state).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }

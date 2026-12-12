@@ -58,7 +58,7 @@ fn test_miles_to_km_conversion() {
     create_workbook_impl(&state, "Test".to_string()).unwrap();
 
     // Set a cell with "60 miles"
-    set_cell_impl(&state, "A1".to_string(), "60 miles".to_string()).unwrap();
+    set_cell_impl(&state, None, "A1".to_string(), "60 miles".to_string()).unwrap();
 
     // Switch to Metric mode
     set_display_mode_impl(&state, "Metric".to_string()).unwrap();
@@ -69,7 +69,7 @@ fn test_miles_to_km_conversion() {
     update_unit_preferences_impl(&state, prefs.clone()).unwrap();
 
     // Get the cells
-    let cells = get_sheet_cells_impl(&state).unwrap();
+    let cells = get_sheet_cells_impl(&state, None).unwrap();
     let (addr, cell_data) = &cells[0];
 
     assert_eq!(addr, "A1");
@@ -103,7 +103,7 @@ fn test_feet_to_meters_conversion() {
     let state = AppState::default();
 
     create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, "A1".to_string(), "100 feet".to_string()).unwrap();
+    set_cell_impl(&state, None, "A1".to_string(), "100 feet".to_string()).unwrap();
 
     set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
@@ -111,7 +111,7 @@ fn test_feet_to_meters_conversion() {
     prefs.metric_length = "m".to_string();
     update_unit_preferences_impl(&state, prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state).unwrap();
+    let cells = get_sheet_cells_impl(&state, None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "feet");
@@ -133,7 +133,7 @@ fn test_pounds_to_kilograms_conversion() {
     let state = AppState::default();
 
     create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, "A1".to_string(), "100 pounds".to_string()).unwrap();
+    set_cell_impl(&state, None, "A1".to_string(), "100 pounds".to_string()).unwrap();
 
     set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
@@ -141,7 +141,7 @@ fn test_pounds_to_kilograms_conversion() {
     prefs.metric_mass = "kg".to_string();
     update_unit_preferences_impl(&state, prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state).unwrap();
+    let cells = get_sheet_cells_impl(&state, None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "pounds");
@@ -163,7 +163,7 @@ fn test_hours_conversion() {
     let state = AppState::default();
 
     create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, "A1".to_string(), "2 hours".to_string()).unwrap();
+    set_cell_impl(&state, None, "A1".to_string(), "2 hours".to_string()).unwrap();
 
     set_display_mode_impl(&state, "Metric".to_string()).unwrap();
 
@@ -171,7 +171,7 @@ fn test_hours_conversion() {
     prefs.metric_time = "min".to_string(); // Convert hours to minutes
     update_unit_preferences_impl(&state, prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state).unwrap();
+    let cells = get_sheet_cells_impl(&state, None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "hours");
@@ -191,7 +191,7 @@ fn test_celsius_to_fahrenheit_conversion() {
     let state = AppState::default();
 
     create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, "A1".to_string(), "0 Celsius".to_string()).unwrap();
+    set_cell_impl(&state, None, "A1".to_string(), "0 Celsius".to_string()).unwrap();
 
     set_display_mode_impl(&state, "Imperial".to_string()).unwrap();
 
@@ -199,7 +199,7 @@ fn test_celsius_to_fahrenheit_conversion() {
     prefs.imperial_temperature = "F".to_string();
     update_unit_preferences_impl(&state, prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state).unwrap();
+    let cells = get_sheet_cells_impl(&state, None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "Celsius");

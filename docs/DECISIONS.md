@@ -553,6 +553,41 @@ This also settles the first item of O8: the rate periods the display code
 hard-codes (a month is 730 hours, a year 8,760) are the library's own
 values now, so the two converters no longer differ on purpose.
 
+### D43. Display rules live in the backend; commands name their sheet
+
+**Decided.**
+- Each cell's DTO carries `display_text` and `edit_text`, computed in
+  `core::display`. The TypeScript formatting module is gone, with its
+  tests moved to Rust case by case.
+- "A bare number typed over a cell keeps the cell's unit" is decided by
+  `set_cell` (`core::cell_input`), not by a regular expression in the UI.
+- The preferences dialog gets its unit lists from a `list_units` command
+  and applies CGS/MKS through the backend. The named-ranges dialog shows
+  the backend's validation errors instead of its own.
+- The cell, structure and size commands take an optional `sheet_index`;
+  the frontend passes the sheet it is showing.
+- The grid ignores keys typed in the formula bar, a dialog or a menu.
+
+*Behaviour changes, for review:*
+- **Backspace in the formula bar cleared the selected cell** (data loss).
+  Fixed.
+- Money formatting applies to every currency the workbook knows, not six
+  hard-coded ones (`1,000.00 JPY` where it was `1000 JPY`).
+- A percentage opens in the editor as `7%`, not `7.000000000000001%`.
+- The editor shows a unit as it is stored (`3 ft^2`), where it used to
+  show the formatted form (`3 ft²`), which did not read back as the same
+  unit when committed unchanged. The grid still displays `ft²`.
+- `.5`, `5.` and `1e3` typed over a unit cell keep the unit. A number
+  typed over a formula cell no longer takes the formula result's unit.
+- Leaving an untouched edit with Tab or an arrow key writes nothing. Tab
+  on a changed edit commits it and moves to the next cell (it used to do
+  nothing).
+- Choosing CGS or MKS in the preferences dialog applies at once; Cancel
+  restores what the dialog opened with.
+- The preference dropdowns also offer quarter, bits and tokens.
+- Undo and Redo are shown disabled: there is no undo yet, and the buttons
+  used to do nothing silently.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -656,10 +691,6 @@ cells show `TRUE`/`FALSE` and make `ISLOGICAL` meaningful. It changes the
   implementations. They are now tested to agree (D42); folding them into
   one would remove the duplicated table of rate periods in
   `core::conversion`.
-- The CGS/MKS defaults sit in the command layer and belong on
-  `UnitPreferences`.
-- `UnitLibrary` cannot list its units, so the MCP server keeps a
-  hard-coded list for `list_compatible_units`.
 
 ### O9. Found by the property checks
 
@@ -695,24 +726,19 @@ edits recalculate the sheet, and deleted references are real errors
 
 ### O11. From the second architecture review, not yet done
 
-**Mostly resolved** (D36 to D38). Still open:
+**Mostly resolved** (D36 to D38, D43). Still open:
 - Whether formulas should use the user's currency rates (D37).
-- Most commands act on the active sheet; `Workbook` has index-taking
-  methods now, and the commands could take a sheet argument.
-- The frontend still re-implements rules the backend owns: number,
-  percent and currency formatting (`src/lib/formatCell.ts`), the unit
-  lists and CGS/MKS defaults in the preferences dialog, name and address
-  validation in the named-ranges dialog. The backend could send display
-  and edit text and a unit list.
-- `Spreadsheet.tsx` and `Grid.tsx` hold nearly all UI state; the grid's
-  key handling is a listener on `document`, so keys typed in the formula
-  bar or a dialog can reach the grid. The Undo and Redo buttons have no
-  handlers. An edit left with Tab or an arrow key may re-commit unchanged
-  text because the "modified" tracking is unreliable (harmless, but it
-  marks the workbook unsaved).
+- Undo and redo are not implemented (the buttons are disabled).
+- `Spreadsheet.tsx` and `Grid.tsx` still hold nearly all UI state;
+  splitting them into hooks or a store is a refactor without a behaviour
+  change.
 - TypeScript types for the command DTOs are written by hand; generating
   them from Rust would catch drift at build time.
+- A few UI-side checks repeat what the backend also enforces (cannot
+  delete the last sheet, both fields required in the named-ranges
+  dialog); they only save a round trip.
 - A cycle through names on different sheets is not detected up front;
   recalculation stops at its pass limit.
 - `Sheet!A1` references are not in the grammar; names are the only way to
   read another sheet.
+

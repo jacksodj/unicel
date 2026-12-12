@@ -33,7 +33,7 @@ fn with_workbook() -> AppState {
 }
 
 fn cell(state: &AppState, a1: &str) -> CellData {
-    get_sheet_cells_impl(state)
+    get_sheet_cells_impl(state, None)
         .unwrap()
         .into_iter()
         .find(|(a, _)| a == a1)
@@ -138,7 +138,7 @@ fn preferences_are_saved_in_the_file() {
     let dir = temp_dir("saved");
     let path = path_string(&dir.join("prefs.usheet"));
     let state = with_workbook();
-    set_cell_impl(&state, "A1".into(), "1609.344 m".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "1609.344 m".into()).unwrap();
     set_display_mode_impl(&state, "Imperial".into()).unwrap();
     set_metric_system_impl(&state, "CGS".into()).unwrap();
     set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
@@ -227,8 +227,8 @@ fn a_file_with_a_bad_rate_loads_with_a_warning() {
 #[test]
 fn a_user_currency_rate_changes_the_display_but_not_formulas() {
     let state = with_workbook();
-    set_cell_impl(&state, "A1".into(), "100 EUR".into()).unwrap();
-    set_cell_impl(&state, "B1".into(), "=A1 + 5USD".into()).unwrap();
+    set_cell_impl(&state, None, "A1".into(), "100 EUR".into()).unwrap();
+    set_cell_impl(&state, None, "B1".into(), "=A1 + 5USD".into()).unwrap();
 
     // Stored values: formulas use the unit library's fixed rate (1 EUR = 1.08 USD).
     let formula_value = 100.0 + 5.0 / 1.08;
@@ -251,7 +251,7 @@ fn a_user_currency_rate_changes_the_display_but_not_formulas() {
     assert!(close(number(&shown), formula_value / 0.5), "{shown:?}");
 
     // The formula's stored result is unchanged, also after recalculation.
-    set_cell_impl(&state, "B1".into(), "=A1 + 5USD".into()).unwrap();
+    set_cell_impl(&state, None, "B1".into(), "=A1 + 5USD".into()).unwrap();
     set_display_mode_impl(&state, "AsEntered".into()).unwrap();
     let stored = cell(&state, "B1");
     assert_eq!(stored.storage_unit, "EUR");

@@ -61,7 +61,7 @@ fn test_percentage_multiplication_bug() {
 
     // Set B8 = =B2*C7
     println!("\nSetting B8 formula =B2*C7...");
-    let b8_result = set_cell_impl(&state, "B8".to_string(), "=B2*C7".to_string()).unwrap();
+    let b8_result = set_cell_impl(&state, None, "B8".to_string(), "=B2*C7".to_string()).unwrap();
 
     // Check the result
     println!(

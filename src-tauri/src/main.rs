@@ -6,10 +6,16 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use unicel_lib::commands::{
     AppState, CellData, CommandError, ErrorKind, NamedRangeInfo, WorkbookInfo,
 };
+use unicel_lib::core::display::UnitGroup;
 use unicel_lib::core::settings::UnitPreferences;
 use unicel_lib::formats::json::LoadWarning;
 
 // Tauri command definitions (must be in binary crate for macro to work).
+//
+// Commands that read or change cells, structure or sizes take an optional
+// `sheet_index` (JS `sheetIndex`): the sheet to act on. Without it they act
+// on the active sheet, as they always have; an index past the last sheet is
+// a `sheet_not_found` error.
 //
 // Every command returns `Result<_, CommandError>`: a failure reaches the
 // frontend as `{ "kind": "<snake_case kind>", "message": "<text>" }` (see
@@ -26,17 +32,28 @@ fn get_workbook_info(state: State<AppState>) -> Result<WorkbookInfo, CommandErro
 }
 
 #[tauri::command]
-fn get_sheet_cells(state: State<AppState>) -> Result<Vec<(String, CellData)>, CommandError> {
-    unicel_lib::commands::get_sheet_cells_impl(&state)
+fn get_sheet_cells(
+    state: State<AppState>,
+    sheet_index: Option<usize>,
+) -> Result<Vec<(String, CellData)>, CommandError> {
+    unicel_lib::commands::get_sheet_cells_impl(&state, sheet_index)
 }
 
+/// Set a cell from typed text. A bare number typed over a number with a
+/// unit keeps that unit unless `keep_unit` is `false`.
 #[tauri::command]
 fn set_cell(
     state: State<AppState>,
     address: String,
     value: String,
+    sheet_index: Option<usize>,
+    keep_unit: Option<bool>,
 ) -> Result<CellData, CommandError> {
-    unicel_lib::commands::set_cell_impl(&state, address, value)
+    if keep_unit == Some(false) {
+        unicel_lib::commands::set_cell_as_typed_impl(&state, sheet_index, address, value)
+    } else {
+        unicel_lib::commands::set_cell_impl(&state, sheet_index, address, value)
+    }
 }
 
 #[tauri::command]
@@ -106,22 +123,36 @@ fn get_currencies(state: State<AppState>) -> Result<Vec<String>, CommandError> {
     unicel_lib::commands::get_currencies_impl(&state)
 }
 
+/// The library's units grouped by dimension, with labels, for the unit
+/// preferences.
 #[tauri::command]
-fn get_units_in_use(state: State<AppState>) -> Result<Vec<String>, CommandError> {
-    unicel_lib::commands::get_units_in_use_impl(&state)
+fn list_units() -> Vec<UnitGroup> {
+    unicel_lib::commands::list_units_impl()
 }
 
 #[tauri::command]
-fn get_base_units_in_use(state: State<AppState>) -> Result<Vec<String>, CommandError> {
-    unicel_lib::commands::get_base_units_in_use_impl(&state)
+fn get_units_in_use(
+    state: State<AppState>,
+    sheet_index: Option<usize>,
+) -> Result<Vec<String>, CommandError> {
+    unicel_lib::commands::get_units_in_use_impl(&state, sheet_index)
+}
+
+#[tauri::command]
+fn get_base_units_in_use(
+    state: State<AppState>,
+    sheet_index: Option<usize>,
+) -> Result<Vec<String>, CommandError> {
+    unicel_lib::commands::get_base_units_in_use_impl(&state, sheet_index)
 }
 
 #[tauri::command]
 fn get_cells_with_base_unit(
     state: State<AppState>,
     base_unit: String,
+    sheet_index: Option<usize>,
 ) -> Result<Vec<String>, CommandError> {
-    unicel_lib::commands::get_cells_with_base_unit_impl(&state, &base_unit)
+    unicel_lib::commands::get_cells_with_base_unit_impl(&state, sheet_index, &base_unit)
 }
 
 #[tauri::command]
@@ -129,8 +160,14 @@ fn export_debug_to_clipboard(
     state: State<AppState>,
     frontend_version: Option<String>,
     frontend_commit: Option<String>,
+    sheet_index: Option<usize>,
 ) -> Result<(), CommandError> {
-    unicel_lib::commands::export_debug_to_clipboard_impl(&state, frontend_version, frontend_commit)
+    unicel_lib::commands::export_debug_to_clipboard_impl(
+        &state,
+        sheet_index,
+        frontend_version,
+        frontend_commit,
+    )
 }
 
 #[tauri::command]
@@ -254,67 +291,111 @@ fn get_named_range_for_cell(
 }
 
 #[tauri::command]
-fn set_column_width(state: State<AppState>, col: String, width: f64) -> Result<(), CommandError> {
-    unicel_lib::commands::set_column_width_impl(&state, col, width)
+fn set_column_width(
+    state: State<AppState>,
+    col: String,
+    width: f64,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::set_column_width_impl(&state, sheet_index, col, width)
 }
 
 #[tauri::command]
-fn get_column_width(state: State<AppState>, col: String) -> Result<Option<f64>, CommandError> {
-    unicel_lib::commands::get_column_width_impl(&state, col)
+fn get_column_width(
+    state: State<AppState>,
+    col: String,
+    sheet_index: Option<usize>,
+) -> Result<Option<f64>, CommandError> {
+    unicel_lib::commands::get_column_width_impl(&state, sheet_index, col)
 }
 
 #[tauri::command]
-fn set_row_height(state: State<AppState>, row: usize, height: f64) -> Result<(), CommandError> {
-    unicel_lib::commands::set_row_height_impl(&state, row, height)
+fn set_row_height(
+    state: State<AppState>,
+    row: usize,
+    height: f64,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::set_row_height_impl(&state, sheet_index, row, height)
 }
 
 #[tauri::command]
-fn get_row_height(state: State<AppState>, row: usize) -> Result<Option<f64>, CommandError> {
-    unicel_lib::commands::get_row_height_impl(&state, row)
+fn get_row_height(
+    state: State<AppState>,
+    row: usize,
+    sheet_index: Option<usize>,
+) -> Result<Option<f64>, CommandError> {
+    unicel_lib::commands::get_row_height_impl(&state, sheet_index, row)
 }
 
 #[tauri::command]
 fn get_all_column_widths(
     state: State<AppState>,
+    sheet_index: Option<usize>,
 ) -> Result<std::collections::HashMap<String, f64>, CommandError> {
-    unicel_lib::commands::get_all_column_widths_impl(&state)
+    unicel_lib::commands::get_all_column_widths_impl(&state, sheet_index)
 }
 
 #[tauri::command]
 fn get_all_row_heights(
     state: State<AppState>,
+    sheet_index: Option<usize>,
 ) -> Result<std::collections::HashMap<usize, f64>, CommandError> {
-    unicel_lib::commands::get_all_row_heights_impl(&state)
+    unicel_lib::commands::get_all_row_heights_impl(&state, sheet_index)
 }
 
 #[tauri::command]
-fn insert_column_before(state: State<AppState>, col: String) -> Result<(), CommandError> {
-    unicel_lib::commands::insert_column_before_impl(&state, col)
+fn insert_column_before(
+    state: State<AppState>,
+    col: String,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::insert_column_before_impl(&state, sheet_index, col)
 }
 
 #[tauri::command]
-fn insert_column_after(state: State<AppState>, col: String) -> Result<(), CommandError> {
-    unicel_lib::commands::insert_column_after_impl(&state, col)
+fn insert_column_after(
+    state: State<AppState>,
+    col: String,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::insert_column_after_impl(&state, sheet_index, col)
 }
 
 #[tauri::command]
-fn insert_row_before(state: State<AppState>, row: usize) -> Result<(), CommandError> {
-    unicel_lib::commands::insert_row_before_impl(&state, row)
+fn insert_row_before(
+    state: State<AppState>,
+    row: usize,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::insert_row_before_impl(&state, sheet_index, row)
 }
 
 #[tauri::command]
-fn insert_row_after(state: State<AppState>, row: usize) -> Result<(), CommandError> {
-    unicel_lib::commands::insert_row_after_impl(&state, row)
+fn insert_row_after(
+    state: State<AppState>,
+    row: usize,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::insert_row_after_impl(&state, sheet_index, row)
 }
 
 #[tauri::command]
-fn delete_column(state: State<AppState>, col: String) -> Result<(), CommandError> {
-    unicel_lib::commands::delete_column_impl(&state, col)
+fn delete_column(
+    state: State<AppState>,
+    col: String,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::delete_column_impl(&state, sheet_index, col)
 }
 
 #[tauri::command]
-fn delete_row(state: State<AppState>, row: usize) -> Result<(), CommandError> {
-    unicel_lib::commands::delete_row_impl(&state, row)
+fn delete_row(
+    state: State<AppState>,
+    row: usize,
+    sheet_index: Option<usize>,
+) -> Result<(), CommandError> {
+    unicel_lib::commands::delete_row_impl(&state, sheet_index, row)
 }
 
 fn main() {
@@ -349,6 +430,7 @@ fn main() {
             set_metric_system,
             set_currency_rate,
             get_currencies,
+            list_units,
             get_units_in_use,
             get_base_units_in_use,
             get_cells_with_base_unit,

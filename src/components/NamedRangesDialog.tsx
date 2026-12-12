@@ -1,6 +1,25 @@
 import { useState, useEffect, useCallback, useId } from 'react';
 import { tauriApi, NamedRangeInfo } from '../api/tauri';
-import { errorMessage } from '../api/errors';
+import { errorKind, errorMessage } from '../api/errors';
+
+/** A backend error about one of the two fields, shown under it. */
+interface FieldError {
+  field: 'name' | 'address';
+  message: string;
+}
+
+/** Which field a `create_named_range` error is about, from its kind. */
+function fieldOf(kind: string | undefined): FieldError['field'] | null {
+  switch (kind) {
+    case 'invalid_input': // the backend rejects the name (Workbook::is_valid_name)
+    case 'name_exists':
+      return 'name';
+    case 'invalid_address':
+      return 'address';
+    default:
+      return null;
+  }
+}
 
 interface NamedRangesDialogProps {
   isOpen: boolean;
@@ -19,6 +38,7 @@ export default function NamedRangesDialog({
   const [newAddress, setNewAddress] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<FieldError | null>(null);
   const titleId = useId();
 
   const loadNamedRanges = useCallback(async () => {
@@ -47,34 +67,24 @@ export default function NamedRangesDialog({
       return;
     }
 
-    // Validate name format (must start with lowercase or underscore)
-    if (!/^[a-z_][a-z0-9_]*$/i.test(newName.trim())) {
-      setError(
-        'Name must start with lowercase letter or underscore, and contain only letters, numbers, and underscores'
-      );
-      return;
-    }
-
-    // Validate address format (e.g., A1, B12, AA100)
-    if (!/^[A-Z]+[0-9]+$/i.test(newAddress.trim())) {
-      setError('Invalid cell address format (e.g., A1, B12)');
-      return;
-    }
-
+    // The backend checks the name and the address; its error says which
+    // one is wrong and why.
     try {
       setCreating(true);
       setError(null);
-      await tauriApi.createNamedRange(
-        newName.trim(),
-        currentSheetIndex,
-        newAddress.trim().toUpperCase()
-      );
+      setFieldError(null);
+      await tauriApi.createNamedRange(newName.trim(), currentSheetIndex, newAddress.trim());
       setNewName('');
       setNewAddress('');
       await loadNamedRanges();
     } catch (err) {
       console.error('Failed to create named range:', errorMessage(err));
-      setError(errorMessage(err));
+      const field = fieldOf(errorKind(err));
+      if (field) {
+        setFieldError({ field, message: errorMessage(err) });
+      } else {
+        setError(errorMessage(err));
+      }
     } finally {
       setCreating(false);
     }
@@ -191,12 +201,27 @@ export default function NamedRangesDialog({
                   className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder="e.g., revenue, tax_rate"
                   value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
+                  onChange={(e) => {
+                    setNewName(e.target.value);
+                    if (fieldError?.field === 'name') setFieldError(null);
+                  }}
                   onKeyPress={handleKeyPress}
+                  aria-invalid={fieldError?.field === 'name' ? true : undefined}
+                  aria-describedby={`${titleId}-name-help${fieldError?.field === 'name' ? ` ${titleId}-name-error` : ''}`}
                 />
-                <p className="text-xs text-gray-500 mt-1">
-                  Must start with lowercase letter or underscore
+                <p id={`${titleId}-name-help`} className="text-xs text-gray-500 mt-1">
+                  Starts with a lowercase letter or underscore, then letters (either case), digits
+                  or underscores
                 </p>
+                {fieldError?.field === 'name' && (
+                  <p
+                    id={`${titleId}-name-error`}
+                    role="alert"
+                    className="text-xs text-red-700 mt-1"
+                  >
+                    {fieldError.message}
+                  </p>
+                )}
               </div>
               <div>
                 <label
@@ -211,9 +236,25 @@ export default function NamedRangesDialog({
                   className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
                   placeholder="e.g., A1, B12"
                   value={newAddress}
-                  onChange={(e) => setNewAddress(e.target.value)}
+                  onChange={(e) => {
+                    setNewAddress(e.target.value);
+                    if (fieldError?.field === 'address') setFieldError(null);
+                  }}
                   onKeyPress={handleKeyPress}
+                  aria-invalid={fieldError?.field === 'address' ? true : undefined}
+                  aria-describedby={
+                    fieldError?.field === 'address' ? `${titleId}-address-error` : undefined
+                  }
                 />
+                {fieldError?.field === 'address' && (
+                  <p
+                    id={`${titleId}-address-error`}
+                    role="alert"
+                    className="text-xs text-red-700 mt-1"
+                  >
+                    {fieldError.message}
+                  </p>
+                )}
               </div>
             </div>
             <button

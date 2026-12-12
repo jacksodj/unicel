@@ -12,12 +12,16 @@ use super::error::CommandError;
 pub use super::state::AppState;
 use crate::core::{
     cell::{Cell, CellValue},
-    cell_input::{parse_cell_entry, parse_cell_input as parse_label_input, CellInput},
+    cell_input::{
+        inherited_unit, parse_cell_entry, parse_cell_entry_inheriting,
+        parse_cell_input as parse_label_input, CellInput,
+    },
     conversion::{self, format_unit},
+    display::{self, UnitGroup},
     settings::{MetricSystem, UnitPreferences},
-    table::CellAddr,
+    table::{CellAddr, Sheet},
     units::UnitLibrary,
-    workbook::{DisplayPreference, StructuralEdit, Workbook},
+    workbook::{DisplayPreference, StructuralEdit, Workbook, WorkbookError},
 };
 use crate::formats::excel::{plan_export, write_plan, WriteOptions};
 use crate::formats::json::{LoadWarning, WorkbookFile};
@@ -32,6 +36,14 @@ pub struct CellData {
     pub display_unit: Option<String>,
     pub formula: Option<String>,
     pub warning: Option<String>,
+    /// What the grid shows: the value in the unit shown, with that unit
+    /// (`1,234.50 USD`, `15.00%`, `#ERROR: ...`); see `core::display`.
+    #[serde(default)]
+    pub display_text: String,
+    /// What an editor starts with: the formula, or the stored value with
+    /// its storage unit (`100 m`, `7%`); see `core::display`.
+    #[serde(default)]
+    pub edit_text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,7 +81,14 @@ fn value_to_data(value: &CellValue) -> CellValueData {
     }
 }
 
+/// A cell as stored. Its `display_text` is the stored value in the storage
+/// unit.
 pub fn cell_to_data(cell: &Cell) -> CellData {
+    cell_to_stored_data(cell, None)
+}
+
+/// [`cell_to_data`], recognising the currencies `preferences` has rates for.
+fn cell_to_stored_data(cell: &Cell, preferences: Option<&UnitPreferences>) -> CellData {
     let storage_unit = cell.storage_unit().canonical();
     let display_unit = cell.display_unit().canonical();
 
@@ -79,6 +98,13 @@ pub fn cell_to_data(cell: &Cell) -> CellData {
         display_unit: (display_unit != storage_unit).then(|| format_unit(display_unit)),
         formula: cell.formula().map(|s| s.to_string()),
         warning: cell.warning().map(|s| s.to_string()),
+        display_text: display::display_text(
+            cell.value(),
+            storage_unit,
+            unit_library(),
+            preferences,
+        ),
+        edit_text: display::edit_text(cell),
     }
 }
 
@@ -102,12 +128,27 @@ pub fn cell_to_data_with_mode(
         shown
     );
 
-    let (value, display_unit) = match shown {
+    let (value, display_unit, display_text) = match shown {
         Some(shown) => (
             CellValueData::Number { value: shown.value },
             Some(format_unit(&shown.unit)),
+            display::display_text(
+                &CellValue::Number(shown.value),
+                &shown.unit,
+                unit_library(),
+                Some(preferences),
+            ),
         ),
-        None => (value_to_data(cell.value()), None),
+        None => (
+            value_to_data(cell.value()),
+            None,
+            display::display_text(
+                cell.value(),
+                storage_unit,
+                unit_library(),
+                Some(preferences),
+            ),
+        ),
     };
 
     CellData {
@@ -116,7 +157,38 @@ pub fn cell_to_data_with_mode(
         display_unit,
         formula: cell.formula().map(|s| s.to_string()),
         warning: cell.warning().map(|s| s.to_string()),
+        display_text,
+        edit_text: display::edit_text(cell),
     }
+}
+
+/// The sheet a command acts on: `sheet_index` when given, otherwise the
+/// active sheet. An index past the last sheet is `sheet_not_found`.
+fn resolve_sheet(workbook: &Workbook, sheet_index: Option<usize>) -> Result<usize, CommandError> {
+    match sheet_index {
+        None => Ok(workbook.active_sheet_index()),
+        Some(index) if index < workbook.sheet_count() => Ok(index),
+        Some(index) => Err(WorkbookError::InvalidSheetIndex(index).into()),
+    }
+}
+
+/// The sheet [`resolve_sheet`] chooses.
+fn sheet_at(workbook: &Workbook, sheet_index: Option<usize>) -> Result<&Sheet, CommandError> {
+    let index = resolve_sheet(workbook, sheet_index)?;
+    workbook
+        .get_sheet(index)
+        .ok_or_else(|| WorkbookError::InvalidSheetIndex(index).into())
+}
+
+/// The sheet [`resolve_sheet`] chooses, mutably.
+fn sheet_at_mut(
+    workbook: &mut Workbook,
+    sheet_index: Option<usize>,
+) -> Result<&mut Sheet, CommandError> {
+    let index = resolve_sheet(workbook, sheet_index)?;
+    workbook
+        .get_sheet_mut(index)
+        .ok_or_else(|| WorkbookError::InvalidSheetIndex(index).into())
 }
 
 // Workbook operations (library functions, not Tauri commands)
@@ -137,7 +209,12 @@ pub fn get_workbook_info_impl(state: &AppState) -> Result<WorkbookInfo, CommandE
     })
 }
 
-pub fn get_sheet_cells_impl(state: &AppState) -> Result<Vec<(String, CellData)>, CommandError> {
+/// Every non-empty cell of a sheet (the active sheet when `sheet_index` is
+/// `None`), as shown under the workbook's display mode.
+pub fn get_sheet_cells_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+) -> Result<Vec<(String, CellData)>, CommandError> {
     state.with_workbook(|workbook| {
         let display_mode = workbook.display_preference();
         let preferences = workbook.unit_preferences();
@@ -145,7 +222,7 @@ pub fn get_sheet_cells_impl(state: &AppState) -> Result<Vec<(String, CellData)>,
         tracing::debug!("get_sheet_cells_impl: display_mode={:?}, metric_time={}, imperial_time={}, time_rate_unit={}",
             display_mode, preferences.metric_time, preferences.imperial_time, preferences.time_rate_unit);
 
-        let sheet = workbook.active_sheet();
+        let sheet = sheet_at(workbook, sheet_index)?;
         Ok(sheet
             .cell_addresses()
             .into_iter()
@@ -161,21 +238,38 @@ pub fn get_sheet_cells_impl(state: &AppState) -> Result<Vec<(String, CellData)>,
     })
 }
 
+/// Set a cell from what the user typed, on a sheet (the active sheet when
+/// `sheet_index` is `None`). A bare number typed over a number with a unit
+/// keeps that unit (`core::cell_input::parse_cell_entry_inheriting`).
 pub fn set_cell_impl(
     state: &AppState,
+    sheet_index: Option<usize>,
     address: String,
     value: String,
 ) -> Result<CellData, CommandError> {
-    state.with_workbook_mut(|workbook| set_cell_in(workbook, &address, &value))
+    state.with_workbook_mut(|workbook| set_cell_in(workbook, sheet_index, &address, &value, true))
+}
+
+/// [`set_cell_impl`] without keeping the old unit: the text is read exactly
+/// as typed, as if the cell had been empty.
+pub fn set_cell_as_typed_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    address: String,
+    value: String,
+) -> Result<CellData, CommandError> {
+    state.with_workbook_mut(|workbook| set_cell_in(workbook, sheet_index, &address, &value, false))
 }
 
 fn set_cell_in(
     workbook: &mut Workbook,
+    sheet_index: Option<usize>,
     address: &str,
     value: &str,
+    keep_unit: bool,
 ) -> Result<CellData, CommandError> {
     let addr = CellAddr::from_string(address)?;
-    let active_sheet_idx = workbook.active_sheet_index();
+    let sheet_idx = resolve_sheet(workbook, sheet_index)?;
 
     // Parse input to check for inline label definition
     let parsed_input = parse_label_input(value)?;
@@ -185,22 +279,30 @@ fn set_cell_in(
     // dirty. A label is registered only once the cell write has succeeded.
     match parsed_input {
         CellInput::Plain(content) => {
-            let cell = parse_cell_entry(&content, unit_library()).into_cell();
-            workbook.set_cell(active_sheet_idx, addr.clone(), cell)
+            let previous_unit = keep_unit
+                .then(|| workbook.get_sheet(sheet_idx)?.get(&addr))
+                .flatten()
+                .and_then(inherited_unit)
+                .cloned();
+            let cell =
+                parse_cell_entry_inheriting(&content, previous_unit.as_ref(), unit_library())
+                    .into_cell();
+            workbook.set_cell(sheet_idx, addr.clone(), cell)
         }
         CellInput::Labeled { label, content, .. } => {
             let cell = parse_cell_entry(&content, unit_library()).into_cell();
-            workbook.set_labeled_cell(active_sheet_idx, addr.clone(), &label, cell)
+            workbook.set_labeled_cell(sheet_idx, addr.clone(), &label, cell)
         }
     }?;
 
     // Return the updated cell (which may have been evaluated)
+    let preferences = workbook.unit_preferences();
     let updated_cell = workbook
-        .active_sheet()
-        .get(&addr)
+        .get_sheet(sheet_idx)
+        .and_then(|sheet| sheet.get(&addr))
         .ok_or_else(|| CommandError::internal("Cell not found after setting"))?;
 
-    Ok(cell_to_data(updated_cell))
+    Ok(cell_to_stored_data(updated_cell, Some(preferences)))
 }
 
 /// Save the open workbook as `.usheet`.
@@ -314,12 +416,22 @@ pub fn get_currencies_impl(state: &AppState) -> Result<Vec<String>, CommandError
     state.with_workbook(|workbook| Ok(workbook.unit_preferences().get_currencies()))
 }
 
-/// Get all units currently in use in the active sheet
-pub fn get_units_in_use_impl(state: &AppState) -> Result<Vec<String>, CommandError> {
+/// Every unit of the library, grouped by dimension, with a label each, for
+/// the unit preferences (see `core::display::unit_groups`).
+pub fn list_units_impl() -> Vec<UnitGroup> {
+    display::unit_groups(unit_library())
+}
+
+/// Get all units currently in use in a sheet (the active sheet when
+/// `sheet_index` is `None`)
+pub fn get_units_in_use_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+) -> Result<Vec<String>, CommandError> {
     use std::collections::HashSet;
 
     state.with_workbook(|workbook| {
-        let sheet = workbook.active_sheet();
+        let sheet = sheet_at(workbook, sheet_index)?;
         let mut units = HashSet::new();
 
         for addr in sheet.cell_addresses() {
@@ -334,12 +446,16 @@ pub fn get_units_in_use_impl(state: &AppState) -> Result<Vec<String>, CommandErr
     })
 }
 
-/// Get all base units currently in use in the active sheet
-pub fn get_base_units_in_use_impl(state: &AppState) -> Result<Vec<String>, CommandError> {
+/// Get all base units currently in use in a sheet (the active sheet when
+/// `sheet_index` is `None`)
+pub fn get_base_units_in_use_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+) -> Result<Vec<String>, CommandError> {
     use std::collections::HashSet;
 
     state.with_workbook(|workbook| {
-        let sheet = workbook.active_sheet();
+        let sheet = sheet_at(workbook, sheet_index)?;
         let mut base_units = HashSet::new();
 
         for addr in sheet.cell_addresses() {
@@ -354,13 +470,15 @@ pub fn get_base_units_in_use_impl(state: &AppState) -> Result<Vec<String>, Comma
     })
 }
 
-/// Get all cell addresses that contain a specific base unit
+/// Get all cell addresses of a sheet (the active sheet when `sheet_index`
+/// is `None`) that contain a specific base unit
 pub fn get_cells_with_base_unit_impl(
     state: &AppState,
+    sheet_index: Option<usize>,
     base_unit: &str,
 ) -> Result<Vec<String>, CommandError> {
     state.with_workbook(|workbook| {
-        let sheet = workbook.active_sheet();
+        let sheet = sheet_at(workbook, sheet_index)?;
         let mut matching_cells: Vec<String> = sheet
             .cell_addresses()
             .into_iter()
@@ -384,12 +502,13 @@ pub fn get_cells_with_base_unit_impl(
 /// Generate debug export text and copy to clipboard
 pub fn export_debug_to_clipboard_impl(
     state: &AppState,
+    sheet_index: Option<usize>,
     frontend_version: Option<String>,
     frontend_commit: Option<String>,
 ) -> Result<(), CommandError> {
     use super::error::ErrorKind;
 
-    let debug_text = get_debug_export_impl(state, frontend_version, frontend_commit)?;
+    let debug_text = get_debug_export_impl(state, sheet_index, frontend_version, frontend_commit)?;
 
     // Copy to clipboard using arboard
     use arboard::Clipboard;
@@ -403,17 +522,28 @@ pub fn export_debug_to_clipboard_impl(
     Ok(())
 }
 
-/// Generate debug export text for clipboard
+/// Generate debug export text for clipboard, listing the cells of a sheet
+/// (the active sheet when `sheet_index` is `None`)
 pub fn get_debug_export_impl(
     state: &AppState,
+    sheet_index: Option<usize>,
     frontend_version: Option<String>,
     frontend_commit: Option<String>,
 ) -> Result<String, CommandError> {
-    state.with_workbook(|workbook| Ok(debug_export(workbook, frontend_version, frontend_commit)))
+    state.with_workbook(|workbook| {
+        let sheet = sheet_at(workbook, sheet_index)?;
+        Ok(debug_export(
+            workbook,
+            sheet,
+            frontend_version,
+            frontend_commit,
+        ))
+    })
 }
 
 fn debug_export(
     workbook: &Workbook,
+    sheet: &Sheet,
     frontend_version: Option<String>,
     frontend_commit: Option<String>,
 ) -> String {
@@ -479,7 +609,6 @@ fn debug_export(
     ));
 
     // Get all cells
-    let sheet = workbook.active_sheet();
     let mut cell_addresses: Vec<_> = sheet.cell_addresses();
     cell_addresses.sort_by(|a, b| {
         // Sort by row first, then column
@@ -681,61 +810,92 @@ pub fn get_named_range_for_cell_impl(
 
 // Column and row sizing commands
 
+// Each takes the sheet to act on; `None` is the active sheet.
+
 /// Set the width of a column
 pub fn set_column_width_impl(
     state: &AppState,
+    sheet_index: Option<usize>,
     col: String,
     width: f64,
 ) -> Result<(), CommandError> {
     state.with_workbook_mut(|workbook| {
-        workbook.active_sheet_mut().set_column_width(col, width);
+        sheet_at_mut(workbook, sheet_index)?.set_column_width(col, width);
         workbook.mark_dirty();
         Ok(())
     })
 }
 
 /// Get the width of a column
-pub fn get_column_width_impl(state: &AppState, col: String) -> Result<Option<f64>, CommandError> {
-    state.with_workbook(|workbook| Ok(workbook.active_sheet().get_column_width(&col)))
+pub fn get_column_width_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    col: String,
+) -> Result<Option<f64>, CommandError> {
+    state.with_workbook(|workbook| Ok(sheet_at(workbook, sheet_index)?.get_column_width(&col)))
 }
 
 /// Set the height of a row
-pub fn set_row_height_impl(state: &AppState, row: usize, height: f64) -> Result<(), CommandError> {
+pub fn set_row_height_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    row: usize,
+    height: f64,
+) -> Result<(), CommandError> {
     state.with_workbook_mut(|workbook| {
-        workbook.active_sheet_mut().set_row_height(row, height);
+        sheet_at_mut(workbook, sheet_index)?.set_row_height(row, height);
         workbook.mark_dirty();
         Ok(())
     })
 }
 
 /// Get the height of a row
-pub fn get_row_height_impl(state: &AppState, row: usize) -> Result<Option<f64>, CommandError> {
-    state.with_workbook(|workbook| Ok(workbook.active_sheet().get_row_height(row)))
+pub fn get_row_height_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    row: usize,
+) -> Result<Option<f64>, CommandError> {
+    state.with_workbook(|workbook| Ok(sheet_at(workbook, sheet_index)?.get_row_height(row)))
 }
 
-/// Get all custom column widths for the active sheet
+/// Get all custom column widths of a sheet
 pub fn get_all_column_widths_impl(
     state: &AppState,
+    sheet_index: Option<usize>,
 ) -> Result<std::collections::HashMap<String, f64>, CommandError> {
-    state.with_workbook(|workbook| Ok(workbook.active_sheet().get_all_column_widths().clone()))
+    state.with_workbook(|workbook| {
+        Ok(sheet_at(workbook, sheet_index)?
+            .get_all_column_widths()
+            .clone())
+    })
 }
 
-/// Get all custom row heights for the active sheet
+/// Get all custom row heights of a sheet
 pub fn get_all_row_heights_impl(
     state: &AppState,
+    sheet_index: Option<usize>,
 ) -> Result<std::collections::HashMap<usize, f64>, CommandError> {
-    state.with_workbook(|workbook| Ok(workbook.active_sheet().get_all_row_heights().clone()))
+    state.with_workbook(|workbook| {
+        Ok(sheet_at(workbook, sheet_index)?
+            .get_all_row_heights()
+            .clone())
+    })
 }
 
-// Column and row insert/delete implementations
+// Column and row insert/delete implementations, on a sheet (the active
+// sheet when `sheet_index` is `None`)
 //
 // These go through `Workbook`, which moves named ranges with their cells
 // (removing a name whose cell is deleted), recalculates every sheet and
 // marks the workbook dirty.
 
-fn structural_edit(state: &AppState, edit: StructuralEdit) -> Result<(), CommandError> {
+fn structural_edit(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    edit: StructuralEdit,
+) -> Result<(), CommandError> {
     state.with_workbook_mut(|workbook| {
-        let sheet_index = workbook.active_sheet_index();
+        let sheet_index = resolve_sheet(workbook, sheet_index)?;
         let removed = workbook.apply_structural_edit(sheet_index, edit)?;
         if !removed.is_empty() {
             tracing::info!("named ranges removed with their cells: {:?}", removed);
@@ -744,28 +904,52 @@ fn structural_edit(state: &AppState, edit: StructuralEdit) -> Result<(), Command
     })
 }
 
-pub fn insert_column_before_impl(state: &AppState, col: String) -> Result<(), CommandError> {
-    structural_edit(state, StructuralEdit::InsertColumnBefore(col))
+pub fn insert_column_before_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    col: String,
+) -> Result<(), CommandError> {
+    structural_edit(state, sheet_index, StructuralEdit::InsertColumnBefore(col))
 }
 
-pub fn insert_column_after_impl(state: &AppState, col: String) -> Result<(), CommandError> {
-    structural_edit(state, StructuralEdit::InsertColumnAfter(col))
+pub fn insert_column_after_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    col: String,
+) -> Result<(), CommandError> {
+    structural_edit(state, sheet_index, StructuralEdit::InsertColumnAfter(col))
 }
 
-pub fn insert_row_before_impl(state: &AppState, row: usize) -> Result<(), CommandError> {
-    structural_edit(state, StructuralEdit::InsertRowBefore(row))
+pub fn insert_row_before_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    row: usize,
+) -> Result<(), CommandError> {
+    structural_edit(state, sheet_index, StructuralEdit::InsertRowBefore(row))
 }
 
-pub fn insert_row_after_impl(state: &AppState, row: usize) -> Result<(), CommandError> {
-    structural_edit(state, StructuralEdit::InsertRowAfter(row))
+pub fn insert_row_after_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    row: usize,
+) -> Result<(), CommandError> {
+    structural_edit(state, sheet_index, StructuralEdit::InsertRowAfter(row))
 }
 
-pub fn delete_column_impl(state: &AppState, col: String) -> Result<(), CommandError> {
-    structural_edit(state, StructuralEdit::DeleteColumn(col))
+pub fn delete_column_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    col: String,
+) -> Result<(), CommandError> {
+    structural_edit(state, sheet_index, StructuralEdit::DeleteColumn(col))
 }
 
-pub fn delete_row_impl(state: &AppState, row: usize) -> Result<(), CommandError> {
-    structural_edit(state, StructuralEdit::DeleteRow(row))
+pub fn delete_row_impl(
+    state: &AppState,
+    sheet_index: Option<usize>,
+    row: usize,
+) -> Result<(), CommandError> {
+    structural_edit(state, sheet_index, StructuralEdit::DeleteRow(row))
 }
 
 // Example workbooks

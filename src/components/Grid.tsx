@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useId } from 'react';
 import type { Cell, CellAddress } from '../types/workbook';
 import { getCellAddress, colNumberToLetter, colLetterToNumber } from '../lib/address';
-import { formatCellValue } from '../lib/formatCell';
+import { isKeyForAnotherControl } from '../lib/keyboard';
 import { tauriApi } from '../api/tauri';
 import { errorMessage } from '../api/errors';
 import { ColumnContextMenu, RowContextMenu, ContextMenuPosition } from './GridContextMenu';
@@ -18,7 +18,13 @@ interface GridProps {
   selectedCell?: CellAddress | null;
   editingCell?: CellAddress | null;
   editValue?: string;
+  /**
+   * The text the current edit started with, captured when the edit started.
+   * The edit counts as modified while `editValue` differs from it.
+   */
+  editStartValue?: string;
   onEditValueChange?: (value: string) => void;
+  /** The sheet shown; sizes are read from and saved to it. */
   activeSheetIndex?: number;
   onInsertColumnBefore?: (col: string) => void;
   onInsertColumnAfter?: (col: string) => void;
@@ -48,6 +54,7 @@ export default function Grid({
   selectedCell,
   editingCell,
   editValue = '',
+  editStartValue = '',
   onEditValueChange,
   activeSheetIndex = 0,
   onInsertColumnBefore,
@@ -60,8 +67,6 @@ export default function Grid({
 }: GridProps) {
   const [isFormulaMode, setIsFormulaMode] = useState(false);
   const [pickerCell, setPickerCell] = useState<CellAddress | null>(null);
-  const [isDirty, setIsDirty] = useState(false);
-  const [initialEditValue, setInitialEditValue] = useState('');
   const [hoveredColumn, setHoveredColumn] = useState<string | null>(null);
   const [hoveredRow, setHoveredRow] = useState<number | null>(null);
   const [columnContextMenu, setColumnContextMenu] = useState<{
@@ -98,8 +103,8 @@ export default function Grid({
 
     const loadDimensions = async () => {
       try {
-        const widths = await tauriApi.getAllColumnWidths();
-        const heights = await tauriApi.getAllRowHeights();
+        const widths = await tauriApi.getAllColumnWidths(activeSheetIndex);
+        const heights = await tauriApi.getAllRowHeights(activeSheetIndex);
         setColumnWidths(widths);
         setRowHeights(heights);
       } catch (error) {
@@ -112,10 +117,6 @@ export default function Grid({
   // Focus and select input when editing starts (but not on every value change)
   useEffect(() => {
     if (editingCell) {
-      // Reset dirty state and save initial value when entering edit mode
-      setIsDirty(false);
-      setInitialEditValue(editValue);
-
       // Focus after a brief delay to ensure input is rendered
       setTimeout(() => {
         if (inputRef.current) {
@@ -124,17 +125,11 @@ export default function Grid({
         }
       }, 0);
     }
-    // Runs when editing starts or moves, not on every keystroke: editValue is
-    // read only to remember the value the edit started from.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingCell]);
 
-  // Track if the cell has been modified
-  useEffect(() => {
-    if (editingCell && editValue !== initialEditValue) {
-      setIsDirty(true);
-    }
-  }, [editValue, initialEditValue, editingCell]);
+  // Whether the edit changed the text it started with. Derived on every
+  // render, so it never lags behind the editor's value.
+  const isModified = editingCell != null && editValue !== editStartValue;
 
   // Update formula mode when edit value changes
   useEffect(() => {
@@ -187,6 +182,8 @@ export default function Grid({
       // Use ref to get the current value without stale closure issues
       const currentSelectedCell = selectedCellRef.current;
       if (editingCell || !currentSelectedCell || !onCellSelect) return;
+      // Keys typed into the formula bar, a dialog or a menu are not the grid's.
+      if (isKeyForAnotherControl(e, inputRef.current)) return;
 
       const currentColNum = colLetterToNumber(currentSelectedCell.col);
       let newCol: string | null = null;
@@ -335,16 +332,20 @@ export default function Grid({
     if (e.key === 'Tab') {
       e.preventDefault();
 
-      if (!isDirty && onCellSelect && onCellEdit && onCellDoubleClick) {
-        // If cell is not dirty, move to next/previous cell and enter edit mode
+      if (onCellSelect && onCellEdit && onCellDoubleClick) {
         const currentColNum = colLetterToNumber(col);
         const newColNum = e.shiftKey
           ? Math.max(1, currentColNum - 1)
           : Math.min(colCount, currentColNum + 1);
         const newCol = colNumberToLetter(newColNum);
 
-        // Cancel editing without saving (cell was not modified)
-        onCancelEdit?.({ col, row });
+        // A changed edit is committed, an untouched one is left alone;
+        // either way Tab moves on and starts editing the next cell.
+        if (isModified) {
+          onCellEdit({ col, row }, editValue);
+        } else {
+          onCancelEdit?.({ col, row });
+        }
         setTimeout(() => onCellDoubleClick({ col: newCol, row }), 50);
       }
       return;
@@ -403,7 +404,7 @@ export default function Grid({
         }
 
         // If cell was modified, save the edit; otherwise cancel without saving
-        if (isDirty) {
+        if (isModified) {
           onCellEdit({ col, row }, editValue);
         } else {
           onCancelEdit?.({ col, row });
@@ -567,14 +568,14 @@ export default function Grid({
       if (resizeState.type === 'column') {
         const width = columnWidths[resizeState.target as string] || 100;
         try {
-          await tauriApi.setColumnWidth(resizeState.target as string, width);
+          await tauriApi.setColumnWidth(resizeState.target as string, width, activeSheetIndex);
         } catch (error) {
           console.error('Error saving column width:', errorMessage(error));
         }
       } else {
         const height = rowHeights[resizeState.target as number] || 25;
         try {
-          await tauriApi.setRowHeight(resizeState.target as number, height);
+          await tauriApi.setRowHeight(resizeState.target as number, height, activeSheetIndex);
         } catch (error) {
           console.error('Error saving row height:', errorMessage(error));
         }
@@ -590,7 +591,7 @@ export default function Grid({
       document.removeEventListener('mousemove', handleMouseMove);
       document.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [resizeState, columnWidths, rowHeights, onLayoutChange]);
+  }, [resizeState, columnWidths, rowHeights, onLayoutChange, activeSheetIndex]);
 
   // The cell that takes part in the Tab order (roving tabIndex): the
   // selected cell, or A1 when nothing is selected.
@@ -768,7 +769,7 @@ export default function Grid({
                             </span>
                           )}
                           <span className={`flex-1 ${isNumeric ? 'text-right' : ''}`}>
-                            {cell ? formatCellValue(cell) : ''}
+                            {cell?.displayText ?? ''}
                           </span>
                           {hasWarning && (
                             <span
