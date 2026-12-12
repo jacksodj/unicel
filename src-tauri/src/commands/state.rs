@@ -188,7 +188,8 @@ impl AppState {
     /// `label` is computed from the workbook before the change. If `f`
     /// succeeds and advanced [`Workbook::revision`], the workbook as it was
     /// before becomes an undo step (and the redo steps are dropped); if `f`
-    /// fails or changed nothing, the history is untouched. Fails like
+    /// fails or changed nothing, the history is untouched, and whatever a
+    /// failing `f` had already changed is put back. Fails like
     /// [`AppState::with_workbook`].
     pub fn edit_workbook<T>(
         &self,
@@ -203,11 +204,23 @@ impl AppState {
         let label = label(workbook);
         let before = Snapshot::of(workbook);
         let revision = workbook.revision();
-        let result = f(workbook)?;
-        if workbook.revision() != revision {
-            history.record(label, before);
+        match f(workbook) {
+            Ok(result) => {
+                if workbook.revision() != revision {
+                    history.record(label, before);
+                }
+                Ok(result)
+            }
+            Err(error) => {
+                // A command that failed part-way leaves nothing behind.
+                if workbook.revision() != revision {
+                    if let Ok(restored) = before.restore(workbook) {
+                        *workbook = restored;
+                    }
+                }
+                Err(error)
+            }
         }
-        Ok(result)
     }
 
     /// Undo the latest step: the workbook goes back to how it was before
@@ -411,6 +424,8 @@ mod tests {
             },
         );
         assert!(failed.is_err());
+        // What the failed command had already done is put back.
+        assert_eq!(state.with_workbook(|wb| Ok(wb.sheet_count())).unwrap(), 1);
         state
             .edit_workbook(|_| "Nothing".to_string(), |_| Ok(()))
             .unwrap();
