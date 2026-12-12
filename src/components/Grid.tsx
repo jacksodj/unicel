@@ -34,6 +34,8 @@ interface GridProps {
   onDeleteRow?: (row: number) => void;
   /** Called after a column width or row height has been saved to the backend. */
   onLayoutChange?: () => void;
+  /** Changes when column widths or row heights may have changed in the backend (undo, redo). */
+  layoutVersion?: number;
 }
 
 interface ResizeState {
@@ -64,6 +66,7 @@ export default function Grid({
   onDeleteColumn,
   onDeleteRow,
   onLayoutChange,
+  layoutVersion = 0,
 }: GridProps) {
   const [isFormulaMode, setIsFormulaMode] = useState(false);
   const [pickerCell, setPickerCell] = useState<CellAddress | null>(null);
@@ -98,8 +101,9 @@ export default function Grid({
 
   // Load stored column widths and row heights
   useEffect(() => {
-    // Only load dimensions after cells are loaded (indicates sheet is ready)
-    if (cells.size === 0) return;
+    // Only load dimensions after cells are loaded (indicates sheet is ready),
+    // or when told they changed
+    if (cells.size === 0 && layoutVersion === 0) return;
 
     const loadDimensions = async () => {
       try {
@@ -112,7 +116,7 @@ export default function Grid({
       }
     };
     loadDimensions();
-  }, [activeSheetIndex, cells.size]);
+  }, [activeSheetIndex, cells.size, layoutVersion]);
 
   // Focus and select input when editing starts (but not on every value change)
   useEffect(() => {

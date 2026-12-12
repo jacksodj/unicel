@@ -9,8 +9,9 @@
 
 use super::error::CommandError;
 // Re-exported so `commands::workbook::AppState` keeps working.
-pub use super::state::AppState;
+pub use super::state::{AppState, HistoryState};
 use crate::core::{
+    address::{column_to_number, number_to_column},
     cell::{Cell, CellValue},
     cell_input::{
         inherited_unit, parse_cell_entry, parse_cell_entry_inheriting,
@@ -247,7 +248,10 @@ pub fn set_cell_impl(
     address: String,
     value: String,
 ) -> Result<CellData, CommandError> {
-    state.with_workbook_mut(|workbook| set_cell_in(workbook, sheet_index, &address, &value, true))
+    state.edit_workbook(
+        |_| cell_edit_label(&address, &value),
+        |workbook| set_cell_in(workbook, sheet_index, &address, &value, true),
+    )
 }
 
 /// [`set_cell_impl`] without keeping the old unit: the text is read exactly
@@ -258,7 +262,22 @@ pub fn set_cell_as_typed_impl(
     address: String,
     value: String,
 ) -> Result<CellData, CommandError> {
-    state.with_workbook_mut(|workbook| set_cell_in(workbook, sheet_index, &address, &value, false))
+    state.edit_workbook(
+        |_| cell_edit_label(&address, &value),
+        |workbook| set_cell_in(workbook, sheet_index, &address, &value, false),
+    )
+}
+
+/// The undo label of a cell edit: "Edit B3", or "Clear B3" for empty text.
+fn cell_edit_label(address: &str, value: &str) -> String {
+    let cell = CellAddr::from_string(address)
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| address.to_string());
+    if value.trim().is_empty() {
+        format!("Clear {}", cell)
+    } else {
+        format!("Edit {}", cell)
+    }
 }
 
 fn set_cell_in(
@@ -366,10 +385,20 @@ pub fn set_display_mode_impl(state: &AppState, mode: String) -> Result<(), Comma
         .ok_or_else(|| CommandError::invalid_input(format!("Invalid display mode: {}", mode)))?;
 
     tracing::info!("Setting display mode to: {:?}", display_mode);
-    state.with_workbook_mut(|workbook| {
-        workbook.set_display_preference(display_mode);
-        Ok(())
-    })
+    state.edit_workbook(
+        |_| {
+            let shown = match display_mode {
+                DisplayPreference::AsEntered => "As Entered",
+                DisplayPreference::Metric => "Metric",
+                DisplayPreference::Imperial => "Imperial",
+            };
+            format!("Switch display to {}", shown)
+        },
+        |workbook| {
+            workbook.set_display_preference(display_mode);
+            Ok(())
+        },
+    )
 }
 
 /// The workbook's display mode, as `set_display_mode` takes it.
@@ -387,7 +416,10 @@ pub fn update_unit_preferences_impl(
 ) -> Result<(), CommandError> {
     tracing::info!("update_unit_preferences_impl called with: metric_time={}, imperial_time={}, time_rate_unit={}",
         preferences.metric_time, preferences.imperial_time, preferences.time_rate_unit);
-    state.with_workbook_mut(|workbook| Ok(workbook.set_unit_preferences(preferences)?))
+    state.edit_workbook(
+        |_| "Change unit preferences".to_string(),
+        |workbook| Ok(workbook.set_unit_preferences(preferences)?),
+    )
 }
 
 /// Choose `"CGS"` or `"MKS"`; the metric length and mass preferences follow
@@ -395,10 +427,13 @@ pub fn update_unit_preferences_impl(
 pub fn set_metric_system_impl(state: &AppState, system: String) -> Result<(), CommandError> {
     let metric_system = MetricSystem::from_name(&system)
         .ok_or_else(|| CommandError::invalid_input(format!("Invalid metric system: {}", system)))?;
-    state.with_workbook_mut(|workbook| {
-        workbook.set_metric_system(metric_system);
-        Ok(())
-    })
+    state.edit_workbook(
+        |_| format!("Use {} units", system),
+        |workbook| {
+            workbook.set_metric_system(metric_system);
+            Ok(())
+        },
+    )
 }
 
 /// Set a display currency rate (units of `currency` per US dollar). It
@@ -409,7 +444,10 @@ pub fn set_currency_rate_impl(
     currency: String,
     rate: f64,
 ) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| Ok(workbook.set_currency_rate(currency, rate)?))
+    state.edit_workbook(
+        |_| format!("Set {} rate", currency),
+        |workbook| Ok(workbook.set_currency_rate(currency.clone(), rate)?),
+    )
 }
 
 pub fn get_currencies_impl(state: &AppState) -> Result<Vec<String>, CommandError> {
@@ -674,7 +712,7 @@ pub fn export_to_excel_impl(state: &AppState, path: String) -> Result<(), Comman
     Ok(())
 }
 
-/// Set the active sheet by index
+/// Set the active sheet by index. Not an undoable change.
 pub fn set_active_sheet_impl(state: &AppState, index: usize) -> Result<(), CommandError> {
     state.with_workbook_mut(|workbook| {
         workbook.set_active_sheet(index)?;
@@ -688,7 +726,10 @@ pub fn set_active_sheet_impl(state: &AppState, index: usize) -> Result<(), Comma
 
 /// Add a new sheet to the workbook
 pub fn add_sheet_impl(state: &AppState) -> Result<usize, CommandError> {
-    state.with_workbook_mut(|workbook| Ok(workbook.add_sheet()))
+    state.edit_workbook(
+        |_| "Add sheet".to_string(),
+        |workbook| Ok(workbook.add_sheet()),
+    )
 }
 
 /// Rename a sheet
@@ -697,15 +738,27 @@ pub fn rename_sheet_impl(
     index: usize,
     new_name: String,
 ) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| Ok(workbook.rename_sheet(index, new_name)?))
+    state.edit_workbook(
+        |workbook| match workbook.get_sheet(index) {
+            Some(sheet) => format!("Rename sheet {} to {}", sheet.name(), new_name),
+            None => format!("Rename sheet to {}", new_name),
+        },
+        |workbook| Ok(workbook.rename_sheet(index, new_name.clone())?),
+    )
 }
 
 /// Delete a sheet (cannot delete last sheet)
 pub fn delete_sheet_impl(state: &AppState, index: usize) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| {
-        workbook.remove_sheet(index)?;
-        Ok(())
-    })
+    state.edit_workbook(
+        |workbook| match workbook.get_sheet(index) {
+            Some(sheet) => format!("Delete sheet {}", sheet.name()),
+            None => "Delete sheet".to_string(),
+        },
+        |workbook| {
+            workbook.remove_sheet(index)?;
+            Ok(())
+        },
+    )
 }
 
 /// Check if a sheet has any data (non-empty cells)
@@ -763,7 +816,10 @@ pub fn create_named_range_impl(
     cell_address: String,
 ) -> Result<(), CommandError> {
     let addr = CellAddr::from_string(&cell_address)?;
-    state.with_workbook_mut(|workbook| Ok(workbook.create_named_range(name, sheet_index, addr)?))
+    state.edit_workbook(
+        |_| format!("Create name {}", name),
+        |workbook| Ok(workbook.create_named_range(name.clone(), sheet_index, addr)?),
+    )
 }
 
 /// Rename a named range. Fails if the new name is invalid or taken.
@@ -772,12 +828,18 @@ pub fn rename_named_range_impl(
     old_name: String,
     new_name: String,
 ) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| Ok(workbook.rename_named_range(&old_name, &new_name)?))
+    state.edit_workbook(
+        |_| format!("Rename name {} to {}", old_name, new_name),
+        |workbook| Ok(workbook.rename_named_range(&old_name, &new_name)?),
+    )
 }
 
 /// Delete a named range
 pub fn delete_named_range_impl(state: &AppState, name: String) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| Ok(workbook.remove_named_range(&name)?))
+    state.edit_workbook(
+        |_| format!("Delete name {}", name),
+        |workbook| Ok(workbook.remove_named_range(&name)?),
+    )
 }
 
 /// Get information about a specific named range
@@ -819,11 +881,14 @@ pub fn set_column_width_impl(
     col: String,
     width: f64,
 ) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| {
-        sheet_at_mut(workbook, sheet_index)?.set_column_width(col, width);
-        workbook.mark_dirty();
-        Ok(())
-    })
+    state.edit_workbook(
+        |_| format!("Resize column {}", col),
+        |workbook| {
+            sheet_at_mut(workbook, sheet_index)?.set_column_width(col.clone(), width);
+            workbook.mark_dirty();
+            Ok(())
+        },
+    )
 }
 
 /// Get the width of a column
@@ -842,11 +907,14 @@ pub fn set_row_height_impl(
     row: usize,
     height: f64,
 ) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| {
-        sheet_at_mut(workbook, sheet_index)?.set_row_height(row, height);
-        workbook.mark_dirty();
-        Ok(())
-    })
+    state.edit_workbook(
+        |_| format!("Resize row {}", row),
+        |workbook| {
+            sheet_at_mut(workbook, sheet_index)?.set_row_height(row, height);
+            workbook.mark_dirty();
+            Ok(())
+        },
+    )
 }
 
 /// Get the height of a row
@@ -894,14 +962,40 @@ fn structural_edit(
     sheet_index: Option<usize>,
     edit: StructuralEdit,
 ) -> Result<(), CommandError> {
-    state.with_workbook_mut(|workbook| {
-        let sheet_index = resolve_sheet(workbook, sheet_index)?;
-        let removed = workbook.apply_structural_edit(sheet_index, edit)?;
-        if !removed.is_empty() {
-            tracing::info!("named ranges removed with their cells: {:?}", removed);
-        }
-        Ok(())
-    })
+    let label = structural_edit_label(&edit);
+    state.edit_workbook(
+        |_| label,
+        |workbook| {
+            let sheet_index = resolve_sheet(workbook, sheet_index)?;
+            let removed = workbook.apply_structural_edit(sheet_index, edit)?;
+            if !removed.is_empty() {
+                tracing::info!("named ranges removed with their cells: {:?}", removed);
+            }
+            Ok(())
+        },
+    )
+}
+
+/// The undo label of a row or column edit, naming the row or column the
+/// edit inserts or deletes ("Insert row 5" for inserting after row 4).
+fn structural_edit_label(edit: &StructuralEdit) -> String {
+    let next_column = |col: &str| {
+        column_to_number(col)
+            .ok()
+            .and_then(|n| number_to_column(n + 1).ok())
+    };
+    let column = |col: &str| col.to_uppercase();
+    match edit {
+        StructuralEdit::InsertRowBefore(row) => format!("Insert row {}", row),
+        StructuralEdit::InsertRowAfter(row) => format!("Insert row {}", row.saturating_add(1)),
+        StructuralEdit::DeleteRow(row) => format!("Delete row {}", row),
+        StructuralEdit::InsertColumnBefore(col) => format!("Insert column {}", column(col)),
+        StructuralEdit::InsertColumnAfter(col) => match next_column(col) {
+            Some(next) => format!("Insert column {}", next),
+            None => format!("Insert column after {}", column(col)),
+        },
+        StructuralEdit::DeleteColumn(col) => format!("Delete column {}", column(col)),
+    }
 }
 
 pub fn insert_column_before_impl(
@@ -950,6 +1044,26 @@ pub fn delete_row_impl(
     row: usize,
 ) -> Result<(), CommandError> {
     structural_edit(state, sheet_index, StructuralEdit::DeleteRow(row))
+}
+
+// Undo and redo (see `AppState::edit_workbook` for what is recorded)
+
+/// Undo the latest change. Returns its label ("Edit B3"); `invalid_input`
+/// "Nothing to undo" if there is none. The workbook is rebuilt and
+/// recalculated as a load does, and marked unsaved.
+pub fn undo_impl(state: &AppState) -> Result<String, CommandError> {
+    state.undo()
+}
+
+/// Redo the latest undone change. Returns its label; `invalid_input`
+/// "Nothing to redo" if there is none.
+pub fn redo_impl(state: &AppState) -> Result<String, CommandError> {
+    state.redo()
+}
+
+/// Whether Undo and Redo can run, and the labels of what they would do.
+pub fn get_history_state_impl(state: &AppState) -> Result<HistoryState, CommandError> {
+    state.history_state()
 }
 
 // Example workbooks

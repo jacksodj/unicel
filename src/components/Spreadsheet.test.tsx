@@ -21,6 +21,9 @@ class FakeBackend {
   sheetNames = ['Sheet1'];
   activeSheet = 0;
   setCellError: unknown = null;
+  /** Undo and redo steps: a label and the cells on the other side of the step. */
+  undoSteps: Array<{ label: string; cells: Map<string, CellData> }> = [];
+  redoSteps: Array<{ label: string; cells: Map<string, CellData> }> = [];
   calls: Array<[string, Record<string, unknown> | undefined]> = [];
 
   handle = async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
@@ -30,6 +33,8 @@ class FakeBackend {
         this.name = String(args?.name);
         this.dirty = false;
         this.cells.clear();
+        this.undoSteps = [];
+        this.redoSteps = [];
         return null;
       case 'get_workbook_info':
         return {
@@ -54,6 +59,8 @@ class FakeBackend {
           display_text: String(args?.value),
           edit_text: String(args?.value),
         };
+        this.undoSteps.push({ label: `Edit ${String(args?.address)}`, cells: new Map(this.cells) });
+        this.redoSteps = [];
         this.cells.set(String(args?.address), data);
         this.dirty = true;
         return data;
@@ -89,6 +96,29 @@ class FakeBackend {
           ],
         ]);
         return null;
+      case 'get_history_state': {
+        const undo = this.undoSteps[this.undoSteps.length - 1];
+        const redo = this.redoSteps[this.redoSteps.length - 1];
+        return {
+          can_undo: undo !== undefined,
+          can_redo: redo !== undefined,
+          undo_label: undo?.label ?? null,
+          redo_label: redo?.label ?? null,
+        };
+      }
+      case 'undo':
+      case 'redo': {
+        const [from, to] =
+          command === 'undo' ? [this.undoSteps, this.redoSteps] : [this.redoSteps, this.undoSteps];
+        const step = from.pop();
+        if (!step) {
+          throw { kind: 'invalid_input', message: `Nothing to ${command}` };
+        }
+        to.push({ label: step.label, cells: this.cells });
+        this.cells = step.cells;
+        this.dirty = true;
+        return step.label;
+      }
       case 'get_display_mode':
         return this.displayMode;
       case 'get_load_warnings':
@@ -469,13 +499,139 @@ describe('sheets', () => {
 });
 
 describe('undo and redo', () => {
-  it('are shown disabled, since they are not available yet', async () => {
+  const undoButton = () => screen.getByRole('button', { name: /undo/i });
+  const redoButton = () => screen.getByRole('button', { name: /redo/i });
+
+  /**
+   * Edit a cell through the grid's editor, leaving it with an arrow key (which
+   * commits and selects the next cell without editing it), and wait for the
+   * edit to land.
+   */
+  async function editCell(address: string, text: string) {
+    await userEvent.click(document.querySelector(`[data-cell="${address}"]`)!);
+    const editor = await screen.findByRole('textbox', { name: `Edit cell ${address}` });
+    await userEvent.type(editor, `${text}{ArrowDown}`);
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: /^Edit cell/ })).not.toBeInTheDocument()
+    );
+    await waitFor(() => expect(backend.commands()).toContain('set_cell'));
+  }
+
+  it('are disabled with an explanation when there is nothing to undo or redo', async () => {
     await renderApp();
-    for (const name of [/undo/i, /redo/i]) {
-      const button = screen.getByRole('button', { name });
+    for (const [button, title] of [
+      [undoButton(), 'Nothing to undo'],
+      [redoButton(), 'Nothing to redo'],
+    ] as const) {
       expect(button).toBeDisabled();
       expect(button).toHaveAttribute('aria-disabled', 'true');
-      expect(button).toHaveAttribute('title', expect.stringMatching(/not available yet/));
+      expect(button).toHaveAttribute('title', title);
     }
+    expect(backend.commands()).toContain('get_history_state');
+  });
+
+  it('follow the history state and name the step', async () => {
+    await renderApp();
+    await editCell('C3', 'hello');
+
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+    expect(undoButton()).toHaveAttribute('title', 'Undo Edit C3');
+    expect(undoButton()).toHaveAttribute('aria-disabled', 'false');
+    expect(redoButton()).toBeDisabled();
+  });
+
+  it('undo with the button, reload the grid and say what was undone', async () => {
+    await renderApp();
+    await editCell('C3', 'hello');
+    await waitFor(() =>
+      expect(document.querySelector('[data-cell="C3"]')).toHaveTextContent('hello')
+    );
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+    const callsBefore = backend.calls.length;
+
+    await userEvent.click(undoButton());
+
+    expect(await screen.findByText('Undid Edit C3')).toBeInTheDocument();
+    const after = backend.commands().slice(callsBefore);
+    expect(after[0]).toBe('undo');
+    expect(after).toContain('get_sheet_cells');
+    expect(after).toContain('get_workbook_info');
+    await waitFor(() =>
+      expect(document.querySelector('[data-cell="C3"]')).not.toHaveTextContent('hello')
+    );
+    await waitFor(() => expect(redoButton()).toBeEnabled());
+    expect(redoButton()).toHaveAttribute('title', 'Redo Edit C3');
+    expect(undoButton()).toBeDisabled();
+
+    await userEvent.click(redoButton());
+    expect(await screen.findByText('Redid Edit C3')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.querySelector('[data-cell="C3"]')).toHaveTextContent('hello')
+    );
+  });
+
+  it('Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes while the grid has focus', async () => {
+    await renderApp();
+    await editCell('C3', 'hello');
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+    const cell = document.querySelector('[data-cell="C3"]')!;
+
+    await act(async () => {
+      fireEvent.keyDown(cell, { key: 'z', ctrlKey: true });
+    });
+    expect(await screen.findByText('Undid Edit C3')).toBeInTheDocument();
+    expect(backend.commands()).toContain('undo');
+
+    await waitFor(() => expect(redoButton()).toBeEnabled());
+    await act(async () => {
+      fireEvent.keyDown(cell, { key: 'y', ctrlKey: true });
+    });
+    expect(await screen.findByText('Redid Edit C3')).toBeInTheDocument();
+
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'z', metaKey: true });
+    });
+    await waitFor(() => expect(redoButton()).toBeEnabled());
+    await act(async () => {
+      fireEvent.keyDown(cell, { key: 'Z', ctrlKey: true, shiftKey: true });
+    });
+    await waitFor(() => expect(backend.commands().filter((c) => c === 'redo')).toHaveLength(2));
+  });
+
+  it('leaves Ctrl+Z to the cell editor and the formula bar', async () => {
+    await renderApp();
+    await editCell('C3', 'hello');
+    await waitFor(() => expect(undoButton()).toBeEnabled());
+
+    // In the cell editor
+    await userEvent.click(document.querySelector('[data-cell="C4"]')!);
+    const editor = await screen.findByRole('textbox', { name: 'Edit cell C4' });
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+    });
+    expect(backend.commands()).not.toContain('undo');
+    await userEvent.type(editor, '{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('textbox', { name: 'Edit cell C4' })).not.toBeInTheDocument()
+    );
+
+    // In the formula bar
+    const formulaBar = screen.getByPlaceholderText('Select a cell to edit...');
+    await userEvent.click(formulaBar);
+    await act(async () => {
+      fireEvent.keyDown(formulaBar, { key: 'z', ctrlKey: true });
+      fireEvent.keyDown(formulaBar, { key: 'y', ctrlKey: true });
+    });
+    expect(backend.commands()).not.toContain('undo');
+    expect(backend.commands()).not.toContain('redo');
+  });
+
+  it('does nothing on Ctrl+Z when there is nothing to undo', async () => {
+    await renderApp();
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    });
+    expect(backend.commands()).not.toContain('undo');
   });
 });

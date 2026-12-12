@@ -12,9 +12,17 @@ import LoadWarningsDialog from './LoadWarningsDialog';
 import type { Cell, CellAddress, DisplayMode } from '../types/workbook';
 import { getCellAddress } from '../lib/address';
 import { isKeyForAnotherControl } from '../lib/keyboard';
-import { tauriApi, LoadWarning } from '../api/tauri';
+import { tauriApi, HistoryState, LoadWarning } from '../api/tauri';
 import { toCell } from '../api/cells';
 import { errorMessage } from '../api/errors';
+
+/** Nothing to undo or redo: the state before the backend has answered. */
+const NO_HISTORY: HistoryState = {
+  can_undo: false,
+  can_redo: false,
+  undo_label: null,
+  redo_label: null,
+};
 
 interface ToastMessage {
   id: string;
@@ -85,6 +93,12 @@ export default function Spreadsheet() {
   const [displayMode, setDisplayMode] = useState<DisplayMode>('AsEntered');
   // Mirrors the backend's dirty flag (WorkbookInfo.is_dirty); only ever set from it.
   const [isDirty, setIsDirty] = useState(false);
+  // Mirrors the backend's undo history (get_history_state); re-read wherever
+  // the dirty flag is.
+  const [historyState, setHistoryState] = useState<HistoryState>(NO_HISTORY);
+  // Bumped after an undo or redo so the grid re-reads column widths and row
+  // heights, which a step can change without changing the cells.
+  const [layoutVersion, setLayoutVersion] = useState(0);
   const [loadWarnings, setLoadWarnings] = useState<LoadWarning[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -125,13 +139,25 @@ export default function Spreadsheet() {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   };
 
+  /** Re-read what Undo and Redo would do. */
+  const refreshHistoryState = useCallback(async () => {
+    try {
+      setHistoryState(await tauriApi.getHistoryState());
+    } catch (error) {
+      console.error('Failed to read the undo history:', errorMessage(error));
+      setHistoryState(NO_HISTORY);
+    }
+  }, []);
+
   /**
-   * Reload the cells of a sheet, the sheet names and the display mode. With
-   * no sheet (after New, Open or deleting a sheet) the sheet shown is the
-   * one the backend made active.
+   * Reload the cells of a sheet, the sheet names, the display mode and the
+   * undo history. With no sheet (after New, Open, an undo or deleting a
+   * sheet) the sheet shown is the one the backend made active. Resolves to
+   * the sheet shown and its cells, or null if reading them failed.
    */
   const loadCellsFromBackend = useCallback(
-    async (sheetIndex?: number) => {
+    async (sheetIndex?: number): Promise<{ index: number; cells: Map<string, Cell> } | null> => {
+      void refreshHistoryState();
       try {
         const [workbookInfo, mode] = await Promise.all([
           tauriApi.getWorkbookInfo(),
@@ -151,24 +177,30 @@ export default function Spreadsheet() {
         setIsDirty(workbookInfo.is_dirty);
         // The display mode is saved with the workbook; follow the open file.
         setDisplayMode(mode);
+        return { index, cells: newCells };
       } catch (error) {
         addToast(`Failed to load cells: ${errorMessage(error)}`, 'error');
+        return null;
       }
     },
-    [addToast]
+    [addToast, refreshHistoryState]
   );
 
   const dismissLoadWarnings = useCallback(() => setLoadWarnings([]), []);
 
-  /** Re-read the backend's unsaved-changes flag after a change that does not reload cells. */
+  /**
+   * Re-read the backend's unsaved-changes flag and undo history after a
+   * change that does not reload cells.
+   */
   const refreshDirtyFlag = useCallback(async () => {
+    void refreshHistoryState();
     try {
       const info = await tauriApi.getWorkbookInfo();
       setIsDirty(info.is_dirty);
     } catch (error) {
       console.error('Failed to read workbook state:', errorMessage(error));
     }
-  }, []);
+  }, [refreshHistoryState]);
 
   // Initialize workbook on mount
   useEffect(() => {
@@ -393,12 +425,48 @@ export default function Spreadsheet() {
     return cell?.storageUnit || cell?.displayUnit;
   };
 
+  /**
+   * Undo or redo one step, then reload everything a step can change (cells,
+   * sheets, display mode, sizes, the selected cell's name) as after opening
+   * a file.
+   */
+  const handleHistoryStep = async (direction: 'undo' | 'redo') => {
+    try {
+      const label = direction === 'undo' ? await tauriApi.undo() : await tauriApi.redo();
+      setEditingCell(null);
+      setKeepUnit(false);
+      setEditingNamedRange(false);
+      const shown = await loadCellsFromBackend();
+      setLayoutVersion((version) => version + 1);
+      if (shown && selectedCell) {
+        const cellAddr = getCellAddress(selectedCell.col, selectedCell.row);
+        setFormulaBarValue(shown.cells.get(cellAddr)?.editText ?? '');
+        try {
+          setCellNamedRange(await tauriApi.getNamedRangeForCell(shown.index, cellAddr));
+        } catch (error) {
+          console.error('Error fetching named range:', errorMessage(error));
+          setCellNamedRange(null);
+        }
+      }
+      addToast(`${direction === 'undo' ? 'Undid' : 'Redid'} ${label}`, 'success');
+    } catch (error) {
+      addToast(`Failed to ${direction}: ${errorMessage(error)}`, 'error');
+      await refreshHistoryState();
+    }
+  };
+
+  const handleUndo = () => handleHistoryStep('undo');
+  const handleRedo = () => handleHistoryStep('redo');
+
   const handleOpenPreferences = () => {
     setShowPreferences(true);
   };
 
   const handleClosePreferences = () => {
     setShowPreferences(false);
+    // Choosing CGS or MKS applies at once, and Cancel restores what the
+    // dialog opened with: both are steps in the history.
+    refreshDirtyFlag();
   };
 
   const handleSavePreferences = async () => {
@@ -590,7 +658,7 @@ export default function Spreadsheet() {
       if (
         hasData &&
         !confirm(
-          `Are you sure you want to delete sheet "${sheetName}"? This action cannot be undone.`
+          `Are you sure you want to delete sheet "${sheetName}"? You can undo this with Undo.`
         )
       ) {
         return;
@@ -705,8 +773,19 @@ export default function Spreadsheet() {
     shortcutHandlerRef.current = (e: KeyboardEvent) => {
       // Check for Ctrl/Cmd key combinations
       const isMod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
 
-      if (isMod && e.key === 'Tab') {
+      if (isMod && !e.altKey && (key === 'z' || key === 'y')) {
+        // Ctrl/Cmd+Z undoes; Ctrl/Cmd+Y and Ctrl/Cmd+Shift+Z redo. In the cell
+        // editor, the formula bar, any other text field or a dialog the keys
+        // belong to that control (the browser's own text undo).
+        if (editingCell || isKeyForAnotherControl(e)) return;
+        e.preventDefault();
+        const redo = key === 'y' || e.shiftKey;
+        if (redo ? historyState.can_redo : historyState.can_undo) {
+          handleHistoryStep(redo ? 'redo' : 'undo');
+        }
+      } else if (isMod && e.key === 'Tab') {
         // Ctrl+Tab (or Cmd+Tab on Mac) cycles through sheet tabs
         e.preventDefault();
         if (sheetNames.length > 1) {
@@ -801,6 +880,9 @@ export default function Spreadsheet() {
           onExportExcel={handleExportExcel}
           onOpenExampleDialog={handleOpenExampleDialog}
           isDirty={isDirty}
+          historyState={historyState}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
         />
 
         {/* Formula bar */}
@@ -940,6 +1022,7 @@ export default function Spreadsheet() {
             onDeleteColumn={handleDeleteColumn}
             onDeleteRow={handleDeleteRow}
             onLayoutChange={refreshDirtyFlag}
+            layoutVersion={layoutVersion}
           />
         </div>
 

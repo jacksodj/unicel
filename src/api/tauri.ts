@@ -52,6 +52,16 @@ export interface NamedRangeInfo {
   cell_address: string;
 }
 
+/** What Undo and Redo would do (`commands::HistoryState`). */
+export interface HistoryState {
+  can_undo: boolean;
+  can_redo: boolean;
+  /** The step Undo would undo ("Edit B3"), if any. */
+  undo_label: string | null;
+  /** The step Redo would redo, if any. */
+  redo_label: string | null;
+}
+
 /** Something in a loaded file that could not be read as written (`formats::json::LoadWarning`). */
 export interface LoadWarning {
   /** The sheet concerned, as named in the file. */
@@ -208,6 +218,23 @@ export const tauriApi = {
 
   async getNamedRangeForCell(sheetIndex: number, cellAddress: string): Promise<string | null> {
     return invoke('get_named_range_for_cell', { sheetIndex, cellAddress });
+  },
+
+  // Undo and redo. Every change to the workbook's content, structure, sizes
+  // or preferences is one step; loading or creating a workbook clears them.
+
+  /** Undo the latest change; resolves to its label ("Edit B3"). */
+  async undo(): Promise<string> {
+    return invoke('undo');
+  },
+
+  /** Redo the latest undone change; resolves to its label. */
+  async redo(): Promise<string> {
+    return invoke('redo');
+  },
+
+  async getHistoryState(): Promise<HistoryState> {
+    return invoke('get_history_state');
   },
 
   // Column and row sizing
