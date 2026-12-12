@@ -596,16 +596,12 @@ It skips with a notice where `ssconvert` is not installed.
 
 - Examples (141 formulas), fidelity workbook (89, with and without cached
   results) and date and money formulas (26): every cell agrees.
-- All registered functions with awkward arguments (1,668 formulas): 1,627
-  agree. The other 41 are five places where Gnumeric 1.12 does not follow
-  what Microsoft documents for Excel, and where Unicel and LibreOffice do:
-  `MAXIFS`/`MINIFS` with no match (Excel 0, Gnumeric `#DIV/0!`), `FACT` of
-  a fraction (Excel truncates), `GCD`/`LCM` of a fraction below 1 (Excel
-  0), `RANK` of a number not in the list (Excel `#N/A`), and `INDEX` into
-  a single cell with one index. The test names each rule, matches only
-  that function with that specific Gnumeric answer, and asserts the count,
-  so a new disagreement cannot hide behind one. The export is not bent to
-  suit these: Excel is the target.
+- All registered functions with awkward arguments: every exported formula
+  agrees. At first 41 cells differed, in five places where Gnumeric 1.12
+  does not follow what Microsoft documents for Excel and where Unicel and
+  LibreOffice do. They were first excused by named rules in the test;
+  since D53 the export writes a portable form or the value there instead,
+  and the test has no exceptions.
 - One export change came out of it: the `DATEDIF` unit is written in
   lower case (`"y"`, not `"Y"`). Excel and LibreOffice accept either;
   Gnumeric only lower case.
@@ -836,15 +832,38 @@ cd src-tauri && cargo run --example excel_check -- <output directory>
 ```
 
 writes nine workbooks (fidelity, cross-sheet, dates and money, the five
-examples, all functions): 2,206 formulas. In each, `B1` should be 0.
-- The sheet itself is tested: recalculated by LibreOffice it reports 0
-  failures in every workbook, by Gnumeric only the 41 known deviations
-  (D44), and a planted wrong value is reported as 1 failure by both.
+examples, all functions): 2,151 formulas. In each, `B1` should be 0.
+- The sheet itself is tested: recalculated by LibreOffice and by Gnumeric
+  it reports 0 failures in every workbook (D53), and a planted wrong value
+  is reported as 1 failure by both.
 - Numbers match to nine significant digits (or 1e-8 near zero), the
   tolerance the automated checks use. Clock and random-number formulas and
   text containing control characters are left out.
 - If Excel reports a difference, the row names the sheet, cell, Unicel
   formula and exported formula.
+
+### D53. The export is portable to Gnumeric too: no exceptions left
+
+**Decided** (revises D44's "the export is not bent to suit these"). The
+five places where Gnumeric answers differently from Excel are now handled
+the way D39 handles LibreOffice's: the export writes a form every
+application computes the same way, or the value with the reason noted.
+- `FACT` of a fraction is written `FACT(TRUNC(x))`.
+- `GCD`/`LCM` with an argument below 1 (which Excel reads as 0), `MAXIFS`/
+  `MINIFS` when no cell meets the criteria, `RANK` of a number not in the
+  list, and `INDEX` (or an `XLOOKUP` rewritten to it) into a single cell
+  are written as values.
+- In Excel nothing changes: the values are the ones Excel computes. Of the
+  awkward-argument test formulas, 55 more are now values (1,876 of them
+  remain formulas); the example workbooks are unaffected.
+- LibreOffice and Gnumeric both recalculate every exported formula of every
+  test workbook to Unicel's value, and both read `ALL MATCH` on every
+  self-check sheet (2,151 formulas).
+
+*Trade-off, for review:* a few edge-case formulas reach Excel as values
+rather than live formulas so that the same file computes identically in
+three applications. Reverting is deleting the five arms in
+`translate.rs::portable`.
 
 ## Function library
 
