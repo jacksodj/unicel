@@ -266,7 +266,9 @@ pub struct TranslateContext<'a> {
 pub fn translate(expr: &Expr, ctx: &TranslateContext<'_>) -> Translation {
     match (Translator { ctx }).expr(expr) {
         Ok(x) => {
-            if x.is_printable() {
+            if let Some(reason) = super::limits::excel_rejects(&x) {
+                Translation::ValueOnly { reason }
+            } else if x.is_printable() {
                 Translation::Formula(x.to_string())
             } else {
                 Translation::ValueOnly {

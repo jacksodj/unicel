@@ -20,6 +20,7 @@
 //! - `writer`: the plan to an xlsx file.
 
 pub mod conversions;
+pub mod limits;
 pub mod plain;
 pub mod plan;
 pub mod translate;

@@ -832,7 +832,7 @@ cd src-tauri && cargo run --example excel_check -- <output directory>
 ```
 
 writes nine workbooks (fidelity, cross-sheet, dates and money, the five
-examples, all functions): 2,151 formulas. In each, `B1` should be 0.
+examples, all functions): 2,148 formulas. In each, `B1` should be 0.
 - The sheet itself is tested: recalculated by LibreOffice and by Gnumeric
   it reports 0 failures in every workbook (D53), and a planted wrong value
   is reported as 1 failure by both.
@@ -864,6 +864,26 @@ application computes the same way, or the value with the reason noted.
 rather than live formulas so that the same file computes identically in
 three applications. Reverting is deleting the five arms in
 `translate.rs::portable`.
+
+### D54. The export checks every formula against Excel's own limits
+
+**Decided**, from the owner's first check in Microsoft Excel (D52): the
+all-functions workbook opened with "We found a problem with some content"
+and reported differences. The cause was three formulas Unicel, LibreOffice
+and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
+`COUNTA()` with no arguments. Excel removes such a formula when it
+"repairs" the file.
+- `formats/excel/limits.rs` holds what Excel accepts: the fewest and most
+  arguments of every function the export writes, the even/odd rule of the
+  `…IFS` family, 255 characters for a text inside a formula, 8,192 for a
+  formula, 64 levels of nesting. A formula outside them is exported as its
+  value with the reason noted.
+- A function name the table does not know is also exported as a value, and
+  a test asserts that no test workbook has one, so a new function cannot
+  reach Excel unchecked.
+- The self-checking workbooks now hold 2,148 formulas.
+- Still to confirm by the owner: that the regenerated all-functions
+  workbook opens in Excel without the repair prompt and reads `ALL MATCH`.
 
 ## Function library
 
