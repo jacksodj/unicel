@@ -39,7 +39,7 @@ docs/agents/                Issue-tracker, triage-label and domain notes for age
 
 ## Build, test and run
 
-Prerequisites: Rust stable, Node 18+ (CI uses 20), and on Linux the Tauri system packages (`libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`). `package-lock.json` is gitignored, so `npm install` resolves fresh each time.
+Prerequisites: Rust stable, Node 18+ (CI uses 20), and on Linux the Tauri system packages (`libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`). `package-lock.json` is committed; use `npm ci` for a reproducible install.
 
 ```bash
 npm install

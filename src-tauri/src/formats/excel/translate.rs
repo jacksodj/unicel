@@ -280,6 +280,25 @@ pub fn translate(expr: &Expr, ctx: &TranslateContext<'_>) -> Translation {
     }
 }
 
+/// What an exported formula computes differently in another spreadsheet
+/// application, if anything. The cell is still exported as a formula
+/// (Excel and LibreOffice compute it as Unicel does); the note tells the
+/// reader which application would show something else, and what.
+pub fn compatibility_note(expr: &Expr, ctx: &TranslateContext<'_>) -> Option<String> {
+    let translator = Translator { ctx };
+    let mut notes: Vec<&'static str> = Vec::new();
+    expr.walk(&mut |node| {
+        if let Expr::Function { name, args } = node {
+            if let Some(note) = translator.gnumeric_difference(&name.to_uppercase(), args) {
+                if !notes.contains(&note) {
+                    notes.push(note);
+                }
+            }
+        }
+    });
+    (!notes.is_empty()).then(|| notes.join(" "))
+}
+
 type Translated = Result<XExpr, String>;
 
 struct Translator<'c, 'a> {
@@ -689,10 +708,6 @@ impl Translator<'_, '_> {
     fn portable(&self, name: &str, args: &[Expr]) -> Option<Translated> {
         // A boolean is the number 1 or 0 to every date function.
         let number = |expr: &Expr| self.eval(expr).ok().and_then(|v| v.as_numeric());
-        let call = |name: &str, args: &[Expr]| Expr::Function {
-            name: name.to_string(),
-            args: args.to_vec(),
-        };
         match name {
             // Only the newest Excel has XLOOKUP (LibreOffice 24 and Excel
             // 2019 do not); an exact first-to-last lookup is INDEX/MATCH.
@@ -811,62 +826,6 @@ impl Translator<'_, '_> {
                     )
                 }),
 
-            // Excel drops the fraction of FACT's argument; Gnumeric
-            // interpolates. TRUNC makes every application drop it.
-            "FACT" => {
-                if !number(&args[0]).is_some_and(|n| n.fract() != 0.0) {
-                    return None;
-                }
-                Some(
-                    self.expr(&args[0])
-                        .map(|x| XExpr::Call("TRUNC".to_string(), vec![x]))
-                        .map(|x| XExpr::Call("FACT".to_string(), vec![x])),
-                )
-            }
-
-            // Excel reads an argument below 1 as 0 and answers; Gnumeric
-            // refuses a zero.
-            "GCD" | "LCM" => {
-                let zero = |expr: &Expr| number(expr).is_some_and(|n| n.abs() < 1.0);
-                (args.iter().any(zero) || zero(&call(name, args))).then(|| {
-                    Err("an argument below 1 is refused by other spreadsheet applications"
-                        .to_string())
-                })
-            }
-
-            // With nothing meeting the criteria Excel answers 0 and
-            // Gnumeric an error.
-            "MAXIFS" | "MINIFS" => {
-                let matches = number(&call("COUNTIFS", &args[1..]));
-                (matches == Some(0.0)).then(|| {
-                    Err(
-                        "no cell meets the criteria; spreadsheet applications answer differently"
-                            .to_string(),
-                    )
-                })
-            }
-
-            // Excel answers #N/A for a number that is not in the list;
-            // Gnumeric gives it a rank.
-            "RANK" => matches!(
-                self.eval(&call(name, args)),
-                Err(EvalError::NotAvailable(_))
-            )
-            .then(|| {
-                Err(
-                    "the number is not in the list; spreadsheet applications answer differently"
-                        .to_string(),
-                )
-            }),
-
-            // Excel reads INDEX into a single cell; Gnumeric does not.
-            "INDEX" => self.is_single_cell(&args[0]).then(|| {
-                Err(
-                    "INDEX into a single cell is refused by other spreadsheet applications"
-                        .to_string(),
-                )
-            }),
-
             // With several most-frequent values, applications disagree on
             // which one MODE returns.
             "MODE" => self.mode_is_tied(args).then(|| {
@@ -895,11 +854,6 @@ impl Translator<'_, '_> {
                 return Err("the lookup text contains wildcard characters".to_string());
             }
         }
-        if self.is_single_cell(&args[2]) {
-            return Err(
-                "INDEX into a single cell is refused by other spreadsheet applications".to_string(),
-            );
-        }
         let found = XExpr::Call(
             "INDEX".to_string(),
             vec![
@@ -925,10 +879,12 @@ impl Translator<'_, '_> {
 
     /// Whether more than one value shares the highest count among the
     /// numbers `MODE` would read.
-    /// Whether a reference argument is one cell (`A1`, `Sheet2!A1`, or a
-    /// range of one cell).
-    fn is_single_cell(&self, expr: &Expr) -> bool {
-        match expr {
+    /// The five places where Gnumeric 1.12 answers differently from Excel
+    /// (and from LibreOffice and Unicel). See D44 and D53.
+    fn gnumeric_difference(&self, name: &str, args: &[Expr]) -> Option<&'static str> {
+        let number = |expr: &Expr| self.eval(expr).ok().and_then(|v| v.as_numeric());
+        let call = |name: &str, args: &[Expr]| Expr::function(name, args.to_vec());
+        let single_cell = |expr: &Expr| match expr {
             Expr::CellRef { .. } => true,
             Expr::SheetRef { reference, .. } if matches!(**reference, Expr::CellRef { .. }) => true,
             _ => matches!(
@@ -937,6 +893,37 @@ impl Translator<'_, '_> {
                     if range.first_col() == range.last_col()
                         && range.first_row() == range.last_row()
             ),
+        };
+        match name {
+            "FACT" if args.len() == 1 && number(&args[0]).is_some_and(|n| n.fract() != 0.0) => {
+                Some("Gnumeric interpolates FACT of a fraction; Excel drops the fraction.")
+            }
+            "GCD" | "LCM"
+                if args.iter().any(|a| number(a).is_some_and(|n| n.abs() < 1.0))
+                    || number(&call(name, args)) == Some(0.0) =>
+            {
+                Some("Gnumeric gives #NUM! for GCD or LCM with an argument below 1; Excel reads it as 0.")
+            }
+            "MAXIFS" | "MINIFS"
+                if args.len() >= 3 && number(&call("COUNTIFS", &args[1..])) == Some(0.0) =>
+            {
+                Some("Gnumeric gives #DIV/0! for MAXIFS or MINIFS when nothing meets the criteria; Excel gives 0.")
+            }
+            "RANK"
+                if matches!(
+                    self.eval(&call(name, args)),
+                    Err(EvalError::NotAvailable(_))
+                ) =>
+            {
+                Some("Gnumeric gives a rank for a number that is not in the list; Excel gives #N/A.")
+            }
+            "INDEX" if !args.is_empty() && single_cell(&args[0]) => {
+                Some("Gnumeric gives #REF! for INDEX into a single cell; Excel returns the cell.")
+            }
+            "XLOOKUP" if args.len() >= 3 && single_cell(&args[2]) => {
+                Some("Gnumeric gives #REF! for INDEX into a single cell; Excel returns the cell.")
+            }
+            _ => None,
         }
     }
 

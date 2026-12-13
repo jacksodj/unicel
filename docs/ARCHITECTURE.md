@@ -153,8 +153,8 @@ an `Excel Check` sheet that reports, in whatever application opens them,
 how many formulas differ from Unicel's values (D52): the way to verify in
 Excel itself.
 `tests/excel_gnumeric.rs` does the same with Gnumeric (`ssconvert`), an
-unrelated implementation; where it departs from Excel the export writes a
-portable form or the value (D53), so both tests assert exact agreement.
+unrelated implementation, with its five known departures from Excel named
+and counted (D44, D53).
 
 **Portability.** Where spreadsheet applications disagree (`XLOOKUP`
 support, two-digit years, dates before March 1900, tied modes, fractional
