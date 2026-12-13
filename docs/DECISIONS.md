@@ -860,6 +860,11 @@ criteria; Excel gives 0."). The Gnumeric test asserts that every cell it
 excuses has one. Gnumeric is treated as the one departing: Excel is the
 reference, and LibreOffice agrees with it in all five.
 
+**Confirmed by the owner in Microsoft Excel (13 December 2026):** with
+those formulas live again, the all-functions workbook reads 0 differences
+of 1,916 formulas, `ALL MATCH`. Excel computes the five cases as Unicel
+and LibreOffice do.
+
 ### D54. The export checks every formula against Excel's own limits
 
 **Decided**, from the owner's first check in Microsoft Excel (D52): the
