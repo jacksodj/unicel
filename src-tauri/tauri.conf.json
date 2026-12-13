@@ -1,6 +1,6 @@
 {
   "productName": "Unicel",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "identifier": "com.unicel.app",
   "build": {
     "beforeDevCommand": "npm run dev",

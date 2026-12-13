@@ -5,6 +5,50 @@ All notable changes to Unicel will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-13
+
+### Added
+- **Formula functions:** 159 functions, covering a 150-function baseline of
+  everyday Excel functions (math, statistics, logic, text, lookup, dates,
+  finance). See `docs/FUNCTIONS.md`.
+- **References to other sheets:** `=Sheet2!A1`, `=SUM('My Sheet'!A1:B3)`.
+- **Undo and redo** for every workbook change (Ctrl/Cmd+Z, Ctrl/Cmd+Y).
+- **Booleans:** comparisons and logical functions give `TRUE`/`FALSE`.
+- **Dates display as dates:** `=TODAY()` shows a date; type `2024-01-31`.
+- **MCP server:** range reads and writes, saving, and sheet selection work.
+- **Excel export check:** `cargo run --example excel_check` writes
+  workbooks that verify themselves in whatever application opens them.
+
+### Changed
+- **Incompatible units fail soft:** `5 m + 10 s` calculates on the raw
+  numbers, drops the unit and shows a warning.
+- **Formulas follow the workbook's currency rates**, as display does.
+- **Excel export rewritten:** every exported formula is checked to compute
+  Unicel's value, and is written as the value when Excel would reject it
+  or compute something else. Verified in Microsoft Excel, LibreOffice and
+  Gnumeric; cells another application computes differently carry a note.
+- **Sums and counts skip boolean cells**, as Excel does.
+- A temperature inside a compound unit converts by the size of the degree
+  (`1 C/s` is `1.8 F/s`).
+- File format 1.1 (booleans, date formats). Version 1.0 files still open;
+  files with booleans do not open in 0.5.1.
+- Saving writes to a temporary file first, so a crash cannot truncate a
+  workbook; loading reports what it could not read instead of dropping it.
+
+### Fixed
+- Named ranges follow their cells when rows, columns or sheets change.
+- Editing a cell inside a range recalculates formulas over that range.
+- Escape while editing no longer clears the cell; Backspace in the formula
+  bar no longer clears the selected cell.
+- Very large ranges (`SUM(A1:ZZZ9999)`) no longer hang.
+
+### Technical
+- One evaluator, one unit parser and one conversion service behind
+  documented interfaces (`docs/ARCHITECTURE.md`); decisions are logged in
+  `docs/DECISIONS.md`.
+- 1,113 Rust tests, including property-based checks, and 180 frontend
+  tests; `package-lock.json` is committed.
+
 ## [0.5.1] - 2025-10-17
 
 ### Added
