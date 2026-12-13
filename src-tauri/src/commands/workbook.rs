@@ -424,6 +424,8 @@ pub fn get_unit_preferences_impl(state: &AppState) -> Result<UnitPreferences, Co
     state.with_workbook(|workbook| Ok(workbook.unit_preferences().clone()))
 }
 
+/// Replace the unit preferences. If the currency rates change, every
+/// formula on every sheet is recalculated at the new rates.
 pub fn update_unit_preferences_impl(
     state: &AppState,
     preferences: UnitPreferences,
@@ -450,9 +452,9 @@ pub fn set_metric_system_impl(state: &AppState, system: String) -> Result<(), Co
     )
 }
 
-/// Set a display currency rate (units of `currency` per US dollar). It
-/// changes how currencies are shown, not formula results (see
-/// `core::conversion`).
+/// Set a currency rate (units of `currency` per US dollar). Display and
+/// formulas both convert at it, so every formula on every sheet is
+/// recalculated; undo restores the rate and the values in one step.
 pub fn set_currency_rate_impl(
     state: &AppState,
     currency: String,

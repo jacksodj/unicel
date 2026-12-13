@@ -539,7 +539,9 @@ impl WorkbookData {
         workbook.set_display_preference(display_preference.unwrap_or_default());
         workbook.settings_mut().auto_recalculate = self.settings.auto_recalculate;
         workbook.settings_mut().show_warnings = self.settings.show_warnings;
-        if let Err(e) = workbook.set_unit_preferences(self.settings.unit_preferences.clone()) {
+        // Formulas convert currencies at these rates; the recalculation at
+        // the end of loading uses them.
+        if let Err(e) = workbook.restore_unit_preferences(self.settings.unit_preferences.clone()) {
             warnings.push(LoadWarning::workbook(format!(
                 "The unit preferences could not be used ({}); the defaults apply.",
                 e

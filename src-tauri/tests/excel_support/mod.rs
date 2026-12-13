@@ -383,6 +383,41 @@ pub fn cross_sheet_workbook() -> Book {
     b
 }
 
+/// Currency arithmetic in a workbook whose rates a user set: EUR at 0.5
+/// per US dollar, and GBP without a rate (so at the library's 1.27 USD).
+/// Every formula converts between currencies; the export must apply the
+/// workbook's rates, not the library's. Sheet 0 is `Sheet1`, sheet 1
+/// `Other`.
+pub fn user_rates_workbook() -> Book {
+    let mut b = Book::new();
+    let mut preferences = b.workbook.unit_preferences().clone();
+    preferences.currency_rates.insert("EUR".to_string(), 0.5);
+    preferences.currency_rates.remove("GBP");
+    b.workbook.set_unit_preferences(preferences).unwrap();
+    b.num("A1", 100.0, "USD")
+        .num("A2", 60.0, "EUR")
+        .num("A3", 10.0, "GBP")
+        .num("A4", 2.0, "USD/hr")
+        .num("A5", 3.0, "EUR/hr");
+    b.formula("B1", "=A1 + A2")
+        .formula("B2", "=A2 + A1")
+        .formula("B3", "=A2 - A3")
+        .formula("B4", "=SUM(A1:A3)")
+        .formula("B5", "=AVERAGE(A1:A2)")
+        .formula("B6", "=MAX(A1:A3)")
+        .formula("B7", "=IF(A1 > A2, 1, 0)")
+        .formula("B8", "=CONVERT(A1, 1EUR)")
+        .formula("B9", "=A1 / A2")
+        .formula("B10", "=A4 + A5")
+        .formula("B11", "=A5 * 1month + A1")
+        .formula("B12", "=$100 + 50EUR")
+        .formula("B13", "=CONVERT(A3, 1EUR)");
+    b.add_sheet("Other");
+    b.formula("A1", "=Sheet1!A2 + Sheet1!A1")
+        .formula("A2", "=SUM(Sheet1!A2:A3) * 2");
+    b
+}
+
 /// Every registered function called with a handful of generic argument
 /// shapes, one call per cell in column E. Returns the cells and the
 /// function each one calls.
@@ -592,13 +627,15 @@ pub fn dates_and_money_plan() -> (ExportPlan, usize) {
 }
 
 /// Every workbook the export checks cover, planned: the fidelity workbook,
-/// cross-sheet formulas, dates and money, the example workbooks and every
+/// cross-sheet formulas, dates and money, currencies at user-set rates, the
+/// example workbooks and every
 /// registered function. File-name stem and plan.
 pub fn check_plans() -> Vec<(String, ExportPlan)> {
     let mut plans = vec![
         ("fidelity".to_string(), fidelity_workbook().plan()),
         ("cross_sheet".to_string(), cross_sheet_workbook().plan()),
         ("dates_and_money".to_string(), dates_and_money_plan().0),
+        ("user_rates".to_string(), user_rates_workbook().plan()),
     ];
     plans.extend(
         example_plans()

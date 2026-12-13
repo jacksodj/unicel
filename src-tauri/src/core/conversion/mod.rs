@@ -17,11 +17,10 @@
 //! **Currency rates.** Display converts with [`display_converter`]: the
 //! rates in [`UnitPreferences::currency_rates`] (units per US dollar)
 //! override the unit library's fixed rate for that currency, and a currency
-//! without one falls back to the library. Formula arithmetic does not use
-//! these rates: formulas (`=A1 + 5USD`, `CONVERT`) keep the library's fixed
-//! rates, so changing a rate changes what is shown, never what is stored.
-//! Whether formulas should follow the workbook's rates too is an open
-//! decision for the owner.
+//! without one falls back to the library. Formulas in a workbook convert at
+//! the same rates by the same rule (`formula::arithmetic::formula_converter`
+//! is given the workbook's preferences), so a displayed value and a formula
+//! over the same cells agree; changing a rate recalculates the workbook.
 
 use crate::core::settings::UnitPreferences;
 use crate::core::units::{
@@ -30,7 +29,8 @@ use crate::core::units::{
 use crate::core::workbook::DisplayPreference;
 
 impl RateSource for UnitPreferences {
-    /// The workbook's display rate for a currency (units per US dollar).
+    /// The workbook's rate for a currency (units per US dollar), used by
+    /// display and formulas alike.
     fn units_per_usd(&self, currency: &str) -> Option<f64> {
         self.currency_rate(currency)
     }

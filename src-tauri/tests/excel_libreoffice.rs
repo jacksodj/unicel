@@ -314,6 +314,20 @@ fn libreoffice_agrees_on_cross_sheet_formulas() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
+/// Currency arithmetic at rates a user set: LibreOffice, on plain numbers
+/// and the Conversions sheet's factors, recalculates Unicel's values.
+#[test]
+fn libreoffice_agrees_on_user_currency_rates() {
+    let Some(soffice) = soffice() else {
+        println!("NOTICE: soffice is not on PATH; skipping the LibreOffice check");
+        return;
+    };
+    let plans = vec![("user rates".to_string(), user_rates_workbook().plan())];
+    let (compared, mismatches) = check_with_libreoffice(&soffice, "user-rates", &plans);
+    assert_eq!(compared, 11, "every exported formula was compared");
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
 #[test]
 fn libreoffice_agrees_on_the_example_workbooks() {
     let Some(soffice) = soffice() else {
