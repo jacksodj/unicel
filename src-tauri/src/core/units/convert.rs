@@ -28,10 +28,11 @@
 //!
 //! A converter reads currency rates from a [`RateSource`] it is given.
 //! [`Converter::new`] uses [`LibraryRates`], the unit library's fixed rates;
-//! [`Converter::with_rates`] lets a rate source (the workbook's display
-//! rates) override them. Formulas use `Converter::new`, display uses the
-//! workbook's rates: which rates a caller converts with is the one argument
-//! it passes here.
+//! [`Converter::with_rates`] lets a rate source (the workbook's currency
+//! rates) override them. Display and the formulas of a workbook both use the
+//! workbook's rates; a formula evaluated without a workbook uses the
+//! library's: which rates a caller converts with is the one argument it
+//! passes here.
 //!
 //! # Guarantees
 //!

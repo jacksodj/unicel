@@ -1,6 +1,6 @@
 //! Unit preferences: which unit each dimension is shown in under the Metric
 //! and Imperial display modes, the period rates are shown per, the preferred
-//! currency and the currency rates used for display.
+//! currency and the currency rates that display and formulas convert at.
 //!
 //! They belong to a workbook (`WorkbookSettings::unit_preferences`) and are
 //! saved in its `.usheet` file.
@@ -53,13 +53,12 @@ impl MetricSystem {
     }
 }
 
-/// How many units of each default currency one US dollar buys, for display.
+/// How many units of each default currency one US dollar buys.
 ///
 /// EUR and GBP are the inverses of the unit library's fixed rates
-/// (1 EUR = 1.08 USD, 1 GBP = 1.27 USD), so that out of the box a converted
-/// display agrees with formula arithmetic; a test keeps them in step. The
-/// library has no JPY, CAD or AUD, so those rates are the UI's starting
-/// values only.
+/// (1 EUR = 1.08 USD, 1 GBP = 1.27 USD), so that out of the box a workbook
+/// converts as the library does; a test keeps them in step. The library has
+/// no JPY, CAD or AUD, so those rates are the UI's starting values.
 const DEFAULT_CURRENCY_RATES: [(&str, f64); 6] = [
     ("USD", 1.0),
     ("EUR", 1.0 / 1.08),
@@ -98,11 +97,11 @@ pub struct UnitPreferences {
     /// Preferred currency
     pub currency: String, // e.g., "USD", "EUR", "GBP"
 
-    /// Currency rates for display: units of each currency per US dollar,
-    /// e.g. {"EUR": 0.92, "GBP": 0.79}. Display conversion between two
-    /// currencies uses these where set and the unit library's fixed rate
-    /// otherwise (see `core::conversion`). Formula arithmetic always uses the
-    /// library's fixed rates.
+    /// Currency rates: units of each currency per US dollar, e.g.
+    /// {"EUR": 0.92, "GBP": 0.79}. Display conversion and formula
+    /// arithmetic between two currencies both use these where set and the
+    /// unit library's fixed rate otherwise (see `core::conversion` and
+    /// `formula::arithmetic::formula_converter`).
     pub currency_rates: HashMap<String, f64>,
 
     /// Temperature preference for metric
@@ -170,7 +169,7 @@ impl UnitPreferences {
         self.metric_system = system;
     }
 
-    /// The display rate set for a currency code (units per US dollar).
+    /// The rate set for a currency code (units per US dollar).
     pub fn currency_rate(&self, currency: &str) -> Option<f64> {
         self.currency_rates.get(currency).copied()
     }

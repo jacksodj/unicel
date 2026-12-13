@@ -480,15 +480,35 @@ impl Workbook {
 
     /// Replace the unit preferences, after checking every currency rate.
     /// Marks the workbook dirty if they change; on error nothing changes.
+    ///
+    /// Formulas convert currencies at these rates, so when the rates change
+    /// every formula on every sheet is recalculated.
     pub fn set_unit_preferences(
         &mut self,
         preferences: UnitPreferences,
     ) -> Result<(), SettingsError> {
         preferences.validate()?;
         if self.settings.unit_preferences != preferences {
+            let rates_changed =
+                self.settings.unit_preferences.currency_rates != preferences.currency_rates;
             self.settings.unit_preferences = preferences;
             self.mark_dirty();
+            if rates_changed {
+                self.recalculate_everything();
+            }
         }
+        Ok(())
+    }
+
+    /// Replace the unit preferences without recalculating, for a loader
+    /// that recalculates everything once it has read the whole file.
+    /// Checks every rate as [`Workbook::set_unit_preferences`] does.
+    pub(crate) fn restore_unit_preferences(
+        &mut self,
+        preferences: UnitPreferences,
+    ) -> Result<(), SettingsError> {
+        preferences.validate()?;
+        self.settings.unit_preferences = preferences;
         Ok(())
     }
 
@@ -499,8 +519,10 @@ impl Workbook {
         self.mark_dirty();
     }
 
-    /// Set one display currency rate (units of `currency` per US dollar).
-    /// Marks the workbook dirty; a rejected rate changes nothing.
+    /// Set one currency rate (units of `currency` per US dollar), used by
+    /// display and by formulas alike. Marks the workbook dirty and
+    /// recalculates every formula on every sheet; a rejected rate changes
+    /// nothing.
     pub fn set_currency_rate(
         &mut self,
         currency: impl Into<String>,
@@ -510,6 +532,7 @@ impl Workbook {
             .unit_preferences
             .set_currency_rate(currency.into(), rate)?;
         self.mark_dirty();
+        self.recalculate_everything();
         Ok(())
     }
 
@@ -1216,7 +1239,9 @@ impl Workbook {
 
     /// Evaluate an expression as a formula cell on sheet `sheet_index`
     /// holding it would be evaluated: references to other sheets and named
-    /// ranges read the cells' current values. Tools that need the engine's
+    /// ranges read the cells' current values, and currencies convert at the
+    /// workbook's rates (its unit preferences, as display does; a currency
+    /// without one at the unit library's rate). Tools that need the engine's
     /// verdict on part of a formula (the Excel exporter asks for the unit of
     /// each operand) use this.
     pub fn evaluate_expr(&self, sheet_index: usize, expr: &Expr) -> Result<EvalResult, EvalError> {
@@ -1230,7 +1255,9 @@ impl Workbook {
             workbook: self,
             sheet: sheet_index,
         };
-        Evaluator::with_context(sheet.library(), &context).eval(expr)
+        Evaluator::with_context(sheet.library(), &context)
+            .with_rates(&self.settings.unit_preferences)
+            .eval(expr)
     }
 
     /// Resolve all named ranges to their current values

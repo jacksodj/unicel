@@ -453,9 +453,8 @@ defaults; the format version is unchanged.
   with `no_workbook` when nothing is open.
 - **Currency rates now do something, for display only.** A rate set in the
   preferences dialog is used when a value is shown in another currency.
-  Formula arithmetic still uses the unit library's fixed rates. Whether
-  formulas should follow the user's rates too is an owner decision: it
-  would make a formula's result depend on a preference.
+  Formula arithmetic used the unit library's fixed rates until the owner
+  decided otherwise (D57).
 - The default EUR and GBP rates changed from 0.92 and 0.79 to the
   library's own (1/1.08 and 1/1.27), so what is displayed out of the box
   did not change.
@@ -920,7 +919,7 @@ and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
 
 Put to the owner one at a time; each answer is the owner's.
 - **Formulas follow the workbook's currency rates** (closes the question
-  left by D37 and D48). Implemented separately; see D57.
+  left by D37 and D48). See D57.
 - **The user guide's copyright line** reads "© 2025 Dennis J. Licensed
   under MIT OR Apache-2.0." The LICENSE files are unchanged.
 - **`package-lock.json` is committed.** Installs are reproducible and the
@@ -932,6 +931,31 @@ Put to the owner one at a time; each answer is the owner's.
 
 Owner to-dos are tracked as `needs-human` issues, not here
 (`docs/agents/issue-tracker.md`).
+
+### D57. Formulas follow the workbook's currency rates (owner decision)
+
+**Decided by the owner, 13 December 2026.** A formula converts between
+currencies at the rates saved in the workbook's preferences, exactly as
+display does, so a displayed value and a formula over the same cells
+always agree. A currency the workbook has no rate for uses the library's
+rate, in both.
+- The rates reach the evaluator as an explicit parameter
+  (`Evaluator::with_rates`, `Arithmetic::with_rates`); the workbook passes
+  its preferences. A sheet evaluated on its own keeps the library's rates.
+- Changing a rate recalculates every formula on every sheet and is one
+  undo step. Loading a file recalculates at the file's rates.
+- The Excel export's currency factors are the rates in use, shown on the
+  Conversions sheet. The MCP conversion tools answer at the workbook's
+  rates.
+- With default preferences nothing changes: the default EUR and GBP rates
+  are the library's.
+
+*Behaviour change:* in a workbook where a rate was changed, formulas
+mixing currencies now give different results (at EUR 0.5 per dollar,
+`=100 EUR + 5 USD` is 102.5 EUR).
+
+*Not done:* JPY, CAD and AUD have default rates in the preferences but are
+not units in the library, so neither display nor formulas convert them.
 
 ## Function library
 
@@ -1058,6 +1082,4 @@ large ranges are read sparsely (D46).
 
 ### O11. From the second architecture review, not yet done
 
-**Resolved** (D36 to D38, D43, D45, D47 to D49), except:
-- Whether formulas should use the user's currency rates (D37, D48). This
-  is the owner's call.
+**Resolved** (D36 to D38, D43, D45, D47 to D49, D57).

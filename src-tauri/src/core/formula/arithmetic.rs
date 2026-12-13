@@ -46,8 +46,13 @@
 //! # Conversion
 //! Every conversion (aligning operands, cancelling across scales) goes
 //! through the unit conversion service, [`Converter`], built by
-//! [`formula_converter`]: formulas convert currencies at the unit library's
-//! fixed rates, never at the workbook's display rates.
+//! [`formula_converter`] from the [`RateSource`] the arithmetic was given:
+//! inside a workbook that is the workbook's currency rates (its unit
+//! preferences), the same rates display converts with, so a formula and a
+//! displayed value always agree (the owner's decision of December 2026,
+//! which settles D37; see D57). A currency without a rate there, and arithmetic
+//! created without one ([`Arithmetic::new`]), use the unit library's fixed
+//! rates.
 //!
 //! # Warnings
 //! A fail-soft operation records its warning in the [`WarningSink`] the
@@ -60,7 +65,7 @@ use crate::core::units::algebra::transform_unit_exponents_in;
 use crate::core::units::algebra::{
     build_unit_from_symbols, cancel_and_convert_units, extract_unit_symbols, is_percentage_unit,
 };
-use crate::core::units::{Converter, Unit, UnitLibrary};
+use crate::core::units::{Converter, LibraryRates, RateSource, Unit, UnitLibrary};
 use crate::core::value_format::serial_in_days;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -68,15 +73,15 @@ use std::cmp::Ordering;
 /// Collects the warnings raised while one formula is evaluated.
 pub type WarningSink = RefCell<Vec<String>>;
 
-/// The converter formulas use: the unit library with its own fixed
-/// currency rates.
+/// The converter formulas use: the unit library, with currency rates from
+/// `rates` where it has one and the library's fixed rate otherwise.
 ///
-/// This is the one place that decides which currency rates formulas follow.
-/// Making formulas use the workbook's rates (an open decision, D37 and O11)
-/// means passing them here, `Converter::with_rates(library, rates)`, once
-/// the evaluator is given the workbook's preferences.
-pub fn formula_converter(library: &UnitLibrary) -> Converter<'_> {
-    Converter::new(library)
+/// Formulas follow the workbook's currency rates (owner decision, see D57): a workbook passes
+/// its unit preferences here, exactly as display does
+/// (`core::conversion::display_converter`), so one rule decides both. A
+/// formula evaluated without a workbook passes [`LibraryRates`].
+pub fn formula_converter<'a>(library: &'a UnitLibrary, rates: &'a dyn RateSource) -> Converter<'a> {
+    Converter::with_rates(library, rates)
 }
 
 /// Unit-aware arithmetic bound to a unit library.
@@ -87,21 +92,32 @@ pub struct Arithmetic<'a> {
 }
 
 impl<'a> Arithmetic<'a> {
-    /// Create arithmetic that converts with `library`. Warnings are attached
-    /// to the results of `add`/`subtract` only; use
-    /// [`Arithmetic::with_warnings`] to collect all of them.
+    /// Create arithmetic that converts with `library` at its fixed currency
+    /// rates. Warnings are attached to the results of `add`/`subtract` only;
+    /// use [`Arithmetic::with_warnings`] to collect all of them.
     pub fn new(library: &'a UnitLibrary) -> Self {
+        Self::with_rates(library, &LibraryRates)
+    }
+
+    /// Create arithmetic that converts currencies at `rates` (a workbook's
+    /// unit preferences), falling back to the library's fixed rates.
+    pub fn with_rates(library: &'a UnitLibrary, rates: &'a dyn RateSource) -> Self {
         Self {
-            converter: formula_converter(library),
+            converter: formula_converter(library, rates),
             warnings: None,
         }
     }
 
     /// Create arithmetic that also records every warning in `sink`.
     pub fn with_warnings(library: &'a UnitLibrary, sink: &'a WarningSink) -> Self {
+        Self::with_rates(library, &LibraryRates).recording(sink)
+    }
+
+    /// The same arithmetic, also recording every warning in `sink`.
+    pub fn recording(self, sink: &'a WarningSink) -> Self {
         Self {
-            converter: formula_converter(library),
             warnings: Some(sink),
+            ..self
         }
     }
 
