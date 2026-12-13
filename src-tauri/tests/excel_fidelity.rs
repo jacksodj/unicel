@@ -464,3 +464,52 @@ fn known_compatibility_differences_are_noted_on_the_cell() {
         assert_eq!(cell(&plan, 0, address).compatibility, None, "{address}");
     }
 }
+
+/// A workbook whose currency rates a user set (EUR at 0.5 per US dollar,
+/// GBP at the library's rate): every formula outside a mixed range is exported as a
+/// formula, the export recalculates to Unicel's values, and the factors on the
+/// Conversions sheet are the workbook's rates, not the library's.
+#[test]
+fn currency_formulas_export_at_the_workbooks_rates() {
+    let plan = user_rates_workbook().plan();
+    let tally = assert_fidelity(&plan);
+    // A range that mixes currencies is written as its value, as any range
+    // of mixed units is (the export does not convert inside a range).
+    for (sheet, address) in [(0, "B4"), (0, "B5"), (0, "B6"), (1, "A2")] {
+        let reason = cell(&plan, sheet, address).translation.clone();
+        assert_eq!(
+            reason.as_ref().and_then(|t| t.value_only_reason()),
+            Some("range mixes units"),
+            "{address}"
+        );
+    }
+    assert_eq!((tally.formulas, tally.values), (11, 4), "{tally:?}");
+    for row in [1, 2, 3, 7, 8, 9, 10, 11, 12, 13] {
+        formula_of(&plan, 0, &format!("B{row}"));
+    }
+    formula_of(&plan, 1, "A1");
+
+    // Unicel's values are at the workbook's rate: 60 EUR is 120 USD.
+    assert!(close(number(&plan, 0, "B1"), 220.0));
+    assert!(close(number(&plan, 0, "B8"), 50.0));
+    assert!(close(number(&plan, 0, "B13"), 10.0 * 1.27 * 0.5));
+
+    let factor = |from: &str, to: &str| {
+        plan.conversions
+            .iter()
+            .find(|entry| entry.from_unit == from && entry.to_unit == to)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no factor {from} -> {to} in {:#?}",
+                    plan.conversions
+                        .iter()
+                        .map(|e| (&e.from_unit, &e.to_unit, e.multiplier))
+                        .collect::<Vec<_>>()
+                )
+            })
+            .multiplier
+    };
+    assert!(close(factor("EUR", "USD"), 2.0));
+    assert!(close(factor("USD", "EUR"), 0.5));
+    assert!(close(factor("GBP", "EUR"), 1.27 * 0.5));
+}

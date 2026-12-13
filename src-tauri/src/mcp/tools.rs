@@ -10,7 +10,7 @@ use crate::core::{
     cell_input::parse_cell_entry,
     formula::arithmetic::formula_converter,
     table::CellAddr,
-    units::{parse_unit, Unit, UnitLibrary},
+    units::{parse_unit, RateSource, Unit, UnitLibrary},
     workbook::Workbook,
 };
 use serde_json::{json, Map, Value};
@@ -224,7 +224,10 @@ fn define_convert_value() -> ToolDefinition {
     ToolDefinition {
         name: "convert_value".to_string(),
         description: "Convert a value from one unit to another, simple or compound \
-            (e.g. 'm' to 'ft', 'USD/hr' to 'USD/month', '$' to 'EUR'), the way =CONVERT does"
+            (e.g. 'm' to 'ft', 'USD/hr' to 'USD/month', '$' to 'EUR'), the way =CONVERT does in \
+            the open workbook: currencies convert at the workbook's own currency rates (its unit \
+            preferences, which its formulas and display use), and a currency it has no rate for \
+            at the unit library's fixed rate"
             .to_string(),
         input_schema: json!({
             "type": "object",
@@ -251,9 +254,10 @@ fn define_convert_value() -> ToolDefinition {
 fn define_get_conversion_rate() -> ToolDefinition {
     ToolDefinition {
         name: "get_conversion_rate".to_string(),
-        description: "Get the conversion rate between two units (simple or compound). For an \
-            offset conversion such as temperature there is no single rate: the result gives the \
-            formula instead."
+        description: "Get the conversion rate between two units (simple or compound), as the \
+            open workbook's formulas convert: currency rates are the workbook's own (a currency it \
+            has no rate for uses the unit library's fixed rate). For an offset conversion such as \
+            temperature there is no single rate: the result gives the formula instead."
             .to_string(),
         input_schema: json!({
             "type": "object",
@@ -559,7 +563,15 @@ impl ToolHandler {
 
     fn handle_convert_value(&self, args: &Map<String, Value>) -> Result<Value, String> {
         let args: ConvertValueArgs = parse_args(args)?;
-        let rule = conversion_rule(&args.from_unit, &args.to_unit, &self.unit_library)?;
+        let rule = {
+            let workbook = self.lock_workbook()?;
+            conversion_rule(
+                &args.from_unit,
+                &args.to_unit,
+                &self.unit_library,
+                workbook.unit_preferences(),
+            )?
+        };
         let converted = rule.apply(args.value);
 
         let mut result = json!({
@@ -582,7 +594,15 @@ impl ToolHandler {
 
     fn handle_get_conversion_rate(&self, args: &Map<String, Value>) -> Result<Value, String> {
         let args: ConversionRateArgs = parse_args(args)?;
-        let rule = conversion_rule(&args.from_unit, &args.to_unit, &self.unit_library)?;
+        let rule = {
+            let workbook = self.lock_workbook()?;
+            conversion_rule(
+                &args.from_unit,
+                &args.to_unit,
+                &self.unit_library,
+                workbook.unit_preferences(),
+            )?
+        };
 
         let mut result = json!({
             "from_unit": args.from_unit,
@@ -851,11 +871,17 @@ fn tidy(value: f64) -> String {
     text.to_string()
 }
 
-/// Work out how `from` converts to `to`, the way `=CONVERT` does: both are
-/// read with the strict unit parser and must have the same dimension, and
-/// the value converts through the unit conversion service with the
-/// formulas' choice of currency rates ([`formula_converter`]).
-fn conversion_rule(from: &str, to: &str, library: &UnitLibrary) -> Result<ConversionRule, String> {
+/// Work out how `from` converts to `to`, the way `=CONVERT` does in the
+/// workbook whose currency rates are `rates`: both are read with the strict
+/// unit parser and must have the same dimension, and the value converts
+/// through the unit conversion service as formulas convert
+/// ([`formula_converter`]).
+fn conversion_rule(
+    from: &str,
+    to: &str,
+    library: &UnitLibrary,
+    rates: &dyn RateSource,
+) -> Result<ConversionRule, String> {
     let from_unit =
         parse_unit(from, library).map_err(|e| format!("Invalid unit '{}': {}", from, e))?;
     let to_unit = parse_unit(to, library).map_err(|e| format!("Invalid unit '{}': {}", to, e))?;
@@ -876,7 +902,7 @@ fn conversion_rule(from: &str, to: &str, library: &UnitLibrary) -> Result<Conver
             offset: 0.0,
         });
     }
-    let converter = formula_converter(library);
+    let converter = formula_converter(library, rates);
     let convert = |value: f64| {
         converter
             .convert_unit(value, &from_unit, &to_unit)
@@ -919,10 +945,12 @@ mod tests {
         );
     }
 
+    use crate::core::units::LibraryRates;
+
     #[test]
     fn offset_rule_is_described_as_a_formula() {
         let library = UnitLibrary::new();
-        let rule = conversion_rule("C", "F", &library).unwrap();
+        let rule = conversion_rule("C", "F", &library, &LibraryRates).unwrap();
         assert!((rule.scale - 1.8).abs() < 1e-9);
         assert!((rule.offset - 32.0).abs() < 1e-9);
         assert_eq!(rule.describe("C", "F"), "F = C × 1.8 + 32");

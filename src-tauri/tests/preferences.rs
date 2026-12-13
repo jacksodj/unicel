@@ -1,6 +1,6 @@
 //! Display mode and unit preferences belong to the workbook: the commands
 //! change the workbook (marking it unsaved), `.usheet` files keep them, and
-//! the display currency rates change what is shown, never formula results.
+//! the currency rates change what is shown and what formulas compute alike.
 
 use std::path::PathBuf;
 use unicel_lib::commands::workbook::{
@@ -225,35 +225,33 @@ fn a_file_with_a_bad_rate_loads_with_a_warning() {
 }
 
 #[test]
-fn a_user_currency_rate_changes_the_display_but_not_formulas() {
+fn a_user_currency_rate_changes_the_display_and_formulas_alike() {
     let state = with_workbook();
     set_cell_impl(&state, None, "A1".into(), "100 EUR".into()).unwrap();
     set_cell_impl(&state, None, "B1".into(), "=A1 + 5USD".into()).unwrap();
 
-    // Stored values: formulas use the unit library's fixed rate (1 EUR = 1.08 USD).
-    let formula_value = 100.0 + 5.0 / 1.08;
+    // Out of the box the workbook's EUR rate is the library's (1 EUR = 1.08 USD).
     let stored = cell(&state, "B1");
     assert_eq!(stored.storage_unit, "EUR");
-    assert!(close(number(&stored), formula_value), "{stored:?}");
+    assert!(close(number(&stored), 100.0 + 5.0 / 1.08), "{stored:?}");
 
-    // Metric mode shows currencies in the preferred currency (USD); out of
-    // the box at the library's rate.
+    // Metric mode shows currencies in the preferred currency (USD).
     set_display_mode_impl(&state, "Metric".into()).unwrap();
     let shown = cell(&state, "A1");
     assert_eq!(shown.display_unit.as_deref(), Some("USD"));
     assert!(close(number(&shown), 108.0), "{shown:?}");
 
-    // With a user rate of 0.5 EUR per USD, 100 EUR shows as 200 USD.
+    // With a user rate of 0.5 EUR per USD, 100 EUR shows as 200 USD, and
+    // the formula is recalculated at the same rate: 100 EUR + 5 USD is
+    // 102.5 EUR, shown as 205 USD.
     set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
     let shown = cell(&state, "A1");
     assert!(close(number(&shown), 200.0), "{shown:?}");
     let shown = cell(&state, "B1");
-    assert!(close(number(&shown), formula_value / 0.5), "{shown:?}");
+    assert!(close(number(&shown), 205.0), "{shown:?}");
 
-    // The formula's stored result is unchanged, also after recalculation.
-    set_cell_impl(&state, None, "B1".into(), "=A1 + 5USD".into()).unwrap();
     set_display_mode_impl(&state, "AsEntered".into()).unwrap();
     let stored = cell(&state, "B1");
     assert_eq!(stored.storage_unit, "EUR");
-    assert!(close(number(&stored), formula_value), "{stored:?}");
+    assert!(close(number(&stored), 102.5), "{stored:?}");
 }

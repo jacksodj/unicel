@@ -7,7 +7,15 @@
 //! directly in `conversion_service.rs`); these tests guard that every caller
 //! is wired to it: display (with the workbook's default rates), `+`,
 //! `CONVERT` and a cell's displayed value all agree.
+//!
+//! Formulas in a workbook convert currencies at the workbook's own rates,
+//! as display does, so the same agreement holds under rates a user set,
+//! including after a rate changes.
 
+use unicel_lib::commands::workbook::{
+    create_workbook_impl, get_sheet_cells_impl, set_cell_impl, set_currency_rate_impl,
+    set_display_mode_impl, update_unit_preferences_impl, AppState, CellValueData,
+};
 use unicel_lib::core::conversion::{convert_value, convert_value_for_display, display_value};
 use unicel_lib::core::formula::{parse_formula, Arithmetic, EvalResult, Evaluator};
 use unicel_lib::core::settings::UnitPreferences;
@@ -190,4 +198,144 @@ fn a_cells_displayed_value_is_the_formula_conversion() {
     }
 
     assert!(disagreements.is_empty(), "{}", disagreements.join("\n"));
+}
+
+/// Currency pairs, simple and compound, for the checks under user rates.
+const CURRENCY_PAIRS: &[(&str, &str)] = &[
+    ("USD", "EUR"),
+    ("GBP", "EUR"),
+    ("GBP", "USD"),
+    ("EUR/hr", "USD/month"),
+    ("USD/GB", "EUR/MB"),
+    ("GBP/GB/month", "EUR/GB/hr"),
+];
+
+/// Rates a user set: EUR and GBP far from the library's, and (second set)
+/// GBP without a rate, so it falls back to the library's on both paths.
+fn user_rates() -> Vec<UnitPreferences> {
+    let mut set = UnitPreferences::default();
+    set.currency_rates.insert("EUR".into(), 0.5);
+    set.currency_rates.insert("GBP".into(), 0.25);
+    let mut partial = set.clone();
+    partial.currency_rates.remove("GBP");
+    vec![set, partial]
+}
+
+/// Display at user rates, `+` and `CONVERT` evaluated with the same rates
+/// (as a workbook's formulas are) give the same number.
+#[test]
+fn display_and_formulas_agree_under_user_rates() {
+    let library = UnitLibrary::new();
+    let mut disagreements = Vec::new();
+    for preferences in user_rates() {
+        let arithmetic = Arithmetic::with_rates(&library, &preferences);
+        let evaluator = Evaluator::new(&library).with_rates(&preferences);
+        for (from, to) in CURRENCY_PAIRS {
+            for (from, to) in [(*from, *to), (*to, *from)] {
+                let from_unit = parse_unit(from, &library).unwrap();
+                let to_unit = parse_unit(to, &library).unwrap();
+                let displayed = convert_value_for_display(2.5, from, to, &preferences, &library);
+                let library_rate = convert_value(2.5, from, to, &library);
+                let added = arithmetic
+                    .add(
+                        &EvalResult::new(0.0, to_unit.clone()),
+                        &EvalResult::new(2.5, from_unit.clone()),
+                    )
+                    .ok()
+                    .filter(|sum| sum.unit == to_unit && sum.warning.is_none())
+                    .and_then(|sum| sum.as_number());
+                let converted = parse_formula(&format!("=CONVERT(2.5{from}, 1{to})"))
+                    .ok()
+                    .and_then(|expr| evaluator.eval(&expr).ok())
+                    .and_then(|result| result.as_number());
+                match (displayed, added, converted) {
+                    (Some(d), Some(a), Some(c)) if close(d, a) && close(a, c) => {}
+                    other => disagreements.push(format!(
+                        "{:?}: {from} -> {to}: {other:?}",
+                        preferences.currency_rates.get("GBP")
+                    )),
+                }
+                // The check means something: these rates are not the library's.
+                if preferences.currency_rates.contains_key("GBP") || from.contains("EUR") {
+                    assert!(
+                        !close(displayed.unwrap(), library_rate.unwrap()),
+                        "{from} -> {to} is at the library's rate"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        disagreements.is_empty(),
+        "display, + and CONVERT differ under user rates:\n{}",
+        disagreements.join("\n")
+    );
+}
+
+/// In a workbook: what a currency cell shows in the preferred currency
+/// (Metric mode, USD) is what a formula converting it to USD stores, at
+/// the workbook's rates, and still after the rates change.
+#[test]
+fn a_cells_displayed_currency_is_the_formulas_value_after_rate_changes() {
+    let state = AppState::default();
+    create_workbook_impl(&state, "agreement".into()).unwrap();
+    let inputs = [
+        ("A1", "B1", "100 EUR"),
+        ("A2", "B2", "40 GBP"),
+        ("A3", "B3", "12 EUR/hr"),
+    ];
+    for (input, formula, text) in inputs {
+        set_cell_impl(&state, None, input.into(), text.into()).unwrap();
+        // A USD cell plus the input: the input converted to the cell's unit.
+        let target = if text.ends_with("/hr") {
+            "0USD/hr"
+        } else {
+            "0USD"
+        };
+        set_cell_impl(&state, None, formula.into(), format!("={target} + {input}")).unwrap();
+    }
+
+    let number = |data: &unicel_lib::commands::workbook::CellData| match data.value {
+        CellValueData::Number { value } => value,
+        ref other => panic!("not a number: {other:?}"),
+    };
+    let check = |label: &str| {
+        set_display_mode_impl(&state, "Metric".into()).unwrap();
+        let shown = get_sheet_cells_impl(&state, None).unwrap();
+        set_display_mode_impl(&state, "AsEntered".into()).unwrap();
+        let stored = get_sheet_cells_impl(&state, None).unwrap();
+        let find = |cells: &[(String, unicel_lib::commands::workbook::CellData)], a: &str| {
+            cells.iter().find(|(x, _)| x == a).unwrap().1.clone()
+        };
+        for (input, formula, _) in inputs {
+            let displayed = find(&shown, input);
+            let computed = find(&stored, formula);
+            assert_eq!(
+                displayed.display_unit.as_deref(),
+                Some(computed.storage_unit.as_str()),
+                "{label}: {input} is shown in {:?}, {formula} computed in {}",
+                displayed.display_unit,
+                computed.storage_unit
+            );
+            assert!(
+                close(number(&displayed), number(&computed)),
+                "{label}: {input} shows {} {:?}, {formula} computes {} {}",
+                number(&displayed),
+                displayed.display_unit,
+                number(&computed),
+                computed.storage_unit
+            );
+        }
+    };
+
+    check("default rates");
+    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
+    check("EUR at 0.5");
+    set_currency_rate_impl(&state, "GBP".into(), 0.25).unwrap();
+    check("GBP at 0.25");
+    let mut preferences = UnitPreferences::default();
+    preferences.currency_rates.remove("GBP");
+    preferences.currency_rates.insert("EUR".into(), 2.0);
+    update_unit_preferences_impl(&state, preferences).unwrap();
+    check("GBP at the library's rate, EUR at 2");
 }

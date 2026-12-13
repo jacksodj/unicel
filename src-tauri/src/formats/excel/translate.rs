@@ -11,7 +11,8 @@
 //! formula's cell would (`Workbook::evaluate_expr`), and conversion
 //! factors come from [`Arithmetic`] itself (`align` for additive operations
 //! and comparisons, `multiply`/`divide` on unit values for the scale factor
-//! of a product). Functions are exported according to their
+//! of a product), at the workbook's currency rates as the formulas were
+//! evaluated. Functions are exported according to their
 //! [`FunctionSpec::excel`](crate::core::formula::FunctionSpec) annotation.
 //!
 //! The translator works on the AST only: it never rewrites formula text.
@@ -386,8 +387,11 @@ impl Translator<'_, '_> {
         }
     }
 
+    /// The engine's arithmetic at the workbook's currency rates, as its
+    /// formulas were evaluated, so every factor the export writes (a
+    /// currency conversion included) is the one Unicel applied.
     fn arithmetic(&self) -> Arithmetic<'_> {
-        Arithmetic::new(self.ctx.library)
+        Arithmetic::with_rates(self.ctx.library, self.ctx.workbook.unit_preferences())
     }
 
     fn expr(&self, expr: &Expr) -> Translated {

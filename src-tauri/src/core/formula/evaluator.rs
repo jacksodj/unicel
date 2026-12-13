@@ -9,7 +9,7 @@ use super::ast::Expr;
 use super::context::{CellContent, EvalContext, NoContext};
 use super::functions::FunctionRegistry;
 use crate::core::address::CellAddr;
-use crate::core::units::{parse_unit, UnitLibrary};
+use crate::core::units::{parse_unit, LibraryRates, RateSource, UnitLibrary};
 use std::cell::Cell;
 use std::cmp::Ordering;
 
@@ -26,6 +26,8 @@ static NO_CONTEXT: NoContext = NoContext;
 /// Evaluates formula ASTs to `(value, unit)` results.
 pub struct Evaluator<'a> {
     library: &'a UnitLibrary,
+    /// Currency rates for conversions (the workbook's, or the library's).
+    rates: &'a dyn RateSource,
     context: &'a dyn EvalContext,
     functions: &'a FunctionRegistry,
     /// Warnings raised by fail-soft operations during the current evaluation.
@@ -44,6 +46,7 @@ impl<'a> Evaluator<'a> {
     pub fn with_context(library: &'a UnitLibrary, context: &'a dyn EvalContext) -> Self {
         Self {
             library,
+            rates: &LibraryRates,
             context,
             functions: FunctionRegistry::standard(),
             warnings: WarningSink::default(),
@@ -57,9 +60,24 @@ impl<'a> Evaluator<'a> {
         self
     }
 
+    /// Convert currencies at `rates` (a workbook's unit preferences) instead
+    /// of the unit library's fixed rates. A currency `rates` has no rate for
+    /// still uses the library's. Every conversion a formula makes follows
+    /// them: `+`, `-`, comparisons, aggregates, `CONVERT` and the factor
+    /// cancelling units applies.
+    pub fn with_rates(mut self, rates: &'a dyn RateSource) -> Self {
+        self.rates = rates;
+        self
+    }
+
     /// The unit library in use.
     pub fn library(&self) -> &'a UnitLibrary {
         self.library
+    }
+
+    /// The currency rates in use.
+    pub fn rates(&self) -> &'a dyn RateSource {
+        self.rates
     }
 
     /// The source of cell values.
@@ -67,10 +85,11 @@ impl<'a> Evaluator<'a> {
         self.context
     }
 
-    /// Unit-aware arithmetic bound to this evaluator's library. Warnings it
-    /// raises are attached to the result of the outermost [`Evaluator::eval`].
+    /// Unit-aware arithmetic bound to this evaluator's library and currency
+    /// rates. Warnings it raises are attached to the result of the outermost
+    /// [`Evaluator::eval`].
     pub fn arithmetic(&self) -> Arithmetic<'_> {
-        Arithmetic::with_warnings(self.library, &self.warnings)
+        Arithmetic::with_rates(self.library, self.rates).recording(&self.warnings)
     }
 
     /// Evaluate an expression to a single value.
