@@ -167,8 +167,6 @@ used to parse to a nonsense address).
 Open items are listed with their reasons under "Open questions" in
 `docs/DECISIONS.md` (O3, O4, O8 to O11). The ones that affect design:
 
-- **Whether formulas follow the user's currency rates** (D37). Display
-  does; formula arithmetic uses the library's fixed rates.
 - **CI** lints Rust without `--all-targets`; that needs a workflow change
   this work could not push (O10). The frontend's lint and tests do run in
   CI, through the build (D41).

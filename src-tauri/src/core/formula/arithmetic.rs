@@ -50,7 +50,7 @@
 //! inside a workbook that is the workbook's currency rates (its unit
 //! preferences), the same rates display converts with, so a formula and a
 //! displayed value always agree (the owner's decision of December 2026,
-//! which settles D37). A currency without a rate there, and arithmetic
+//! which settles D37; see D57). A currency without a rate there, and arithmetic
 //! created without one ([`Arithmetic::new`]), use the unit library's fixed
 //! rates.
 //!
@@ -76,7 +76,7 @@ pub type WarningSink = RefCell<Vec<String>>;
 /// The converter formulas use: the unit library, with currency rates from
 /// `rates` where it has one and the library's fixed rate otherwise.
 ///
-/// Formulas follow the workbook's currency rates (owner decision, see D37): a workbook passes
+/// Formulas follow the workbook's currency rates (owner decision, see D57): a workbook passes
 /// its unit preferences here, exactly as display does
 /// (`core::conversion::display_converter`), so one rule decides both. A
 /// formula evaluated without a workbook passes [`LibraryRates`].
