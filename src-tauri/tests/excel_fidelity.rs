@@ -360,3 +360,77 @@ fn example_workbooks_export_mostly_as_formulas() {
         ratio * 100.0
     );
 }
+
+/// Excel refuses to load a formula it cannot accept (too few or too many
+/// arguments, an unknown function) and offers to "repair" the workbook.
+/// Every formula of every test workbook is inside Excel's limits, the
+/// limits table knows every function the export writes, and the calls
+/// Unicel accepts but Excel does not are exported as values.
+#[test]
+fn every_exported_formula_is_one_excel_accepts() {
+    use unicel_lib::formats::excel::Translation;
+    let mut formulas = 0;
+    for (name, plan) in check_plans() {
+        for cell in plan.sheets.iter().flat_map(|s| &s.cells) {
+            match &cell.translation {
+                Some(Translation::ValueOnly { reason }) => assert!(
+                    !reason.contains("not a function Excel is known to accept"),
+                    "{name} {}: {:?}: {reason}",
+                    cell.address,
+                    cell.formula
+                ),
+                Some(Translation::Formula(_)) => formulas += 1,
+                None => {}
+            }
+        }
+    }
+    assert!(formulas > 2000, "{formulas}");
+
+    let mut book = Book::new();
+    book.num("A1", 2.0, "")
+        .formula("B1", "=SUM()")
+        .formula("B2", "=COUNT()")
+        .formula("B3", "=COUNTA()")
+        .formula("B4", "=SUM(A1)");
+    let plan = book.plan();
+    for address in ["B1", "B2", "B3"] {
+        let cell = cell(&plan, 0, address);
+        assert!(cell.excel_formula().is_none(), "{address} is a formula");
+        assert!(
+            cell.note()
+                .is_some_and(|n| n.contains("Excel does not accept")),
+            "{address}: {:?}",
+            cell.note()
+        );
+    }
+    assert_eq!(formula_of(&plan, 0, "B4"), "SUM(A1)");
+}
+
+/// Found by opening an export in Microsoft Excel: `TEXT` with something
+/// that is not a format code (`TEXT(3, 2.5)` is "23.5" in Excel and "2.5"
+/// elsewhere) is exported as its value; real format codes stay formulas.
+#[test]
+fn text_is_a_formula_only_with_a_real_format_code() {
+    let mut book = Book::new();
+    book.num("A1", 3.0, "")
+        .num("A2", 2.5, "")
+        .num("A3", 45322.0, "")
+        .formula("B1", "=TEXT(A1, A2)")
+        .formula("B2", "=TEXT(A1, \"2.5\")")
+        .formula("B3", "=TEXT(A1, \"abc\")")
+        .formula("B4", "=TEXT(A1, \"0.00\")")
+        .formula("B5", "=TEXT(A2, \"#,##0.0\")")
+        .formula("B6", "=TEXT(A3, \"yyyy-mm-dd\")")
+        .formula("B7", "=TEXT(A2, \"0%\")");
+    let plan = book.plan();
+    for address in ["B1", "B2", "B3"] {
+        assert!(
+            cell(&plan, 0, address).excel_formula().is_none(),
+            "{address} is a formula"
+        );
+    }
+    for address in ["B4", "B5", "B6", "B7"] {
+        formula_of(&plan, 0, address);
+    }
+    assert_fidelity(&plan);
+}

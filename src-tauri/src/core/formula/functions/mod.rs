@@ -143,6 +143,23 @@ impl FunctionSpec {
     pub fn is_volatile(&self) -> bool {
         matches!(self.name, "NOW" | "TODAY" | "RAND" | "RANDBETWEEN")
     }
+
+    /// Whether the function refuses a logical value as an argument, as
+    /// Excel does for the functions that came from its Analysis ToolPak:
+    /// `MROUND(TRUE, 1)` is `#VALUE!` where `ROUND(TRUE, 0)` is 1. (Found
+    /// by opening an export in Excel; `ISEVEN` and `ISODD`, of the same
+    /// family, refuse one themselves.)
+    pub fn refuses_logicals(&self) -> bool {
+        refuses_logicals(self.name)
+    }
+}
+
+/// See [`FunctionSpec::refuses_logicals`].
+pub fn refuses_logicals(name: &str) -> bool {
+    matches!(
+        name,
+        "MROUND" | "QUOTIENT" | "GCD" | "LCM" | "RANDBETWEEN" | "EDATE" | "EOMONTH"
+    )
 }
 
 /// A formula function.
@@ -565,7 +582,20 @@ impl FunctionRegistry {
                 args.len()
             )));
         }
-        function.call(&CallScope::new(evaluator, spec.name), args)
+        let scope = CallScope::new(evaluator, spec.name);
+        if spec.refuses_logicals() {
+            for arg in args {
+                let is_range = matches!(arg, Expr::Range { .. })
+                    || matches!(arg, Expr::SheetRef { reference, .. } if matches!(**reference, Expr::Range { .. }));
+                if !is_range && scope.eval(arg).is_ok_and(|value| value.is_boolean()) {
+                    return Err(EvalError::InvalidOperation(format!(
+                        "{} does not accept TRUE or FALSE",
+                        spec.name
+                    )));
+                }
+            }
+        }
+        function.call(&scope, args)
     }
 }
 

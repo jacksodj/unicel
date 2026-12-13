@@ -266,7 +266,9 @@ pub struct TranslateContext<'a> {
 pub fn translate(expr: &Expr, ctx: &TranslateContext<'_>) -> Translation {
     match (Translator { ctx }).expr(expr) {
         Ok(x) => {
-            if x.is_printable() {
+            if let Some(reason) = super::limits::excel_rejects(&x) {
+                Translation::ValueOnly { reason }
+            } else if x.is_printable() {
                 Translation::Formula(x.to_string())
             } else {
                 Translation::ValueOnly {
@@ -777,6 +779,38 @@ impl Translator<'_, '_> {
                 }
             }
 
+            // A format that is not a real format code (a number, or text
+            // with stray digits or no placeholder) is printed differently
+            // by each application: `TEXT(3, 2.5)` is "23.5" in Excel and
+            // "2.5" elsewhere.
+            "TEXT" => {
+                let format = self.eval(&args[1]).ok();
+                let code = format.as_ref().and_then(|value| value.as_text());
+                let genuine = code.is_some_and(|code| {
+                    code.trim().eq_ignore_ascii_case("general")
+                        || (!code.chars().any(|c| ('1'..='9').contains(&c))
+                            && code.chars().any(|c| "0#?ymdhsYMDHS".contains(c)))
+                });
+                (!genuine).then(|| {
+                    Err(
+                        "the format is not a number format code; spreadsheet applications print it differently"
+                            .to_string(),
+                    )
+                })
+            }
+
+            // Excel refuses a count above 32767 here; other applications
+            // replace to the end of the text. A start that large is not
+            // known to be read alike either.
+            "REPLACE" => args[1..3]
+                .iter()
+                .any(|a| number(a).is_some_and(|n| n > 32_767.0))
+                .then(|| {
+                    Err(
+                        "a position or count above 32767 is refused by Excel".to_string(),
+                    )
+                }),
+
             // Excel drops the fraction of FACT's argument; Gnumeric
             // interpolates. TRUNC makes every application drop it.
             "FACT" => {
@@ -1260,6 +1294,9 @@ fn boolean_safe(name: &str, category: Option<Category>, index: usize, count: usi
         "CHOOSE" => index > 0,
         // Lists of numbers outside the aggregate categories.
         "PRODUCT" | "SUMSQ" | "SUMPRODUCT" | "GCD" | "LCM" | "NPV" | "IRR" => false,
+        // Excel refuses a logical value in these (#VALUE!); LibreOffice and
+        // Gnumeric read it as 1.
+        _ if crate::core::formula::functions::refuses_logicals(name) => false,
         // A single number (ABS, ROUND, PMT, DATE, ...): every application
         // reads TRUE as 1 there. Lists, text, lookups and type tests are
         // where they part.

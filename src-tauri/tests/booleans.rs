@@ -636,3 +636,40 @@ fn save_and_load_through_the_commands() {
     assert_eq!(cells["A2"], "FALSE");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Found by opening an export in Microsoft Excel: the functions that came
+/// from Excel's Analysis ToolPak refuse a logical value (`#VALUE!`), typed
+/// or read from a cell, where the built-in ones read it as 1 or 0.
+#[test]
+fn analysis_toolpak_functions_refuse_a_boolean() {
+    let wb = book(&[("A1", "TRUE"), ("A2", "3"), ("A3", "45000")]);
+    for formula in [
+        "=MROUND(TRUE, 3)",
+        "=MROUND(A1, 3)",
+        "=MROUND(A2>0, 3)",
+        "=MROUND(7, TRUE)",
+        "=QUOTIENT(TRUE, 3)",
+        "=QUOTIENT(A1, 3)",
+        "=QUOTIENT(7, A2>0)",
+        "=GCD(TRUE, 4)",
+        "=LCM(4, A1)",
+        "=RANDBETWEEN(FALSE, 3)",
+        "=EDATE(A3, TRUE)",
+        "=EOMONTH(TRUE, 1)",
+        "=ISEVEN(TRUE)",
+        "=ISODD(A1)",
+    ] {
+        let result = eval(&wb, formula);
+        assert!(
+            matches!(result, Err(EvalError::InvalidOperation(_))),
+            "{formula}: {result:?}"
+        );
+    }
+    // The built-in neighbours still read TRUE as 1.
+    assert_eq!(number(&wb, "=ROUND(TRUE, 0)"), 1.0);
+    assert_eq!(number(&wb, "=MOD(TRUE, 3)"), 1.0);
+    assert_eq!(number(&wb, "=INT(A1)"), 1.0);
+    // And the family is unchanged for numbers.
+    assert_eq!(number(&wb, "=MROUND(7, 3)"), 6.0);
+    assert_eq!(number(&wb, "=QUOTIENT(7, 3)"), 2.0);
+}

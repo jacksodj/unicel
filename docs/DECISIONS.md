@@ -832,7 +832,7 @@ cd src-tauri && cargo run --example excel_check -- <output directory>
 ```
 
 writes nine workbooks (fidelity, cross-sheet, dates and money, the five
-examples, all functions): 2,151 formulas. In each, `B1` should be 0.
+examples, all functions): 2,148 formulas. In each, `B1` should be 0.
 - The sheet itself is tested: recalculated by LibreOffice and by Gnumeric
   it reports 0 failures in every workbook (D53), and a planted wrong value
   is reported as 1 failure by both.
@@ -864,6 +864,54 @@ application computes the same way, or the value with the reason noted.
 rather than live formulas so that the same file computes identically in
 three applications. Reverting is deleting the five arms in
 `translate.rs::portable`.
+
+### D54. The export checks every formula against Excel's own limits
+
+**Decided**, from the owner's first check in Microsoft Excel (D52): the
+all-functions workbook opened with "We found a problem with some content"
+and reported differences. The cause was three formulas Unicel, LibreOffice
+and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
+`COUNTA()` with no arguments. Excel removes such a formula when it
+"repairs" the file.
+- `formats/excel/limits.rs` holds what Excel accepts: the fewest and most
+  arguments of every function the export writes, the even/odd rule of the
+  `…IFS` family, 255 characters for a text inside a formula, 8,192 for a
+  formula, 64 levels of nesting. A formula outside them is exported as its
+  value with the reason noted.
+- A function name the table does not know is also exported as a value, and
+  a test asserts that no test workbook has one, so a new function cannot
+  reach Excel unchecked.
+- The self-checking workbooks now hold 2,148 formulas.
+- Confirmed by the owner: the regenerated workbook opens without the
+  repair prompt.
+
+### D55. Three more differences found in Microsoft Excel
+
+**Decided**, from the rows the owner's Excel marked `FAIL` (D52).
+- **Excel refuses `TRUE`/`FALSE` in the functions that came from its
+  Analysis ToolPak** (`MROUND(TRUE, 3)` is `#VALUE!`, where `ROUND(TRUE,
+  0)` is 1). LibreOffice and Gnumeric read the boolean as 1, so nothing
+  here had caught it. Unicel now follows Excel: `MROUND`, `QUOTIENT`,
+  `GCD`, `LCM`, `RANDBETWEEN`, `EDATE` and `EOMONTH` give an error for a
+  boolean argument, typed or read from a cell (`ISEVEN` and `ISODD`
+  already did). Since the applications disagree, such a call is exported
+  as its value. *Behaviour change:* these calls used to return a number.
+- **`TEXT` with something that is not a format code** (`TEXT(3, 2.5)` is
+  `23.5` in Excel and `2.5` elsewhere) is exported as its value. A format
+  counts as genuine when it is `General` or has a placeholder (`0 # ?` or
+  a date letter) and no other digit. Unicel's own result is unchanged.
+- **`REPLACE` with a count above 32,767** (the longest text a cell can
+  hold) is `#VALUE!` in Excel, where other applications replace to the end
+  of the text. Unicel now gives an error too (*behaviour change*), and a
+  `REPLACE` with a position or count that large is exported as its value.
+  After the first two fixes this was the only row Excel still marked.
+- The check sheet gains `B4`, the first differing row, to make the next
+  round quicker.
+- **Confirmed by the owner in Microsoft Excel (13 December 2026):** the
+  all-functions workbook opens without a repair prompt and its check
+  sheet reads 0 differences of 1,861 formulas checked, `ALL MATCH`. Of the
+  nine workbooks, it was the only one the owner reported as differing in
+  the first round.
 
 ## Function library
 
@@ -975,11 +1023,11 @@ large ranges are read sparsely (D46).
   checks pass; merges are done by hand after the checks are green.
 - `main` carries one empty duplicate commit (`e804c01`) from a merge
   request that was retried after an ambiguous response.
-- The Excel export has been verified by recalculation in LibreOffice
-  (D39) and Gnumeric (D44), not by opening it in Microsoft Excel, which
-  is not available where this work was done. **Owner action:** open the
-  self-checking workbooks (D52) in Excel and read `B1` on the first
-  sheet of each.
+- The Excel export is verified by recalculation in LibreOffice (D39) and
+  Gnumeric (D44) on every test run, and was verified in Microsoft Excel by
+  the owner with the self-checking workbooks (D52, D54, D55). Excel is not
+  available to the automated checks, so after a change to the export the
+  Excel check is repeated by hand: `cargo run --example excel_check`.
 - CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
   `--all-targets`, so tests and examples are not linted there. They are
   clean today (checked locally on the toolchain CI uses). Adding the flag

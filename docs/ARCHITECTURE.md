@@ -133,6 +133,7 @@ Unicel's numbers. It is three steps with one job each:
 | `plan.rs` | `plan_export(&Workbook) -> ExportPlan`: every cell's position, value, unit and (optional) Excel formula, plus conversion factors and names. Pure, and public so tests can inspect it. |
 | `plain.rs` | Evaluates an Excel formula over the plan the way Excel sees it: plain numbers, no units. |
 | `conversions.rs` | The named factors on the Conversions sheet. |
+| `limits.rs` | What Excel accepts: argument counts per function and formula size limits. A formula outside them is exported as its value. |
 | `writer.rs` | `ExportPlan` to `.xlsx`. The only part that touches the file. |
 
 **Fidelity invariant.** Every formula cell is exported either as a value
