@@ -907,10 +907,11 @@ and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
   After the first two fixes this was the only row Excel still marked.
 - The check sheet gains `B4`, the first differing row, to make the next
   round quicker.
-- Still to confirm by the owner: that the regenerated all-functions
-  workbook reads `ALL MATCH` in Excel. Other differences may remain; each
-  one reported is fixed the same way (follow Excel where Unicel was wrong,
-  or export the value where applications disagree).
+- **Confirmed by the owner in Microsoft Excel (13 December 2026):** the
+  all-functions workbook opens without a repair prompt and its check
+  sheet reads 0 differences of 1,861 formulas checked, `ALL MATCH`. Of the
+  nine workbooks, it was the only one the owner reported as differing in
+  the first round.
 
 ## Function library
 
@@ -1022,11 +1023,11 @@ large ranges are read sparsely (D46).
   checks pass; merges are done by hand after the checks are green.
 - `main` carries one empty duplicate commit (`e804c01`) from a merge
   request that was retried after an ambiguous response.
-- The Excel export has been verified by recalculation in LibreOffice
-  (D39) and Gnumeric (D44), not by opening it in Microsoft Excel, which
-  is not available where this work was done. **Owner action:** open the
-  self-checking workbooks (D52) in Excel and read `B1` on the first
-  sheet of each.
+- The Excel export is verified by recalculation in LibreOffice (D39) and
+  Gnumeric (D44) on every test run, and was verified in Microsoft Excel by
+  the owner with the self-checking workbooks (D52, D54, D55). Excel is not
+  available to the automated checks, so after a change to the export the
+  Excel check is repeated by hand: `cargo run --example excel_check`.
 - CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
   `--all-targets`, so tests and examples are not linted there. They are
   clean today (checked locally on the toolchain CI uses). Adding the flag
