@@ -405,3 +405,32 @@ fn every_exported_formula_is_one_excel_accepts() {
     }
     assert_eq!(formula_of(&plan, 0, "B4"), "SUM(A1)");
 }
+
+/// Found by opening an export in Microsoft Excel: `TEXT` with something
+/// that is not a format code (`TEXT(3, 2.5)` is "23.5" in Excel and "2.5"
+/// elsewhere) is exported as its value; real format codes stay formulas.
+#[test]
+fn text_is_a_formula_only_with_a_real_format_code() {
+    let mut book = Book::new();
+    book.num("A1", 3.0, "")
+        .num("A2", 2.5, "")
+        .num("A3", 45322.0, "")
+        .formula("B1", "=TEXT(A1, A2)")
+        .formula("B2", "=TEXT(A1, \"2.5\")")
+        .formula("B3", "=TEXT(A1, \"abc\")")
+        .formula("B4", "=TEXT(A1, \"0.00\")")
+        .formula("B5", "=TEXT(A2, \"#,##0.0\")")
+        .formula("B6", "=TEXT(A3, \"yyyy-mm-dd\")")
+        .formula("B7", "=TEXT(A2, \"0%\")");
+    let plan = book.plan();
+    for address in ["B1", "B2", "B3"] {
+        assert!(
+            cell(&plan, 0, address).excel_formula().is_none(),
+            "{address} is a formula"
+        );
+    }
+    for address in ["B4", "B5", "B6", "B7"] {
+        formula_of(&plan, 0, address);
+    }
+    assert_fidelity(&plan);
+}

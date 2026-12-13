@@ -224,6 +224,14 @@ fn create_check_sheet(plan: &ExportPlan) -> Result<Worksheet, ExcelError> {
         1,
         Formula::new("=IF(B1=0,\"ALL MATCH\",\"DIFFERENCES FOUND\")"),
     )?;
+    sheet.write_string_with_format(3, 0, "First differing row on this sheet", &bold)?;
+    sheet.write_formula(
+        3,
+        1,
+        Formula::new(format!(
+            "=IFERROR(MATCH(\"FAIL\",{checks},0)+{FIRST},\"none\")"
+        )),
+    )?;
     for (col, title) in [
         "Sheet",
         "Cell",

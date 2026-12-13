@@ -882,8 +882,30 @@ and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
   a test asserts that no test workbook has one, so a new function cannot
   reach Excel unchecked.
 - The self-checking workbooks now hold 2,148 formulas.
+- Confirmed by the owner: the regenerated workbook opens without the
+  repair prompt.
+
+### D55. Two more differences found in Microsoft Excel
+
+**Decided**, from the rows the owner's Excel marked `FAIL` (D52).
+- **Excel refuses `TRUE`/`FALSE` in the functions that came from its
+  Analysis ToolPak** (`MROUND(TRUE, 3)` is `#VALUE!`, where `ROUND(TRUE,
+  0)` is 1). LibreOffice and Gnumeric read the boolean as 1, so nothing
+  here had caught it. Unicel now follows Excel: `MROUND`, `QUOTIENT`,
+  `GCD`, `LCM`, `RANDBETWEEN`, `EDATE` and `EOMONTH` give an error for a
+  boolean argument, typed or read from a cell (`ISEVEN` and `ISODD`
+  already did). Since the applications disagree, such a call is exported
+  as its value. *Behaviour change:* these calls used to return a number.
+- **`TEXT` with something that is not a format code** (`TEXT(3, 2.5)` is
+  `23.5` in Excel and `2.5` elsewhere) is exported as its value. A format
+  counts as genuine when it is `General` or has a placeholder (`0 # ?` or
+  a date letter) and no other digit. Unicel's own result is unchanged.
+- The check sheet gains `B4`, the first differing row, to make the next
+  round quicker.
 - Still to confirm by the owner: that the regenerated all-functions
-  workbook opens in Excel without the repair prompt and reads `ALL MATCH`.
+  workbook reads `ALL MATCH` in Excel. Other differences may remain; each
+  one reported is fixed the same way (follow Excel where Unicel was wrong,
+  or export the value where applications disagree).
 
 ## Function library
 
