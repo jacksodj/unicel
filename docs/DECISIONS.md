@@ -909,9 +909,12 @@ and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
   round quicker.
 - **Confirmed by the owner in Microsoft Excel (13 December 2026):** the
   all-functions workbook opens without a repair prompt and its check
-  sheet reads 0 differences of 1,861 formulas checked, `ALL MATCH`. Of the
-  nine workbooks, it was the only one the owner reported as differing in
-  the first round.
+  sheet reads 0 differences of 1,861 formulas checked, `ALL MATCH`. The
+  owner confirmed that the other eight workbooks (fidelity, cross-sheet,
+  dates and money, the five examples: 275 formulas) read `ALL MATCH` in
+  Excel in the round before; a cell-by-cell comparison shows those eight
+  are identical in the final export apart from the check sheet's new `B4`
+  row. All nine workbooks, 2,136 formulas, therefore match in Excel.
 
 ## Function library
 
