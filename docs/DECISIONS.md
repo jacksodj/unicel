@@ -885,7 +885,7 @@ and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
 - Confirmed by the owner: the regenerated workbook opens without the
   repair prompt.
 
-### D55. Two more differences found in Microsoft Excel
+### D55. Three more differences found in Microsoft Excel
 
 **Decided**, from the rows the owner's Excel marked `FAIL` (D52).
 - **Excel refuses `TRUE`/`FALSE` in the functions that came from its
@@ -900,6 +900,11 @@ and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
   `23.5` in Excel and `2.5` elsewhere) is exported as its value. A format
   counts as genuine when it is `General` or has a placeholder (`0 # ?` or
   a date letter) and no other digit. Unicel's own result is unchanged.
+- **`REPLACE` with a count above 32,767** (the longest text a cell can
+  hold) is `#VALUE!` in Excel, where other applications replace to the end
+  of the text. Unicel now gives an error too (*behaviour change*), and a
+  `REPLACE` with a position or count that large is exported as its value.
+  After the first two fixes this was the only row Excel still marked.
 - The check sheet gains `B4`, the first differing row, to make the next
   round quicker.
 - Still to confirm by the owner: that the regenerated all-functions

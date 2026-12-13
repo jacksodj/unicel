@@ -799,6 +799,18 @@ impl Translator<'_, '_> {
                 })
             }
 
+            // Excel refuses a count above 32767 here; other applications
+            // replace to the end of the text. A start that large is not
+            // known to be read alike either.
+            "REPLACE" => args[1..3]
+                .iter()
+                .any(|a| number(a).is_some_and(|n| n > 32_767.0))
+                .then(|| {
+                    Err(
+                        "a position or count above 32767 is refused by Excel".to_string(),
+                    )
+                }),
+
             // Excel drops the fraction of FACT's argument; Gnumeric
             // interpolates. TRUNC makes every application drop it.
             "FACT" => {

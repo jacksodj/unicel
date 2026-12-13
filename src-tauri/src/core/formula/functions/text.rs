@@ -529,6 +529,13 @@ fn replace(scope: &CallScope<'_>, args: &[Expr]) -> Result<EvalResult, EvalError
     let start = position_arg(scope, &args[1], "start_num")?;
     let count = count_arg(scope, &args[2], "num_chars")?;
     let new = text_arg(scope, &args[3])?;
+    // Excel refuses a count beyond the longest text a cell can hold
+    // (found by opening an export in Excel: #VALUE!).
+    if count > 32_767 {
+        return Err(invalid(format!(
+            "REPLACE num_chars {count} is more than the 32767 characters a text can hold"
+        )));
+    }
 
     let mut result: String = text.chars().take(start).collect();
     result.push_str(&new);

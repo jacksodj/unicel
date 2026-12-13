@@ -927,3 +927,16 @@ fn every_text_function_is_registered_with_a_complete_spec() {
         );
     }
 }
+
+/// Found by opening an export in Microsoft Excel: a REPLACE count beyond
+/// the longest text a cell can hold is an error there.
+#[test]
+fn replace_refuses_a_count_beyond_the_text_limit() {
+    let sheet = unicel_lib::core::table::Sheet::new();
+    assert!(sheet
+        .evaluate_formula("=REPLACE(\"0.05\", 3, 45000, \"1\")")
+        .is_err());
+    assert!(sheet
+        .evaluate_formula("=REPLACE(\"0.05\", 3, 32767, \"1\")")
+        .is_ok());
+}
