@@ -950,6 +950,9 @@ rate, in both.
 - With default preferences nothing changes: the default EUR and GBP rates
   are the library's.
 
+**Confirmed by the owner in Microsoft Excel (13 December 2026):** the
+user-rates check workbook reads 0 differences of 11 formulas, `ALL MATCH`.
+
 *Behaviour change:* in a workbook where a rate was changed, formulas
 mixing currencies now give different results (at EUR 0.5 per dollar,
 `=100 EUR + 5 USD` is 102.5 EUR).
