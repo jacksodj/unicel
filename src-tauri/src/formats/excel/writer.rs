@@ -3,7 +3,7 @@
 use super::plan::{ExportPlan, ExportValue, PlannedCell};
 use super::ExcelError;
 use crate::core::cell::boolean_text;
-use rust_xlsxwriter::{Color, Format, Formula, Workbook as XlsxWorkbook, Worksheet};
+use rust_xlsxwriter::{Color, Format, Formula, Note, Workbook as XlsxWorkbook, Worksheet};
 use std::path::Path;
 
 /// Options for [`write_plan`].
@@ -178,6 +178,11 @@ fn write_cell(
     }
     if !cell.unit.is_empty() {
         worksheet.write_string(row, col + 1, &cell.unit)?;
+    }
+    if let Some(compatibility) = &cell.compatibility {
+        // A note on the cell itself, where the reader will meet it.
+        let note = Note::new(format!("Compatibility: {compatibility}")).add_author_prefix(false);
+        worksheet.insert_note(row, col, &note)?;
     }
     Ok(())
 }

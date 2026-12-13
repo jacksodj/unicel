@@ -597,11 +597,10 @@ It skips with a notice where `ssconvert` is not installed.
 - Examples (141 formulas), fidelity workbook (89, with and without cached
   results) and date and money formulas (26): every cell agrees.
 - All registered functions with awkward arguments: every exported formula
-  agrees. At first 41 cells differed, in five places where Gnumeric 1.12
-  does not follow what Microsoft documents for Excel and where Unicel and
-  LibreOffice do. They were first excused by named rules in the test;
-  since D53 the export writes a portable form or the value there instead,
-  and the test has no exceptions.
+  agrees except 41 cells, in five places where Gnumeric 1.12 does not
+  follow Excel and where Unicel and LibreOffice do. The test names each
+  rule, matches only that function with that specific Gnumeric answer, and
+  asserts the count. The export is not bent to suit these (D53).
 - One export change came out of it: the `DATEDIF` unit is written in
   lower case (`"y"`, not `"Y"`). Excel and LibreOffice accept either;
   Gnumeric only lower case.
@@ -833,37 +832,33 @@ cd src-tauri && cargo run --example excel_check -- <output directory>
 
 writes nine workbooks (fidelity, cross-sheet, dates and money, the five
 examples, all functions): 2,148 formulas. In each, `B1` should be 0.
-- The sheet itself is tested: recalculated by LibreOffice and by Gnumeric
-  it reports 0 failures in every workbook (D53), and a planted wrong value
-  is reported as 1 failure by both.
+- The sheet itself is tested: recalculated by LibreOffice it reports 0
+  failures in every workbook, by Gnumeric only the 41 known deviations
+  (D53), and a planted wrong value is reported as 1 failure by both.
 - Numbers match to nine significant digits (or 1e-8 near zero), the
   tolerance the automated checks use. Clock and random-number formulas and
   text containing control characters are left out.
 - If Excel reports a difference, the row names the sheet, cell, Unicel
   formula and exported formula.
 
-### D53. The export is portable to Gnumeric too: no exceptions left
+### D53. Gnumeric's five differences stay as named exceptions (owner decision)
 
-**Decided** (revises D44's "the export is not bent to suit these"). The
-five places where Gnumeric answers differently from Excel are now handled
-the way D39 handles LibreOffice's: the export writes a form every
-application computes the same way, or the value with the reason noted.
-- `FACT` of a fraction is written `FACT(TRUNC(x))`.
-- `GCD`/`LCM` with an argument below 1 (which Excel reads as 0), `MAXIFS`/
-  `MINIFS` when no cell meets the criteria, `RANK` of a number not in the
-  list, and `INDEX` (or an `XLOOKUP` rewritten to it) into a single cell
-  are written as values.
-- In Excel nothing changes: the values are the ones Excel computes. Of the
-  awkward-argument test formulas, 55 more are now values (1,876 of them
-  remain formulas); the example workbooks are unaffected.
-- LibreOffice and Gnumeric both recalculate every exported formula of every
-  test workbook to Unicel's value, and both read `ALL MATCH` on every
-  self-check sheet (2,151 formulas).
+**Decided by the owner, 13 December 2026: reverted.** For a short time the
+export wrote a portable form or the value in the five places where
+Gnumeric answers differently from Excel (`FACT` of a fraction, `GCD`/`LCM`
+of zero, `MAXIFS`/`MINIFS` with no match, `RANK` of a missing number,
+`INDEX` into a single cell). The owner chose to keep those cells as live
+formulas: Excel and LibreOffice compute them as Unicel does, and Excel is
+the target. The Gnumeric tests excuse exactly those five rules and assert
+the count (41 cells of the awkward-argument workbook), as in D44.
 
-*Trade-off, for review:* a few edge-case formulas reach Excel as values
-rather than live formulas so that the same file computes identically in
-three applications. Reverting is deleting the five arms in
-`translate.rs::portable`.
+At the owner's request each such cell carries a **compatibility note**: a
+note on the cell in the exported file, and a `Compatibility:` line on the
+metadata sheet, saying which application computes it differently and how
+("Gnumeric gives #DIV/0! for MAXIFS or MINIFS when nothing meets the
+criteria; Excel gives 0."). The Gnumeric test asserts that every cell it
+excuses has one. Gnumeric is treated as the one departing: Excel is the
+reference, and LibreOffice agrees with it in all five.
 
 ### D54. The export checks every formula against Excel's own limits
 
@@ -915,6 +910,23 @@ and Gnumeric accept but Excel refuses to load: `SUM()`, `COUNT()` and
   Excel in the round before; a cell-by-cell comparison shows those eight
   are identical in the final export apart from the check sheet's new `B4`
   row. All nine workbooks, 2,136 formulas, therefore match in Excel.
+
+### D56. Owner decisions of 13 December 2026
+
+Put to the owner one at a time; each answer is the owner's.
+- **Formulas follow the workbook's currency rates** (closes the question
+  left by D37 and D48). Implemented separately; see D57.
+- **The user guide's copyright line** reads "© 2025 Dennis J. Licensed
+  under MIT OR Apache-2.0." The LICENSE files are unchanged.
+- **`package-lock.json` is committed.** Installs are reproducible and the
+  `npm audit` step in the PR checks now has something to scan. The audit
+  found two critical and one high advisory in the test tooling; upgrading
+  `vitest` from 2 to 5 cleared all of them (0 vulnerabilities), with the
+  180 frontend tests passing unchanged.
+- **Gnumeric's differences stay live formulas, with a note** (D53).
+
+Owner to-dos are tracked as `needs-human` issues, not here
+(`docs/agents/issue-tracker.md`).
 
 ## Function library
 
@@ -1036,13 +1048,8 @@ large ranges are read sparsely (D46).
   clean today (checked locally on the toolchain CI uses). Adding the flag
   is a one-line change this session is not permitted to push, because it
   edits a workflow file.
-- `package-lock.json` is git-ignored, so the `npm audit` step in the PR
-  checks finds nothing to scan and frontend builds are not reproducible.
-  Committing the lockfile turns the audit on; it may then report existing
-  advisories that need dependency upgrades.
-- `docs/USER_GUIDE.md` ends with "© 2025 Anthropic. All rights reserved."
-  while the project is licensed MIT OR Apache-2.0 under "Unicel
-  Contributors". The line is the owner's to correct.
+- The lockfile and the user guide's copyright line were settled by the
+  owner (D56).
 
 ### O11. From the second architecture review, not yet done
 

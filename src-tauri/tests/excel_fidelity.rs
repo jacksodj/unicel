@@ -434,3 +434,33 @@ fn text_is_a_formula_only_with_a_real_format_code() {
     }
     assert_fidelity(&plan);
 }
+
+/// Where another application is known to compute an exported formula
+/// differently from Excel, the cell stays a formula and carries a note
+/// saying so (owner decision D53).
+#[test]
+fn known_compatibility_differences_are_noted_on_the_cell() {
+    let mut book = Book::new();
+    book.num("A1", 2.5, "")
+        .num("A2", 3.0, "")
+        .num("A3", 7.0, "")
+        .formula("B1", "=FACT(A1)")
+        .formula("B2", "=MAXIFS(A1:A3, A1:A3, \">100\")")
+        .formula("B3", "=INDEX(A2, 1)")
+        .formula("B4", "=FACT(A2)")
+        .formula("B5", "=MAXIFS(A1:A3, A1:A3, \">2\")")
+        .formula("B6", "=SUM(A1:A3)");
+    let plan = book.plan();
+    for address in ["B1", "B2", "B3"] {
+        let cell = cell(&plan, 0, address);
+        assert!(cell.excel_formula().is_some(), "{address} is not a formula");
+        let note = cell.note().unwrap_or_default();
+        assert!(
+            note.contains("Compatibility: Gnumeric"),
+            "{address}: {note}"
+        );
+    }
+    for address in ["B4", "B5", "B6"] {
+        assert_eq!(cell(&plan, 0, address).compatibility, None, "{address}");
+    }
+}

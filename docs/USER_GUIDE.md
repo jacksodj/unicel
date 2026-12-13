@@ -991,6 +991,6 @@ Learn by exploring the example workbooks:
 
 ---
 
-**© 2025 Anthropic. All rights reserved.**
+**© 2025 Dennis J. Licensed under MIT OR Apache-2.0.**
 
 *Unicel is under active development. Features and interfaces may change.*

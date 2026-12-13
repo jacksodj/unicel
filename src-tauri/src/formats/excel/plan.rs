@@ -61,6 +61,10 @@ pub struct PlannedCell {
     /// How Unicel shows the number (a date or time is written with the
     /// matching Excel number format).
     pub format: NumberFormat,
+    /// For a cell exported as a formula: what another spreadsheet
+    /// application is known to compute differently from Excel. Written as
+    /// a note on the cell and on the metadata sheet.
+    pub compatibility: Option<String>,
 }
 
 impl PlannedCell {
@@ -107,6 +111,9 @@ impl PlannedCell {
         }
         if let ExportValue::Error { message, .. } = &self.value {
             parts.push(format!("Unicel shows an error: {message}"));
+        }
+        if let Some(compatibility) = &self.compatibility {
+            parts.push(format!("Compatibility: {compatibility}"));
         }
         if let Some(warning) = &self.warning {
             parts.push(format!("Warning: {warning}"));
@@ -285,6 +292,8 @@ pub fn plan_export(workbook: &Workbook) -> ExportPlan {
             if translation.formula().is_none() {
                 // Factors registered for a formula that is not written stay out.
                 *conversions.borrow_mut() = snapshot;
+            } else if let Ok(expr) = parse_formula(formula) {
+                cell.compatibility = translate::compatibility_note(&expr, &ctx);
             }
             cell.translation = Some(translation);
         }
@@ -347,6 +356,7 @@ fn plan_cell(
         translation: None,
         warning: cell.warning().map(str::to_string),
         format,
+        compatibility: None,
         address,
     })
 }
