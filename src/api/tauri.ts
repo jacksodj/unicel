@@ -7,6 +7,7 @@ import type {
   BugReportPayload,
   CellData,
   DisplayMode,
+  ExportedFile,
   HistoryState,
   LoadWarning,
   MetricSystem,
@@ -21,6 +22,7 @@ export type {
   BugReportPayload,
   CellData,
   CellValueData,
+  ExportedFile,
   HistoryState,
   LoadWarning,
   NamedRangeInfo,
@@ -127,6 +129,11 @@ export const tauriApi = {
 
   async exportToExcel(path: string): Promise<void> {
     return invoke('export_to_excel', { path });
+  },
+
+  /** Export to Excel into the platform's export folder (iOS: `Documents/Unicel/Exports`). */
+  async exportToExcelFolder(): Promise<ExportedFile> {
+    return invoke('export_to_excel_folder');
   },
 
   async getExampleWorkbookPath(filename: string): Promise<string> {

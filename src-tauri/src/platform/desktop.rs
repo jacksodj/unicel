@@ -12,6 +12,8 @@ pub(crate) struct Desktop;
 impl Platform for Desktop {
     const NAME: &'static str = std::env::consts::OS;
 
+    const WEBVIEW_PLATFORM: &'static str = "desktop";
+
     const BUG_REPORT_LOG_LINES: usize = 0;
 
     fn plugins(builder: Builder<Wry>) -> Builder<Wry> {
@@ -28,6 +30,11 @@ impl Platform for Desktop {
 
     fn import_pending_documents() -> Result<Vec<String>, CommandError> {
         Ok(Vec::new())
+    }
+
+    /// The desktop exports through a save dialog (`export_to_excel`).
+    fn export_folder() -> Result<Option<PathBuf>, CommandError> {
+        Ok(None)
     }
 
     fn example_workbook_path(
@@ -49,5 +56,7 @@ mod tests {
         let path = Path::new("/some/where/book.usheet");
         assert_eq!(Desktop::prepare_workbook_path(path).unwrap(), path);
         assert!(Desktop::import_pending_documents().unwrap().is_empty());
+        assert_eq!(Desktop::export_folder().unwrap(), None);
+        assert_eq!(Desktop::WEBVIEW_PLATFORM, "desktop");
     }
 }

@@ -27,8 +27,8 @@ use crate::platform::{Current, Platform};
 use std::collections::HashMap;
 use tauri::{AppHandle, State};
 use unicel_app::{
-    AppState, BugReportPayload, CellData, CommandError, HistoryState, LoadWarning, NamedRangeInfo,
-    UnitGroup, UnitPreferences, WorkbookInfo,
+    AppState, BugReportPayload, CellData, CommandError, ExportedFile, HistoryState, LoadWarning,
+    NamedRangeInfo, UnitGroup, UnitPreferences, WorkbookInfo,
 };
 
 /// Declares the Tauri commands and the handler that dispatches them.
@@ -121,6 +121,10 @@ commands! {
             frontend_commit: Option<String>
         ) -> Result<(), CommandError>;
         export_to_excel(path: String) -> Result<(), CommandError>;
+        /// Export to Excel into the platform's export folder (iOS:
+        /// `Documents/Unicel/Exports`) and say where; `invalid_input` on
+        /// the desktop, which exports through a save dialog.
+        export_to_excel_folder() -> Result<ExportedFile, CommandError>;
         set_active_sheet(index: usize) -> Result<(), CommandError>;
         add_sheet() -> Result<usize, CommandError>;
         rename_sheet(index: usize, new_name: String) -> Result<(), CommandError>;
@@ -187,7 +191,7 @@ commands! {
         /// elsewhere).
         import_ios_pending_documents() -> Result<Vec<String>, CommandError>
             => Current::import_pending_documents;
-        /// The subject and body of a bug report e-mail.
+        /// The recipient, subject and body of a bug report e-mail.
         prepare_bug_report(
             app: AppHandle,
             comment: String

@@ -1,5 +1,6 @@
 //! The iOS platform: where workbooks live in the app's sandbox, importing
-//! files shared from other apps, and seeding the example workbooks. (The
+//! files shared from other apps, seeding the example workbooks, and where
+//! Excel exports go. (The
 //! recent log lines a bug report carries are kept by `log_capture.rs`.)
 //!
 //! On iOS the app may only keep files inside its own container. A workbook
@@ -24,6 +25,9 @@ pub const APP_FOLDER_NAME: &str = "Unicel";
 pub const IMPORT_FOLDER_NAME: &str = "Imports";
 /// Where the example workbooks are seeded, inside the app folder.
 pub const EXAMPLES_FOLDER_NAME: &str = "Examples";
+/// Where Excel exports are written, inside the app folder in Documents
+/// (the Files app shows it as On My iPhone > Unicel > Exports).
+pub const EXPORTS_FOLDER_NAME: &str = "Exports";
 /// The iCloud container named in the app's entitlements.
 pub const ICLOUD_CONTAINER_ID: &str = "iCloud.com.unicel.app";
 
@@ -78,6 +82,13 @@ fn ensure_dir(path: &Path) -> Result<(), CommandError> {
             path.display()
         ))
     })
+}
+
+/// The folder Excel exports are written into: `Exports` in the app folder
+/// `app_root` (`Documents/Unicel`). Only the local Documents folder is
+/// used, not iCloud: the export is a copy for sharing, made on demand.
+pub fn export_folder(app_root: &Path) -> PathBuf {
+    app_root.join(EXPORTS_FOLDER_NAME)
 }
 
 /// Create the app's folders (`Imports`, `Examples`) in each storage root.
@@ -328,6 +339,8 @@ pub(crate) struct Ios;
 impl super::Platform for Ios {
     const NAME: &'static str = "iOS";
 
+    const WEBVIEW_PLATFORM: &'static str = "ios";
+
     /// How many recent log lines a bug report carries.
     const BUG_REPORT_LOG_LINES: usize = 300;
 
@@ -371,6 +384,13 @@ impl super::Platform for Ios {
             &folders::app_root()?,
             &folders::storage_roots()?,
         )
+    }
+
+    /// `Documents/Unicel/Exports` (see [`export_folder`]); the Files app
+    /// shows it because the Info.plist sets `UIFileSharingEnabled` and
+    /// `LSSupportsOpeningDocumentsInPlace`.
+    fn export_folder() -> Result<Option<PathBuf>, CommandError> {
+        Ok(Some(export_folder(&folders::app_root()?)))
     }
 
     /// The copy seeded into the app's folder, else the bundled file; `None`
@@ -435,6 +455,43 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn exports_go_to_the_exports_folder_in_documents() {
+        let documents = Path::new("/var/mobile/Containers/Data/Application/X/Documents");
+        let app_root = documents.join(APP_FOLDER_NAME);
+        assert_eq!(
+            export_folder(&app_root),
+            documents.join("Unicel").join("Exports")
+        );
+    }
+
+    /// The whole iOS export path on Linux: the folder above, handed to
+    /// the application as its export folder, receives the workbook.
+    #[test]
+    fn an_export_lands_in_the_exports_folder() {
+        fn exports() -> Result<Option<PathBuf>, CommandError> {
+            Ok(Some(export_folder(
+                &std::env::temp_dir()
+                    .join(format!("unicel-ios-export-{}", std::process::id()))
+                    .join(APP_FOLDER_NAME),
+            )))
+        }
+        let folder = exports().unwrap().unwrap();
+        let _ = fs::remove_dir_all(&folder);
+        let state = unicel_app::AppState::new().with_export_folder(exports);
+        state.create_workbook("Trip / costs".into()).unwrap();
+
+        let exported = state.export_to_excel_folder().unwrap();
+
+        assert_eq!(exported.file_name, "Trip _ costs.xlsx");
+        assert_eq!(
+            PathBuf::from(&exported.path),
+            folder.join("Trip _ costs.xlsx")
+        );
+        assert!(Path::new(&exported.path).is_file());
+        let _ = fs::remove_dir_all(folder.parent().unwrap().parent().unwrap());
     }
 
     #[test]

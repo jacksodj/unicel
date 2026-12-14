@@ -33,24 +33,27 @@
 //!
 //! Tauri, dialogs, windows or any platform API, and `unicel-mcp`. A shell
 //! adapts the platform to this crate (for example with
-//! [`AppState::with_path_preparer`]), never the other way round. It
-//! depends on `unicel-core` only; `src-tauri/tests/workspace.rs` fails if
-//! that changes.
+//! [`AppState::with_path_preparer`] and [`AppState::with_export_folder`]),
+//! never the other way round. It depends on `unicel-core` only;
+//! `src-tauri/tests/workspace.rs` fails if that changes.
 
 mod bug_report;
 mod catalog;
 mod dto;
 mod error;
+mod export;
 mod operations;
 mod state;
 
 pub use bug_report::bug_report;
 pub use catalog::{example_workbooks, list_units, validate_example_filename};
 pub use dto::{
-    BugReportPayload, CellData, CellValueData, HistoryState, NamedRangeInfo, WorkbookInfo,
+    BugReportPayload, CellData, CellValueData, ExportedFile, HistoryState, NamedRangeInfo,
+    WorkbookInfo,
 };
 pub use error::{CommandError, ErrorKind};
-pub use state::{AppState, PreparePath};
+pub use export::excel_file_name;
+pub use state::{AppState, ExportFolder, PreparePath};
 
 /// Engine types that appear in this crate's operations and DTOs, so a
 /// shell can name them without depending on `unicel-core` itself.

@@ -7,3 +7,11 @@ export function warningLocation(warning: LoadWarning): string {
   if (warning.cell) return warning.cell;
   return '';
 }
+
+/** The heading of the load warnings list (desktop dialog and mobile sheet). */
+export const LOAD_WARNINGS_TITLE = 'Some of this file could not be loaded';
+
+/** "One item was ..." / "3 items were ... skipped or changed while loading." */
+export function loadWarningsSummary(count: number): string {
+  return `${count === 1 ? 'One item was' : `${count} items were`} skipped or changed while loading.`;
+}

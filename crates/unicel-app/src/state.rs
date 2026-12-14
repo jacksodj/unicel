@@ -150,6 +150,17 @@ fn path_as_given(path: &Path) -> Result<PathBuf, CommandError> {
     Ok(path.to_path_buf())
 }
 
+/// Where a shell keeps the Excel files `export_to_excel_folder` writes:
+/// `Some(folder)` on a platform that exports into a folder of its own (iOS:
+/// `Documents/Unicel/Exports`, which the Files app shows), `None` where the
+/// user chooses a file in a save dialog instead (the desktop).
+pub type ExportFolder = fn() -> Result<Option<PathBuf>, CommandError>;
+
+/// No export folder: the default [`ExportFolder`].
+fn no_export_folder() -> Result<Option<PathBuf>, CommandError> {
+    Ok(None)
+}
+
 /// The application: the open workbook, its file, its undo history and the
 /// recent-files list, with one method per operation a shell offers (see
 /// `operations.rs` and the crate documentation).
@@ -161,6 +172,7 @@ pub struct AppState {
     document: Mutex<Document>,
     recent_files: Mutex<RecentFiles>,
     prepare_path: PreparePath,
+    export_folder: ExportFolder,
 }
 
 impl Default for AppState {
@@ -190,7 +202,22 @@ impl AppState {
             document: Mutex::default(),
             recent_files: Mutex::default(),
             prepare_path: prepare,
+            export_folder: no_export_folder,
         }
+    }
+
+    /// This application, exporting to the folder `folder` names (the
+    /// shell's platform hook; see [`ExportFolder`]).
+    pub fn with_export_folder(self, folder: ExportFolder) -> Self {
+        Self {
+            export_folder: folder,
+            ..self
+        }
+    }
+
+    /// The shell's export folder, as its [`ExportFolder`] says.
+    pub(crate) fn export_folder(&self) -> Result<Option<PathBuf>, CommandError> {
+        (self.export_folder)()
     }
 
     /// The path to load for `path`, as the shell's [`PreparePath`] says.

@@ -1,32 +1,27 @@
 /**
- * Simplified toolbar for mobile iOS app
+ * The mobile viewer's toolbar: the file name, the sheet selector, the
+ * display mode (As Entered / Metric / Imperial) and the "More" menu.
  *
- * Features:
- * - File name display
- * - Sheet selector dropdown
- * - Display toggle (Metric/Imperial; a file saved As Entered starts there)
- * - Safe area inset handling for notch
+ * On a narrow screen (an iPhone upright) the display mode takes a second
+ * row; from 640 points wide (an iPhone on its side, any iPad) everything
+ * fits on one. It keeps clear of the notch and rounded corners
+ * (safe-area insets).
  */
 
 import { useState } from 'react';
 import type { DisplayMode } from '../../api/dtos';
-import { haptics } from '../../utils/haptics';
-
-const MODE_LABELS: Record<DisplayMode, string> = {
-  AsEntered: 'As Entered',
-  Metric: 'Metric',
-  Imperial: 'Imperial',
-};
+import { DisplayModeControl } from './DisplayModeControl';
+import { MobileActionsMenu, type MobileAction } from './MobileActionsMenu';
 
 interface MobileToolbarProps {
   fileName?: string;
   sheetNames: string[];
   currentSheetIndex: number;
   onSheetChange: (index: number) => void;
-  onToggleDisplay: () => void;
-  onReportBug: () => void;
   displayMode: DisplayMode;
-  isLandscape?: boolean;
+  onDisplayModeChange: (mode: DisplayMode) => void;
+  /** The entries of the "More" menu. */
+  actions: MobileAction[];
 }
 
 export function MobileToolbar({
@@ -34,57 +29,36 @@ export function MobileToolbar({
   sheetNames,
   currentSheetIndex,
   onSheetChange,
-  onToggleDisplay,
-  onReportBug,
   displayMode,
-  isLandscape = false,
+  onDisplayModeChange,
+  actions,
 }: MobileToolbarProps) {
   const [showSheetSelector, setShowSheetSelector] = useState(false);
 
   const handleSheetSelect = (index: number) => {
     onSheetChange(index);
     setShowSheetSelector(false);
-    haptics.medium();
-  };
-
-  const handleDisplayToggle = () => {
-    onToggleDisplay();
-    haptics.light();
   };
 
   return (
     <>
       <div
-        className={`flex items-center justify-between bg-white border-b shadow-sm relative z-20 ${
-          isLandscape ? 'px-3 py-1.5' : 'px-4 py-2'
-        }`}
+        className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1 bg-white border-b shadow-sm relative z-20 pb-1.5"
         style={{
-          paddingTop: isLandscape
-            ? 'calc(env(safe-area-inset-top) + 0.25rem)'
-            : 'calc(env(safe-area-inset-top) + 0.5rem)',
-          paddingLeft: 'calc(env(safe-area-inset-left) + 1rem)',
-          paddingRight: 'calc(env(safe-area-inset-right) + 1rem)',
+          paddingTop: 'calc(env(safe-area-inset-top) + 0.25rem)',
+          paddingLeft: 'calc(env(safe-area-inset-left) + 0.75rem)',
+          paddingRight: 'calc(env(safe-area-inset-right) + 0.75rem)',
         }}
       >
-        {/* Left: File name and sheet selector */}
+        {/* File name and sheet selector */}
         <div className="flex-1 min-w-0 flex items-center gap-2">
-          <h1
-            className={`font-semibold text-gray-900 truncate ${
-              isLandscape ? 'text-sm' : 'text-base'
-            }`}
-          >
-            {fileName}
-          </h1>
-
-          {/* Separator */}
-          {isLandscape && <span className="text-gray-300">|</span>}
-
-          {/* Sheet selector */}
+          <h1 className="font-semibold text-gray-900 truncate text-base">{fileName}</h1>
           <button
+            type="button"
             onClick={() => setShowSheetSelector(!showSheetSelector)}
-            className={`flex items-center text-gray-600 ${
-              isLandscape ? 'text-xs' : 'text-xs mt-0.5'
-            }`}
+            className="flex items-center text-sm text-gray-600 shrink-0"
+            style={{ minHeight: 44 }}
+            aria-expanded={showSheetSelector}
           >
             <span className="truncate max-w-[120px]">{sheetNames[currentSheetIndex]}</span>
             <svg
@@ -92,6 +66,7 @@ export function MobileToolbar({
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
+              aria-hidden="true"
             >
               <path
                 strokeLinecap="round"
@@ -103,50 +78,22 @@ export function MobileToolbar({
           </button>
         </div>
 
-        {/* Center: App name (only in landscape on tablets) */}
-        {isLandscape && <div className="hidden md:block text-xs text-gray-400 px-4">Unicel</div>}
-
-        {/* Right: Actions */}
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              onReportBug();
-              haptics.light();
-            }}
-            className={`px-3 py-1.5 border border-blue-500 text-blue-600 rounded-lg font-medium active:bg-blue-50 transition-colors ${
-              isLandscape ? 'text-xs' : 'text-sm'
-            }`}
-            style={{ minWidth: 44, minHeight: isLandscape ? 36 : 44 }}
-            aria-label="Report a problem"
-          >
-            Report
-          </button>
-
-          <button
-            onClick={handleDisplayToggle}
-            className={`font-medium bg-blue-500 text-white rounded-lg active:bg-blue-600 transition-colors ${
-              isLandscape ? 'px-2 py-1 text-xs' : 'px-3 py-1.5 text-sm'
-            }`}
-            style={{ minWidth: 44, minHeight: isLandscape ? 36 : 44 }}
-            aria-label={`Toggle display units (currently ${MODE_LABELS[displayMode]})`}
-          >
-            {MODE_LABELS[displayMode]}
-          </button>
+        <div className="order-last sm:order-none basis-full sm:basis-auto">
+          <DisplayModeControl displayMode={displayMode} onChange={onDisplayModeChange} />
         </div>
+
+        <MobileActionsMenu actions={actions} />
       </div>
 
       {/* Sheet selector dropdown */}
       {showSheetSelector && (
         <>
-          {/* Backdrop */}
           <div
             className="fixed inset-0 bg-black bg-opacity-25 z-30"
             onClick={() => setShowSheetSelector(false)}
           />
-
-          {/* Dropdown menu */}
           <div
-            className="absolute left-4 right-4 top-20 bg-white rounded-lg shadow-2xl border border-gray-200 z-40 max-h-64 overflow-y-auto"
+            className="absolute top-20 bg-white rounded-lg shadow-2xl border border-gray-200 z-40 max-h-64 overflow-y-auto"
             style={{
               left: 'calc(env(safe-area-inset-left) + 1rem)',
               right: 'calc(env(safe-area-inset-right) + 1rem)',
@@ -155,6 +102,8 @@ export function MobileToolbar({
             {sheetNames.map((name, index) => (
               <button
                 key={index}
+                type="button"
+                aria-current={index === currentSheetIndex || undefined}
                 onClick={() => handleSheetSelect(index)}
                 className={`w-full px-4 py-3 text-left border-b border-gray-100 last:border-b-0 active:bg-gray-100 transition-colors ${
                   index === currentSheetIndex

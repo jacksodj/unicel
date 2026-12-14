@@ -18,9 +18,10 @@
 
 use crate::dto::{
     cell_to_data, cell_to_data_with_mode, cell_to_stored_data, unit_library, CellData,
-    CellValueData, HistoryState, NamedRangeInfo, WorkbookInfo,
+    CellValueData, ExportedFile, HistoryState, NamedRangeInfo, WorkbookInfo,
 };
 use crate::error::{CommandError, ErrorKind};
+use crate::export::excel_file_name;
 use crate::state::{AppState, Direction};
 use unicel_core::{
     address::{column_to_number, number_to_column},
@@ -611,6 +612,39 @@ impl AppState {
         let plan = self.with_workbook(|workbook| Ok(plan_export(workbook)))?;
         write_plan(&plan, &path, WriteOptions::default())?;
         Ok(())
+    }
+
+    /// Export the workbook to Excel in the shell's export folder (see
+    /// [`crate::ExportFolder`]; on iOS `Documents/Unicel/Exports`), named
+    /// after the workbook ([`excel_file_name`]), and return where it went.
+    /// The folder is created if needed; an earlier export of the same
+    /// workbook is replaced. Where the shell has no export folder (the
+    /// desktop, which exports through a save dialog with
+    /// [`AppState::export_to_excel`]) this is `invalid_input`.
+    pub fn export_to_excel_folder(&self) -> Result<ExportedFile, CommandError> {
+        let folder = self.export_folder()?.ok_or_else(|| {
+            CommandError::invalid_input(
+                "This platform has no export folder; choose where to save the Excel file",
+            )
+        })?;
+        let (plan, file_name) = self.with_workbook(|workbook| {
+            Ok((plan_export(workbook), excel_file_name(workbook.name())))
+        })?;
+        std::fs::create_dir_all(&folder).map_err(|e| {
+            CommandError::new(
+                ErrorKind::Io,
+                format!(
+                    "Failed to create the export folder {}: {e}",
+                    folder.display()
+                ),
+            )
+        })?;
+        let path = folder.join(&file_name);
+        write_plan(&plan, &path, WriteOptions::default())?;
+        Ok(ExportedFile {
+            path: path.to_string_lossy().into_owned(),
+            file_name,
+        })
     }
 
     /// Set the active sheet by index. Not an undoable change.

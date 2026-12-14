@@ -136,6 +136,15 @@ export interface CommandErrorData {
 
 /** A bug report e-mail (`unicel_app::BugReportPayload`, from `prepare_bug_report`). */
 export interface BugReportPayload {
+  /** The address to send the report to (the shell's `BUG_REPORT_ADDRESS`). */
+  recipient: string;
   subject: string;
   body: string;
+}
+
+/** An Excel file written to the platform's export folder (`unicel_app::ExportedFile`, from `export_to_excel_folder`). */
+export interface ExportedFile {
+  path: string;
+  /** Its file name (`Budget.xlsx`). */
+  file_name: string;
 }

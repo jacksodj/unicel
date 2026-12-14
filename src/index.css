@@ -31,3 +31,25 @@ body {
 code {
   font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New', monospace;
 }
+
+/*
+ * The desktop's unit preference panels, reused in the mobile viewer's
+ * sheet (MobileUnitPreferencesSheet): controls at least 44pt tall, 16px
+ * text so iOS does not zoom in on focus, and one column on a phone.
+ */
+.touch-form select,
+.touch-form input[type='number'] {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.touch-form input[type='radio'] {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+@media (max-width: 640px) {
+  .touch-form .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
