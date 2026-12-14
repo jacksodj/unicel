@@ -118,6 +118,12 @@ function argsOf(command: string) {
   return invoke.mock.calls.filter(([name]) => name === command).map(([, args]) => args);
 }
 
+/** The arguments of the latest call to `command`. */
+function lastArgsOf(command: string) {
+  const calls = argsOf(command);
+  return calls[calls.length - 1];
+}
+
 async function openExample() {
   render(<MobileApp />);
   fireEvent.click(await screen.findByRole('button', { name: /Open Example/ }));
@@ -156,7 +162,7 @@ describe('MobileApp', () => {
     expect(await screen.findByText('7 hr')).toBeInTheDocument();
     expect(screen.queryByText('1 m')).not.toBeInTheDocument();
     expect(argsOf('set_active_sheet')).toEqual([{ index: 1 }]);
-    expect(argsOf('get_sheet_cells').at(-1)).toEqual({ sheetIndex: 1 });
+    expect(lastArgsOf('get_sheet_cells')).toEqual({ sheetIndex: 1 });
   });
 
   it('switches to imperial units and reloads the display text', async () => {
@@ -168,7 +174,7 @@ describe('MobileApp', () => {
     expect(argsOf('set_display_mode')).toEqual([{ mode: 'Metric' }]);
     fireEvent.click(screen.getByRole('button', { name: /currently Metric/ }));
     expect(await screen.findByText('3.28 ft')).toBeInTheDocument();
-    expect(argsOf('set_display_mode').at(-1)).toEqual({ mode: 'Imperial' });
+    expect(lastArgsOf('set_display_mode')).toEqual({ mode: 'Imperial' });
     expect(argsOf('get_sheet_cells')).toHaveLength(3);
   });
 
@@ -229,7 +235,7 @@ describe('MobileApp', () => {
     fireEvent.click(within(dialogBox).getByRole('button', { name: 'Send Report' }));
     await waitFor(() => expect(opener.openUrl).toHaveBeenCalledTimes(1));
     expect(argsOf('prepare_bug_report')).toEqual([{ comment: 'Grid is blank' }]);
-    const url = String(opener.openUrl.mock.calls[0][0]);
+    const url = String(opener.openUrl.mock.calls[0]?.[0]);
     expect(url.startsWith(`mailto:${BUG_REPORT_ADDRESS}?subject=`)).toBe(true);
     expect(url).toContain(encodeURIComponent('Unicel iOS Bug Report v0.6.0'));
     expect(url).toContain(encodeURIComponent('User Comment:\nGrid is blank'));
