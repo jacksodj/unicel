@@ -11,8 +11,8 @@ was then; where they disagree with the code, the code and this section win.
 - **Start-up.** App start-up lives in `src-tauri/src/app_builder.rs` and
   the commands in `src-tauri/src/commands.rs`; `main.rs` (desktop) and the
   mobile entry point in `lib.rs` both call `app_builder::run`. Every desktop
-  command is available on iOS, plus `import_ios_pending_documents` and
-  `prepare_bug_report`. What iOS does differently is the `Platform`
+  command is available on iOS, plus `import_ios_pending_documents`,
+  `prepare_bug_report` and `export_to_excel_folder`. What iOS does differently is the `Platform`
   implementation in `src-tauri/src/platform/ios.rs` (D58).
 - **Files.** `src-tauri/src/platform/ios.rs` copies a workbook opened from
   outside the app into `Documents/Unicel/Imports` (mirrored to iCloud Drive
@@ -27,14 +27,31 @@ was then; where they disagree with the code, the code and this section win.
   with older copies is gone. They are seeded into `Documents/Unicel/Examples`
   once; an existing copy is never overwritten.
 - **Cells.** The mobile grid and status bar show the backend's
-  `display_text`; switching Metric/Imperial or the sheet reloads the cells.
+  `display_text`; switching the display mode or the sheet reloads the cells.
+- **What the viewer does (D59, December 2026).** iPhone and iPad. Read-only:
+  no editing, undo, sheet or structure changes, named-range editing or
+  saving. The toolbar switches As Entered / Metric / Imperial (starting in
+  the workbook's mode); its "More" menu has Unit Preferences (the desktop's
+  preferences in a touch sheet; they apply to the open workbook for the
+  session and are not saved to the file), Export to Excel, Load Warnings
+  (when the file had any; they are also shown once after opening) and
+  Report a Problem.
+- **Export to Excel** writes `Documents/Unicel/Exports/<workbook name>.xlsx`
+  (replacing an earlier export of the same workbook) and says where it is;
+  the Files app shows it under On My iPhone (or iPad) > Unicel > Exports,
+  and shares it from there. There is no share sheet in the app: the opener
+  plugin cannot present one on iOS (D59).
+- **Platform detection.** The shell sets `window.__UNICEL_PLATFORM__`
+  (`"ios"`) before the page loads, so the mobile viewer is chosen on the
+  first render, including on an iPad whose web view reports a Mac.
 - **Version.** `Info.plist` and `project.yml` carry 0.6.0; a test keeps them
   in step with the workspace version.
 - **Workflow files and the Xcode Cloud scripts** are as on the iOS branch:
   `src-tauri/gen/apple/ci_scripts/` and `tools/tauri-options-daemon`.
 
-Not verified at the merge (it was done on Linux): building, signing or running
-the app on iOS, the simulator or a device, and Xcode Cloud.
+Not verified at the merge or for D59 (both were done on Linux): building,
+signing or running the app on iOS, the simulator or a device, and Xcode
+Cloud.
 
 ---
 

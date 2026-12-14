@@ -1039,6 +1039,72 @@ Decided along the way, for review:
   `unicel-app`, `unicel-mcp`, the tests and the examples use nearly all of
   them.
 
+### D59. The iOS viewer's scope: view, display modes, preferences, warnings, export (owner decision)
+
+**Decided** (scope by the owner, 14 December 2026; details by the
+implementer). iOS stays a read-only viewer, on iPhone and iPad, and gains:
+the As Entered display mode (all three modes, as on the desktop), unit
+preferences, load warnings, and Export to Excel. Cell editing, undo, sheet
+and structure changes, named-range editing and saving stay desktop-only.
+
+Decided along the way, for review:
+- **Unit preferences last for the session, not in the file.** The mobile
+  sheet uses the desktop's `useUnitPreferencesForm` and panels, so Apply
+  calls `update_unit_preferences` as the desktop does: the workbook
+  recalculates (D57) and the grid redisplays. The viewer cannot save, so
+  the preferences (and the display mode) are lost when the workbook is
+  closed, and the sheet says so in one line. *Not built, a cheap option:*
+  remember them per file on the device (a small JSON map from the file's
+  path in `Documents/Unicel` to its `UnitPreferences` and display mode,
+  kept in the app's Application Support folder by the iOS `Platform` and
+  applied after `load_workbook`); the file itself would stay untouched.
+- **Export goes to a folder, not through a dialog.** A new operation,
+  `AppState::export_to_excel_folder` (command `export_to_excel_folder`,
+  DTO `ExportedFile`), writes `<workbook name>.xlsx` into the shell's
+  export folder (`AppState::with_export_folder`, from the new
+  `Platform::export_folder`): `Documents/Unicel/Exports` on iOS, which the
+  Files app shows (the Info.plist sets `UIFileSharingEnabled` and
+  `LSSupportsOpeningDocumentsInPlace`); `None` on the desktop, which keeps
+  its save dialog and `export_to_excel`. The name is the workbook's with
+  `/ \ : * ? " < > |` and control characters replaced, trimmed and
+  shortened (`unicel_app::excel_file_name`); exporting the same workbook
+  again replaces the earlier file rather than piling up copies.
+- **No share sheet: the opener plugin cannot do it.** In
+  `tauri-plugin-opener` 2.5 on iOS, `openPath` sends the bare path where
+  the Swift side expects `{ url, with }`, so it fails, and `openUrl` with a
+  `file://` URL goes to `UIApplication.open`, which does not preview or
+  share a file in the app's own sandbox. So the viewer stops at "exported
+  to Files > On My iPhone > Unicel > Exports", says so, and the Files app
+  shares the file. *To add a share sheet:* a small iOS plugin (Swift) that
+  presents `UIActivityViewController` (or `UIDocumentInteractionController`
+  for a Quick Look preview with a share button) for a file URL, anchored
+  to the toolbar button on iPad (a popover needs a `sourceView`), with one
+  command and its permission in `capabilities/mobile.json`.
+- **The shell tells the frontend its platform.** A plugin with no
+  commands runs `window.__UNICEL_PLATFORM__ = "ios"` (or `"desktop"`,
+  from `Platform::WEBVIEW_PLATFORM`) before the page's scripts, so the
+  first render chooses the right UI: an iPad, whose web view reports a Mac
+  user agent, never flashes the desktop UI, and a Mac is never taken for
+  an iPad. Within iOS the user agent tells iPhone from iPad. In a plain
+  browser (`npm run dev`) the old user-agent guess still applies.
+- **The `mobile` capability is enabled.** `tauri.conf.json` listed only
+  `default`, and a non-empty list enables only the capabilities named, so
+  `opener:default` (in `capabilities/mobile.json`, iOS and Android only)
+  was never granted and the bug report's `mailto:` link would have been
+  refused. It now lists `["default", "mobile"]`; the desktop is
+  unaffected (the capability names only mobile platforms).
+- **The bug report address is one constant in the shell**
+  (`BUG_REPORT_ADDRESS` in `src-tauri/src/bug_report.rs`), sent to the
+  frontend as `BugReportPayload.recipient`. Its value is unchanged.
+- **Dead mobile code removed:** `iPadSplitView.tsx`,
+  `KeyboardShortcuts.tsx`, `useOrientation.ts` and `utils/deviceDetection.ts`
+  (never imported), and `utils/haptics.ts` with every call to it: it used
+  `navigator.vibrate`, which WKWebView does not implement, so it did
+  nothing on iOS. Real haptics would need a native plugin.
+
+Not verified (the work was done on Linux): any of this on iOS, the
+simulator or a device.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
