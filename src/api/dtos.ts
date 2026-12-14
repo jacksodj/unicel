@@ -133,3 +133,9 @@ export interface CommandErrorData {
   kind: ErrorKind;
   message: string;
 }
+
+/** A bug report e-mail (`app_builder::BugReportPayload`, from `prepare_bug_report`). */
+export interface BugReportPayload {
+  subject: string;
+  body: string;
+}

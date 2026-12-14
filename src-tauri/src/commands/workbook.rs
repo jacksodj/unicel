@@ -354,7 +354,15 @@ pub fn save_workbook_impl(state: &AppState, path: String) -> Result<(), CommandE
 /// as written is kept as the load warnings (see [`get_load_warnings_impl`]);
 /// the workbook itself loads clean. The workbook, its file path and the
 /// warnings are replaced together.
+///
+/// On iOS a file outside the app's sandbox (shared from another app, picked
+/// in Files, or bundled) is first copied into the app's documents folder and
+/// that copy is opened (see [`crate::ios_support::prepare_workbook_path`]);
+/// elsewhere the path is used as given.
 pub fn load_workbook_impl(state: &AppState, path: String) -> Result<(), CommandError> {
+    let path = crate::ios_support::prepare_workbook_path(std::path::Path::new(&path))?
+        .to_string_lossy()
+        .into_owned();
     let file = WorkbookFile::load_from_file(std::path::Path::new(&path))?;
 
     // Dependencies (named references included) are registered and every

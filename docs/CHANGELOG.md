@@ -5,6 +5,15 @@ All notable changes to Unicel will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **iOS viewer:** a read-only app for iPhone and iPad (`src-tauri/gen/apple`,
+  `src/components/mobile`): opens `.usheet` files from Files, Mail and other
+  apps and the bundled examples, switches sheets and Metric/Imperial units,
+  and sends bug reports by e-mail. Built with Xcode or Xcode Cloud; see
+  `docs/ios/README.md`. Desktop behaviour is unchanged.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added

@@ -30,6 +30,7 @@ tauri-build = { workspace = true }
 # Workspace dependencies
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
+tauri-plugin-opener = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -43,6 +44,11 @@ tracing-subscriber = { workspace = true }
 arboard = "3.4"
 rust_xlsxwriter = "0.79"
 statrs = "0.17"
+
+# iOS only: the documents folder for imported and example workbooks
+# (src/ios_support.rs).
+[target.'cfg(target_os = "ios")'.dependencies]
+dirs = "6"
 
 [dev-dependencies]
 proptest = { workspace = true }

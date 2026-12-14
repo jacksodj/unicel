@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 
 import type {
+  BugReportPayload,
   CellData,
   DisplayMode,
   HistoryState,
@@ -17,6 +18,7 @@ import type {
 
 // The command DTO types live in `./dtos`; re-exported for existing importers.
 export type {
+  BugReportPayload,
   CellData,
   CellValueData,
   HistoryState,
@@ -209,6 +211,22 @@ export const tauriApi = {
 
   async getAllRowHeights(sheetIndex: number): Promise<Record<number, number>> {
     return invoke('get_all_row_heights', { sheetIndex });
+  },
+
+  // iOS
+
+  /**
+   * Import the workbooks other apps have shared with the app (iOS keeps them
+   * in its Inbox) and resolve to their paths in the app's folder. Always
+   * empty on the desktop.
+   */
+  async importIosPendingDocuments(): Promise<string[]> {
+    return invoke('import_ios_pending_documents');
+  },
+
+  /** The subject and body of a bug report e-mail, with the recent logs on iOS. */
+  async prepareBugReport(comment: string): Promise<BugReportPayload> {
+    return invoke('prepare_bug_report', { comment });
   },
 
   // Insert and delete operations
