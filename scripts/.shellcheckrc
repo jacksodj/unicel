@@ -1,0 +1,10 @@
+# ShellCheck settings for scripts/ (CI runs shellcheck -x on scripts/*.sh).
+#
+# The wizards (scripts/wizard-*.sh) carry the wizard library from
+# .claude/skills/wizard/template.sh word for word; it is never edited by hand,
+# so its two findings are silenced here rather than in the file:
+#   SC1087  "$e[Enter keeps current]": $e is a plain variable followed by a
+#           literal "[", not an array index (false positive).
+#   SC2329  library functions a given wizard does not call (ask_secret,
+#           set_var). ShellCheck 0.11 and later report these.
+disable=SC1087,SC2329
