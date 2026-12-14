@@ -12,6 +12,11 @@ export interface DisplayPreferencesOptions {
     'displayMode' | 'showDisplayMode' | 'activeSheetIndex' | 'reload' | 'refreshDirtyFlag'
   >;
   addToast: AddToast;
+  /**
+   * The toast once the preferences dialog applied its changes; "Unit
+   * preferences saved" unless given (the iOS viewer cannot save them).
+   */
+  preferencesSavedMessage?: string;
 }
 
 export interface DisplayPreferences {
@@ -34,6 +39,7 @@ export interface DisplayPreferences {
 export function useDisplayPreferences({
   view,
   addToast,
+  preferencesSavedMessage = 'Unit preferences saved',
 }: DisplayPreferencesOptions): DisplayPreferences {
   const [isPreferencesOpen, setIsPreferencesOpen] = useState(false);
 
@@ -58,7 +64,7 @@ export function useDisplayPreferences({
   const preferencesSaved = async () => {
     // Reload cells to apply new preferences
     await view.reload(view.activeSheetIndex);
-    addToast('Unit preferences saved', 'success');
+    addToast(preferencesSavedMessage, 'success');
   };
 
   return {

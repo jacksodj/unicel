@@ -20,7 +20,7 @@
     "UnitSystem": ["imperial", "metric"]
   },
   "structs": {
-    "BugReportPayload": ["body", "subject"],
+    "BugReportPayload": ["body", "recipient", "subject"],
     "CellData": [
       "display_text",
       "display_unit",
@@ -36,6 +36,7 @@
     "CellValueData.Number": ["type", "value"],
     "CellValueData.Text": ["text", "type"],
     "CommandError": ["kind", "message"],
+    "ExportedFile": ["file_name", "path"],
     "HistoryState": ["can_redo", "can_undo", "redo_label", "undo_label"],
     "LoadWarning": ["cell", "message", "sheet"],
     "NamedRangeInfo": ["cell_address", "name", "sheet_index"],

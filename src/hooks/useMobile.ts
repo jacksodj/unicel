@@ -1,43 +1,46 @@
 /**
- * Platform detection hook for iOS/mobile devices
+ * Which device the app runs on: a phone, a tablet or a desktop, and the
+ * window's orientation.
  *
- * Enhanced to detect:
- * - Device type (iPhone vs iPad vs Desktop)
- * - Screen size and orientation
- * - Tauri iOS context
- * - Touch capability
- *
- * Usage:
- * const {
- *   isMobile,
- *   isTablet,
- *   isTouchDevice,
- *   isIOS,
- *   isTauriIOS,
- *   screenSize,
- *   orientation,
- *   isLandscape,
- *   isPortrait
- * } = useMobile();
+ * The native layer is the source of truth. The Tauri shell runs a script
+ * in the page before any of the app's own (`app_builder::platform_script`
+ * in src-tauri) that sets `window.__UNICEL_PLATFORM__` to `"ios"`,
+ * `"android"` or `"desktop"`, so the first render already knows: an iPad,
+ * whose web view reports itself as a Mac, never flashes the desktop UI,
+ * and a Mac is never taken for an iPad. Within iOS the user agent tells an
+ * iPhone (it says so) from an iPad (it says iPad or Mac). Without the
+ * native value (the frontend in a plain browser, `npm run dev`) the user
+ * agent and touch points decide, as a best guess.
  */
 
 import { useEffect, useState } from 'react';
 
-export type ScreenSize = 'small' | 'medium' | 'large';
+declare global {
+  interface Window {
+    /** Set by the Tauri shell before the app loads (see above). */
+    __UNICEL_PLATFORM__?: unknown;
+  }
+}
+
+/** What the shell says it is (`Platform::WEBVIEW_PLATFORM` in src-tauri). */
+export type NativePlatform = 'ios' | 'android' | 'desktop';
+
+/** The UI to show: the mobile viewer on a phone or tablet, else the desktop UI. */
+export type DeviceKind = 'phone' | 'tablet' | 'desktop';
+
 export type Orientation = 'portrait' | 'landscape';
 
 export interface MobilePlatform {
-  isMobile: boolean;
+  device: DeviceKind;
+  isPhone: boolean;
   isTablet: boolean;
-  isTouchDevice: boolean;
-  isIOS: boolean;
-  isTauriIOS: boolean;
-  screenSize: ScreenSize;
   orientation: Orientation;
   isLandscape: boolean;
-  isPortrait: boolean;
-  screenWidth: number;
-  screenHeight: number;
+}
+
+/** The platform the shell injected, or null when there is none (a plain browser). */
+export function nativePlatform(value: unknown = window.__UNICEL_PLATFORM__): NativePlatform | null {
+  return value === 'ios' || value === 'android' || value === 'desktop' ? value : null;
 }
 
 /** Whether the user agent is an iPhone/iPod, and whether it is an iPad. */
@@ -52,36 +55,45 @@ export function detectAppleDevice(
   return { isPhone, isTabletDevice };
 }
 
+/** The device, from the shell's platform when there is one (see the module comment). */
+export function detectDevice(
+  native: NativePlatform | null,
+  userAgent: string,
+  maxTouchPoints: number
+): DeviceKind {
+  switch (native) {
+    case 'desktop':
+      return 'desktop';
+    case 'ios':
+      return /iPhone|iPod/.test(userAgent) ? 'phone' : 'tablet';
+    case 'android':
+      return /Mobile/.test(userAgent) ? 'phone' : 'tablet';
+    case null: {
+      const { isPhone, isTabletDevice } = detectAppleDevice(userAgent, maxTouchPoints);
+      return isPhone ? 'phone' : isTabletDevice ? 'tablet' : 'desktop';
+    }
+  }
+}
+
+/** The device this page runs on (it does not change while the app runs). */
+export function currentDevice(): DeviceKind {
+  return detectDevice(nativePlatform(), navigator.userAgent, navigator.maxTouchPoints ?? 0);
+}
+
 function currentPlatform(): MobilePlatform {
-  const { isPhone, isTabletDevice } = detectAppleDevice(
-    navigator.userAgent,
-    navigator.maxTouchPoints ?? 0
-  );
-  // Detect if running in Tauri (window.__TAURI__ or window.__TAURI_INTERNALS__)
-  const isTauri = '__TAURI__' in window || '__TAURI_INTERNALS__' in window;
-
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  // Small: iPhone SE, mini (< 400px); medium: other iPhones; large: iPad (>= 700px)
-  const screenSize: ScreenSize = width < 400 ? 'small' : width < 700 ? 'medium' : 'large';
-  const orientation: Orientation = width > height ? 'landscape' : 'portrait';
-  const isIOS = isPhone || isTabletDevice;
-
+  const device = currentDevice();
+  const orientation: Orientation =
+    window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
   return {
-    isMobile: isPhone,
-    isTablet: isTabletDevice,
-    isTouchDevice: isIOS,
-    isIOS,
-    isTauriIOS: isTauri && isIOS,
-    screenSize,
+    device,
+    isPhone: device === 'phone',
+    isTablet: device === 'tablet',
     orientation,
     isLandscape: orientation === 'landscape',
-    isPortrait: orientation === 'portrait',
-    screenWidth: width,
-    screenHeight: height,
   };
 }
 
+/** The device and the orientation, updated when the window turns or resizes. */
 export function useMobile(): MobilePlatform {
   // Computed on the first render, so an iPhone or iPad never mounts the
   // desktop UI first.
@@ -89,11 +101,8 @@ export function useMobile(): MobilePlatform {
 
   useEffect(() => {
     const update = () => setPlatform(currentPlatform());
-
-    // Re-check on window resize and orientation change
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);
-
     return () => {
       window.removeEventListener('resize', update);
       window.removeEventListener('orientationchange', update);

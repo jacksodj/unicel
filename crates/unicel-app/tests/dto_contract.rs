@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use unicel_app::BugReportPayload;
+use unicel_app::{BugReportPayload, ExportedFile};
 use unicel_app::{CellData, CellValueData, NamedRangeInfo, WorkbookInfo};
 use unicel_app::{CommandError, ErrorKind, HistoryState};
 use unicel_core::display::{UnitGroup, UnitOption, UnitSystem};
@@ -259,8 +259,19 @@ fn rust_contract() -> Contract {
         fields(
             "BugReportPayload",
             &BugReportPayload {
+                recipient: "r".into(),
                 subject: "s".into(),
                 body: "b".into(),
+            },
+        ),
+    );
+    add(
+        "ExportedFile",
+        fields(
+            "ExportedFile",
+            &ExportedFile {
+                path: "/Documents/Unicel/Exports/Budget.xlsx".into(),
+                file_name: "Budget.xlsx".into(),
             },
         ),
     );

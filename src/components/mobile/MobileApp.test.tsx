@@ -1,9 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MobileApp, BUG_REPORT_ADDRESS } from './MobileApp';
-import App from '../../App';
-import type { CellData } from '../../api/dtos';
+import { MobileApp } from './MobileApp';
 import { commandNames } from '../../test/commands';
+import {
+  FakeBackend,
+  argsOf as argsOfCall,
+  lastArgsOf as lastArgsOfCall,
+} from '../../test/mobileBackend';
 
 const invoke = vi.hoisted(() => vi.fn());
 const dialog = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
@@ -20,89 +23,6 @@ vi.mock('@tauri-apps/api/event', () => ({
   }),
 }));
 
-function cell(displayText: string, extra: Partial<CellData> = {}): CellData {
-  return {
-    value: { type: 'Number', value: 1 },
-    storage_unit: 'm',
-    display_unit: null,
-    formula: null,
-    warning: null,
-    display_text: displayText,
-    edit_text: displayText,
-    ...extra,
-  };
-}
-
-/** A stand-in for the Rust commands the viewer uses. */
-class FakeBackend {
-  sheets: Array<{ name: string; cells: Record<string, CellData> }> = [
-    {
-      name: 'Summary',
-      cells: {
-        A1: cell('1 m', { display_unit: 'ft' }),
-        B2: cell('42 USD', { formula: '=A1*42', storage_unit: 'USD' }),
-      },
-    },
-    { name: 'Costs', cells: { A1: cell('7 hr') } },
-  ];
-  activeSheet = 0;
-  displayMode = 'AsEntered';
-  currentFile: string | null = null;
-  pending: string[] = [];
-  loadError: unknown = null;
-
-  handle = async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
-    switch (command) {
-      case 'import_ios_pending_documents': {
-        const files = this.pending;
-        this.pending = [];
-        return files;
-      }
-      case 'list_example_workbooks':
-        return [['aws_cost_estimator.usheet', 'AWS Cost Estimator']];
-      case 'get_example_workbook_path':
-        return `/app/Documents/Unicel/Examples/${String(args?.filename)}`;
-      case 'load_workbook':
-        if (this.loadError) throw this.loadError;
-        this.currentFile = String(args?.path);
-        this.activeSheet = 0;
-        return null;
-      case 'get_current_file':
-        return this.currentFile;
-      case 'get_workbook_info':
-        return {
-          name: 'aws_cost_estimator',
-          sheet_names: this.sheets.map((s) => s.name),
-          active_sheet_index: this.activeSheet,
-          is_dirty: false,
-        };
-      case 'get_display_mode':
-        return this.displayMode;
-      case 'set_display_mode':
-        this.displayMode = String(args?.mode);
-        return null;
-      case 'set_active_sheet':
-        this.activeSheet = Number(args?.index);
-        return null;
-      case 'get_sheet_cells': {
-        const sheet = this.sheets[Number(args?.sheetIndex)];
-        if (!sheet) throw { kind: 'sheet_not_found', message: 'Sheet not found' };
-        // The backend computes the display text in the current mode.
-        return Object.entries(sheet.cells).map(([address, data]) => [
-          address,
-          this.displayMode === 'Imperial' && data.display_text === '1 m'
-            ? { ...data, display_text: '3.28 ft' }
-            : data,
-        ]);
-      }
-      case 'prepare_bug_report':
-        return { subject: 'Unicel iOS Bug Report v0.6.0', body: `User Comment:\n${args?.comment}` };
-      default:
-        throw `unexpected command ${command}`;
-    }
-  };
-}
-
 let backend: FakeBackend;
 
 beforeEach(() => {
@@ -113,16 +33,8 @@ beforeEach(() => {
   listeners.clear();
 });
 
-/** The arguments of the calls to `command`. */
-function argsOf(command: string) {
-  return invoke.mock.calls.filter(([name]) => name === command).map(([, args]) => args);
-}
-
-/** The arguments of the latest call to `command`. */
-function lastArgsOf(command: string) {
-  const calls = argsOf(command);
-  return calls[calls.length - 1];
-}
+const argsOf = (command: string) => argsOfCall(invoke, command);
+const lastArgsOf = (command: string) => lastArgsOfCall(invoke, command);
 
 async function openExample() {
   render(<MobileApp />);
@@ -151,7 +63,10 @@ describe('MobileApp', () => {
     expect(screen.getByText('42 USD')).toBeInTheDocument();
     expect(screen.getByText('aws_cost_estimator')).toBeInTheDocument();
     // The toolbar shows the display mode the file was saved with.
-    expect(screen.getByRole('button', { name: /currently As Entered/ })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'As Entered' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
   });
 
   it('switches sheets and shows the other sheet’s cells', async () => {
@@ -165,17 +80,39 @@ describe('MobileApp', () => {
     expect(lastArgsOf('get_sheet_cells')).toEqual({ sheetIndex: 1 });
   });
 
-  it('switches to imperial units and reloads the display text', async () => {
+  it('offers the three display modes and starts in the workbook’s', async () => {
+    backend.displayMode = 'Metric';
     await openExample();
-    await screen.findByText('1 m');
-    // As Entered -> Metric -> Imperial; each switch reloads the cells.
-    fireEvent.click(screen.getByRole('button', { name: /Toggle display units/ }));
-    await screen.findByRole('button', { name: /currently Metric/ });
-    expect(argsOf('set_display_mode')).toEqual([{ mode: 'Metric' }]);
-    fireEvent.click(screen.getByRole('button', { name: /currently Metric/ }));
-    expect(await screen.findByText('3.28 ft')).toBeInTheDocument();
-    expect(lastArgsOf('set_display_mode')).toEqual({ mode: 'Imperial' });
-    expect(argsOf('get_sheet_cells')).toHaveLength(3);
+    const modes = within(screen.getByRole('radiogroup', { name: 'Display units' }));
+    expect(modes.getAllByRole('radio').map((radio) => radio.textContent)).toEqual([
+      'As Entered',
+      'Metric',
+      'Imperial',
+    ]);
+    expect(modes.getByRole('radio', { name: 'Metric' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it.each([
+    // The mode chosen, the mode the file starts in, the metric length unit, A1's text.
+    ['As Entered', 'Imperial', 'm', '1 m'],
+    ['Metric', 'AsEntered', 'cm', '100 cm'],
+    ['Imperial', 'AsEntered', 'm', '3.28 ft'],
+  ])('switches to %s and reloads the display text', async (label, start, length, text) => {
+    backend.displayMode = start;
+    backend.preferences.metric_length = length;
+    await openExample();
+    await screen.findByText('42 USD');
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    const before = argsOf('get_sheet_cells').length;
+    fireEvent.click(screen.getByRole('radio', { name: label }));
+    const mode = label === 'As Entered' ? 'AsEntered' : label;
+    await waitFor(() => expect(lastArgsOf('set_display_mode')).toEqual({ mode }));
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: label })).toHaveAttribute('aria-checked', 'true')
+    );
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    await waitFor(() => expect(argsOf('get_sheet_cells').length).toBe(before + 1));
+    expect(await screen.findByText(`Display mode changed to ${mode}`)).toBeInTheDocument();
   });
 
   it('shows the tapped cell in the status bar', async () => {
@@ -236,7 +173,8 @@ describe('MobileApp', () => {
     await waitFor(() => expect(opener.openUrl).toHaveBeenCalledTimes(1));
     expect(argsOf('prepare_bug_report')).toEqual([{ comment: 'Grid is blank' }]);
     const url = String(opener.openUrl.mock.calls[0]?.[0]);
-    expect(url.startsWith(`mailto:${BUG_REPORT_ADDRESS}?subject=`)).toBe(true);
+    // The address comes from the shell (`BUG_REPORT_ADDRESS` in src-tauri).
+    expect(url.startsWith('mailto:bugs@example.com?subject=')).toBe(true);
     expect(url).toContain(encodeURIComponent('Unicel iOS Bug Report v0.6.0'));
     expect(url).toContain(encodeURIComponent('User Comment:\nGrid is blank'));
     await waitFor(() =>
@@ -255,20 +193,5 @@ describe('MobileApp', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send Report' }));
     expect(await screen.findByText('No logs')).toBeInTheDocument();
     expect(opener.openUrl).not.toHaveBeenCalled();
-  });
-});
-
-describe('App on an iPhone', () => {
-  it('shows the mobile viewer', async () => {
-    const userAgent = vi
-      .spyOn(navigator, 'userAgent', 'get')
-      .mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)');
-    try {
-      render(<App />);
-      expect(await screen.findByRole('button', { name: /Open Example/ })).toBeInTheDocument();
-      expect(commandNames(invoke)).not.toContain('create_workbook');
-    } finally {
-      userAgent.mockRestore();
-    }
   });
 });

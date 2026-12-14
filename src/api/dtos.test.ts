@@ -15,6 +15,7 @@ import type {
   CommandErrorData,
   DisplayMode,
   ErrorKind,
+  ExportedFile,
   HistoryState,
   LoadWarning,
   MetricSystem,
@@ -83,7 +84,8 @@ const structSamples: Record<string, object> = {
   } satisfies HistoryState,
   LoadWarning: { sheet: null, cell: null, message: 'm' } satisfies LoadWarning,
   CommandError: { kind: 'io', message: 'File not found' } satisfies CommandErrorData,
-  BugReportPayload: { subject: 's', body: 'b' } satisfies BugReportPayload,
+  BugReportPayload: { recipient: 'r', subject: 's', body: 'b' } satisfies BugReportPayload,
+  ExportedFile: { path: '/Exports/B.xlsx', file_name: 'B.xlsx' } satisfies ExportedFile,
 };
 
 /**
