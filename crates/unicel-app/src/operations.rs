@@ -94,26 +94,32 @@ impl AppState {
         sheet_index: Option<usize>,
     ) -> Result<Vec<(String, CellData)>, CommandError> {
         self.with_workbook(|workbook| {
-        let display_mode = workbook.display_preference();
-        let preferences = workbook.unit_preferences();
+            let display_mode = workbook.display_preference();
+            let preferences = workbook.unit_preferences();
 
-        tracing::debug!("get_sheet_cells_impl: display_mode={:?}, metric_time={}, imperial_time={}, time_rate_unit={}",
-            display_mode, preferences.metric_time, preferences.imperial_time, preferences.time_rate_unit);
+            tracing::debug!(
+                "get_sheet_cells: display_mode={:?}, metric_time={}, imperial_time={}, \
+                 time_rate_unit={}",
+                display_mode,
+                preferences.metric_time,
+                preferences.imperial_time,
+                preferences.time_rate_unit
+            );
 
-        let sheet = sheet_at(workbook, sheet_index)?;
-        Ok(sheet
-            .cell_addresses()
-            .into_iter()
-            .filter_map(|addr| {
-                sheet.get(&addr).map(|cell| {
-                    (
-                        addr.to_string(),
-                        cell_to_data_with_mode(cell, display_mode, preferences),
-                    )
+            let sheet = sheet_at(workbook, sheet_index)?;
+            Ok(sheet
+                .cell_addresses()
+                .into_iter()
+                .filter_map(|addr| {
+                    sheet.get(&addr).map(|cell| {
+                        (
+                            addr.to_string(),
+                            cell_to_data_with_mode(cell, display_mode, preferences),
+                        )
+                    })
                 })
-            })
-            .collect())
-    })
+                .collect())
+        })
     }
 
     /// Set a cell from what the user typed, on a sheet (the active sheet when
@@ -302,8 +308,13 @@ impl AppState {
         &self,
         preferences: UnitPreferences,
     ) -> Result<(), CommandError> {
-        tracing::info!("update_unit_preferences_impl called with: metric_time={}, imperial_time={}, time_rate_unit={}",
-        preferences.metric_time, preferences.imperial_time, preferences.time_rate_unit);
+        tracing::info!(
+            "update_unit_preferences called with: metric_time={}, imperial_time={}, \
+             time_rate_unit={}",
+            preferences.metric_time,
+            preferences.imperial_time,
+            preferences.time_rate_unit
+        );
         self.edit_workbook(
             |_| "Change unit preferences".to_string(),
             |workbook| Ok(workbook.set_unit_preferences(preferences)?),

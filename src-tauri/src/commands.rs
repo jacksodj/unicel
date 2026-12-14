@@ -38,8 +38,10 @@ use unicel_app::{
 /// - `shell { name(arg: Type, ...) -> Return => function; }` declares a
 ///   command that calls `function(arg, ...)`.
 ///
-/// It also defines [`COMMAND_NAMES`] (every command, for the tests) and
-/// [`handler`] (for the builder).
+/// It also defines `handler()`, which the builder registers, and (in test
+/// builds) `COMMAND_NAMES`, every command's name, for the tests below. The
+/// parameters of a `state` command are the method's, in the same order;
+/// their names are the JavaScript argument names in snake_case.
 macro_rules! commands {
     (
         state {
