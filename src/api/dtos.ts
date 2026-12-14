@@ -3,7 +3,7 @@
 // Every type the frontend reads from a command is declared here, and only
 // here. They are written by hand, so two tests keep them in step with Rust
 // through one checked-in fixture, `src/api/dto-contract.json`:
-// - `src-tauri/tests/dto_contract.rs` serialises each Rust DTO and compares
+// - `crates/unicel-app/tests/dto_contract.rs` serialises each Rust DTO and compares
 //   its field names (and the strings of each enum) with the fixture;
 // - `src/api/dtos.test.ts` compares typed samples of these types with it.
 // A field added, removed or renamed on one side only fails one of the two.
@@ -134,7 +134,7 @@ export interface CommandErrorData {
   message: string;
 }
 
-/** A bug report e-mail (`app_builder::BugReportPayload`, from `prepare_bug_report`). */
+/** A bug report e-mail (`unicel_app::BugReportPayload`, from `prepare_bug_report`). */
 export interface BugReportPayload {
   subject: string;
   body: string;

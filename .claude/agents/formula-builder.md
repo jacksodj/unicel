@@ -41,10 +41,10 @@ Examples:
 
 ### 3. Read Existing Implementation
 Study these files:
-- `src-tauri/src/core/formula/functions.rs` - Function implementations
-- `src-tauri/src/core/formula/evaluator.rs` - Evaluation engine
-- `src-tauri/src/core/formula/parser.rs` - Pest grammar
-- `src-tauri/src/core/formula/ast.rs` - AST node types
+- `crates/unicel-core/src/formula/functions.rs` - Function implementations
+- `crates/unicel-core/src/formula/evaluator.rs` - Evaluation engine
+- `crates/unicel-core/src/formula/parser.rs` - Pest grammar
+- `crates/unicel-core/src/formula/ast.rs` - AST node types
 
 ### 4. Implement the Function
 
@@ -68,7 +68,7 @@ pub fn your_function(
 - Preserve or transform units logically
 
 ### 5. Update Parser (if needed)
-If new syntax required, update `src-tauri/src/core/formula/formula.pest`:
+If new syntax required, update `crates/unicel-core/src/formula/formula.pest`:
 ```pest
 function_call = {
     function_name ~ "(" ~ (expr ~ ("," ~ expr)*)? ~ ")"

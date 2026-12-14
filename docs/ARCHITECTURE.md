@@ -1,30 +1,234 @@
 # Architecture
 
-How the Rust engine is put together, what each module owns, and the contracts
-between them. Read this before changing the calculation engine. The design
-spec in `requirements/` says what the product should do; this file says how
-the code is arranged to do it.
+How the Rust side of Unicel is put together: the crates, what each one
+promises, the contracts between them, and the recipes for the common
+changes. Read this before changing the calculation engine, the commands or
+the platform code. The design spec in `requirements/` says what the product
+should do; this file says how the code is arranged to do it. Decision D58
+in `docs/DECISIONS.md` records why it is arranged this way.
 
-## Layers
+## Crates
 
 ```
-frontend (React)  ──Tauri commands──▶  commands/      thin adapters, no domain rules
-                                        │
-MCP server        ──tool calls──────▶  mcp/           thin adapters, no domain rules
-                                        │
-                                        ▼
-                                       core/          the engine (no I/O, no Tauri)
-                                        ▲
-formats/  json.rs (.usheet), excel/ (export)   ── read and write the core model
+  React frontend (src/)              AI client (Claude Desktop, an IDE, ...)
+        │ invoke('set_cell', ...)          │ JSON-RPC over stdio
+        ▼                                  ▼
+  src-tauri/           Tauri shell    crates/unicel-mcp/      MCP server
+  package unicel       commands!,     lib unicel_mcp,
+  lib unicel_lib       builder,       bin unicel-mcp-server
+        │              platform/           │
+        │ AppState methods, DTOs,          │
+        │ CommandError                     │
+        ▼                                  │
+  crates/unicel-app/   application         │
+  lib unicel_app       layer               │
+        │                                  │
+        ▼                                  ▼
+  crates/unicel-core/  the engine: units, formulas, sheets, workbooks,
+  lib unicel_core      .usheet files, Excel export
 ```
 
-The Tauri command wrappers and app start-up are in `app_builder.rs`, which
-the desktop binary (`main.rs`) and the iOS entry point (`lib.rs`) share;
-`ios_support.rs` holds the iOS file handling (importing shared workbooks
-into the app's folder, seeding the examples) and is a no-op elsewhere.
+Dependencies point down the picture and nowhere else:
 
-Dependencies point inward: `commands`, `mcp` and `formats` depend on `core`;
-`core` depends on none of them. Inside `core`, dependencies run one way:
+| Crate | May depend on | Must never depend on |
+| --- | --- | --- |
+| `unicel-core` | third-party libraries only | Tauri, any UI or platform API, any other Unicel crate |
+| `unicel-app` | `unicel-core` | Tauri, any platform API, `unicel-mcp` |
+| `unicel-mcp` | `unicel-core` | Tauri, `unicel-app`, the shell |
+| `unicel` (shell) | `unicel-app` (engine types through its re-exports) | `unicel-core` or `unicel-mcp` directly |
+
+`tools/tauri-options-daemon` is a helper for the Xcode Cloud build and
+depends on none of them.
+
+### The workspace
+
+The Cargo workspace root is `src-tauri/Cargo.toml`, which holds the shared
+`[workspace.package]` (version, edition, licence, authors, repository) and
+`[workspace.dependencies]`; every crate inherits them. It is there, not at
+the repository root, because CI and Tauri address that manifest
+(`cargo test --manifest-path=./src-tauri/Cargo.toml`): only a workspace
+root selects every default member, so the same command covers all four
+product crates. Build output stays in the top-level `target/`
+(`.cargo/config.toml`). Run cargo from `src-tauri/`, or from anywhere with
+`--manifest-path=src-tauri/Cargo.toml`.
+
+### `unicel-core`: the engine
+
+Units, the formula language and its function library, sheets, workbooks,
+display conversion, and the file formats (`formats::json` for `.usheet`,
+`formats::excel` for the one-way export). It promises:
+
+- every value is a number with a unit; display conversion never changes
+  what is stored;
+- no I/O outside `formats`, and none there beyond the path it is given;
+- no panics on user input: a `Result::Err` or a cell error instead.
+
+Its public modules are the engine's API, used by `unicel-app`,
+`unicel-mcp`, the tests and the examples. The contracts between its modules
+are below ("Contracts"). Its tests are in `crates/unicel-core/tests/` (one
+file per topic, with the `excel_support` and `prop_support` helpers) and
+beside the code; the Rust examples that generate and exercise workbooks are
+in `crates/unicel-core/examples/`.
+
+### `unicel-app`: the application layer
+
+Everything a shell does with an open document, with no Tauri types in its
+API. Its contract with the frontend is one struct, `AppState`, with one
+public method per operation, named after the Tauri command that calls it
+(`create_workbook`, `set_cell`, `undo`, ...; `src/operations.rs`), taking
+and returning plain data:
+
+- the DTOs (`CellData`, `CellValueData`, `WorkbookInfo`, `NamedRangeInfo`,
+  `HistoryState`, `BugReportPayload`) and a few engine types it re-exports
+  (`UnitPreferences`, `UnitGroup`, `LoadWarning`, `Workbook`, ...);
+- `CommandError` with a stable `ErrorKind` for every failure, serialised as
+  `{ "kind": "<snake_case>", "message": "<text>" }` (`src/error.rs`).
+
+Two lists need no document and are free functions: `list_units` and
+`example_workbooks`. `bug_report` builds the bug report e-mail from parts
+the shell supplies.
+
+`AppState` keeps the workbook, its file, its load warnings and its undo
+history behind one lock (`src/state.rs` has the locking rules); every change
+to content or structure goes through `edit_workbook`, the one place undo
+steps are recorded (D45); a save marks the workbook saved only if nothing
+changed it meanwhile (D36). The one platform hook is the path a workbook is
+loaded from: the shell passes a `PreparePath` to
+`AppState::with_path_preparer` (iOS copies outside files into the app's
+sandbox first).
+
+The DTO field names and enum strings are fixed by `src/api/dto-contract.json`:
+`crates/unicel-app/tests/dto_contract.rs` checks the Rust side and a Vitest
+test the TypeScript side. After an intended DTO change, rerun the Rust test
+with `UPDATE_DTO_CONTRACT=1` to rewrite the fixture.
+
+### `unicel-mcp`: the MCP server
+
+The Model Context Protocol server (`McpServer`, `ToolHandler`, the tool
+definitions and the protocol types) over its own copy of a workbook, and
+the `unicel-mcp-server` binary that runs it on stdio
+(`cargo build -p unicel-mcp --bin unicel-mcp-server`). It uses the engine
+directly, not `unicel-app`: it has no undo, no DTOs and no shell. Being its
+own crate, its binary is invisible to Tauri, which bundles only the shell's
+binaries. Tools and wire format: `docs/MCP_SERVER.md`.
+
+### The shell (`src-tauri/`)
+
+The Tauri app: `main.rs` (desktop) and the mobile entry point in `lib.rs`
+both call `app_builder::run`, which sets up logging, the plugins, the
+managed `AppState`, the platform and the command handler. The rest:
+
+| File | Role |
+| --- | --- |
+| `commands.rs` | Every Tauri command, generated by the `commands!` macro as a one-line call into `AppState` (or, for the three that need the app handle, a function in the shell), and the registration tests. |
+| `platform/` | The platform seam (below). |
+| `resources.rs` | `get_example_workbook_path`: the platform's copy, the bundled resource, or (development builds) `src-tauri/examples`. |
+| `bug_report.rs` | `prepare_bug_report`: package information and log lines into `unicel_app::bug_report`. |
+| `log_capture.rs` | The in-memory ring of recent log lines that bug reports carry. |
+
+Also here: `tauri.conf.json`, `capabilities/`, `icons/`, the bundled example
+workbooks (`examples/*.usheet`), and `gen/apple/` (the Xcode project). The
+crate's package name (`unicel`) and library name (`unicel_lib`) are what
+Tauri's build and Xcode step expect; they do not change.
+
+## What is enforced, and where
+
+| Rule | Enforced by |
+| --- | --- |
+| Dependency directions in the table above | `src-tauri/tests/workspace.rs` (reads `cargo metadata`) |
+| Every crate is rustfmt-clean (CI's own `cargo fmt` step sees only the shell) | `src-tauri/tests/workspace.rs` |
+| Every command the frontend invokes is registered, and every registered command is invoked or listed as backend-only | `src-tauri/src/commands.rs` tests (reads `src/**/*.ts(x)`) |
+| Every public operation in `unicel-app/src/operations.rs` is a registered command | `src-tauri/src/commands.rs` tests |
+| A Tauri command has no logic of its own | the `commands!` macro generates every wrapper; a test fails if `#[tauri::command]` appears anywhere else |
+| The DTOs match the frontend's types | `crates/unicel-app/tests/dto_contract.rs` and `src/api/dtos.test.ts` |
+| Every platform supplies every platform item | the compiler (`Platform` trait) |
+| Inside `unicel-core`, `formula` does not depend on `table` | documented only (below) |
+| `unicel-core` does no I/O outside `formats` | documented only |
+
+## The platform seam
+
+Everything the app does differently on one platform is behind one trait,
+`platform::Platform` (`src-tauri/src/platform/mod.rs`), with one
+implementation per platform module, selected by `cfg` as
+`platform::Current`. The builder and the commands call `Current` and hold
+no `cfg(target_os)` branches.
+
+| Item | Desktop (`desktop.rs`) | iOS (`ios.rs`) |
+| --- | --- | --- |
+| `NAME` | `std::env::consts::OS` | `"iOS"` |
+| `BUG_REPORT_LOG_LINES` | 0 (no capture) | 300 |
+| `plugins` | none | the opener plugin (bug reports by e-mail) |
+| `initialize` | nothing | create `Documents/Unicel/{Imports,Examples}`, seed the examples |
+| `prepare_workbook_path` | the path as given | copy a file from outside the app's folder into `Imports` |
+| `import_pending_documents` | nothing | import what waits in `Documents/Inbox` |
+| `example_workbook_path` | `None` (use the bundled resource) | the seeded copy, else the bundled file |
+| `on_run_event` | nothing | stage files opened with the app and send `ios-open-files` |
+
+One desktop shell serves macOS, Windows and Linux. `ios.rs`'s file
+handling is plain Rust over explicit directories, compiled and tested on
+every platform; only its `Platform` implementation is iOS-only and is not
+compiled by CI.
+
+## How to add a command
+
+1. Write the operation as a public method of `AppState` in
+   `crates/unicel-app/src/operations.rs`, named as the command will be,
+   taking and returning plain data (a DTO in `dto.rs` if it needs a new
+   one) and `Result<_, CommandError>`. Change the workbook only through
+   `edit_workbook` (one undo step, with a label) or read it through
+   `with_workbook`.
+2. Test it in `crates/unicel-app/tests/` (or beside the code). A new DTO
+   goes into `dto_contract.rs` and `src/api/dtos.ts`; rerun with
+   `UPDATE_DTO_CONTRACT=1`.
+3. Add one line to the `state` list of `commands!` in
+   `src-tauri/src/commands.rs`: `name(arg: Type, ...) -> Return;`, with the
+   method's parameters in the same order.
+4. Call it from `src/api/tauri.ts`.
+
+The tests in `commands.rs` fail if step 3 or 4 is missing. A command that
+needs the Tauri app handle goes in the `shell` list with
+`=> function`, and the function lives in the shell.
+
+## How to add a formula function
+
+1. Pick the file for its category under
+   `crates/unicel-core/src/formula/functions/` (or add one and call its
+   `register` from `FunctionRegistry::standard`).
+2. Write the body as `fn(&CallScope, &[Expr]) -> Result<EvalResult, EvalError>`.
+   Use `scope.number`, `scope.numbers`, `scope.values` and
+   `scope.arithmetic()` rather than re-implementing conversion.
+3. Register it with a complete `FunctionSpec`, including the unit rule and
+   the Excel export mode.
+4. Add tests: a unit test beside the code or a file under
+   `crates/unicel-core/tests/`.
+5. Regenerate the catalogue (a test fails until you do):
+   `cd src-tauri && cargo run -p unicel-core --example function_catalog > ../docs/FUNCTIONS.md`.
+6. Extend `formula.pest` only if the function needs new syntax.
+
+The evaluator, the sheet, `unicel-app` and the shell do not change.
+
+## How to add a platform (Android)
+
+Android is not built; the seam is ready for it, and adding it touches only
+`src-tauri/`:
+
+1. `tauri android init` creates `src-tauri/gen/android`.
+2. Add `src-tauri/src/platform/android.rs` with a unit struct implementing
+   `Platform` (where workbooks live, whether to capture logs, which plugins;
+   the opener plugin is already a dependency and
+   `capabilities/mobile.json` already lists Android).
+3. In `platform/mod.rs`, declare it with `#[cfg(target_os = "android")]`
+   and select it as `Current` the same way. Until then an Android build
+   fails there with "cannot find type `Current`".
+4. The `mobile_entry_point` in `lib.rs` already serves every mobile
+   platform. The frontend's mobile UI (`src/components/mobile/`) decides
+   for itself what it shows on a phone.
+
+`unicel-app` and `unicel-core` do not change: they know no platform.
+
+## Inside the engine
+
+Inside `unicel-core`, dependencies run one way:
 
 ```
 workbook ─▶ table ─▶ formula ─▶ units
@@ -35,7 +239,9 @@ address  (used by table, formula and formats)
 `formula` does not depend on `table`. It sees cells only through the
 `EvalContext` trait, which `table::Sheet` implements.
 
-## Modules in `src-tauri/src/core`
+## Modules in `unicel-core`
+
+Paths are under `crates/unicel-core/src/`.
 
 | Module | Owns |
 | --- | --- |
@@ -113,23 +319,9 @@ The normal form of a dimension: a map from base dimension to net exponent.
 `Unit::is_compatible` compares these maps, so `m*s` and `s*m` are the same
 dimension. Tests and the dimensional checks use it as the reference model.
 
-## How to add a formula function
-
-1. Pick the file for its category under `core/formula/functions/` (or add one
-   and call its `register` from `FunctionRegistry::standard`).
-2. Write the body as `fn(&CallScope, &[Expr]) -> Result<EvalResult, EvalError>`.
-   Use `scope.number`, `scope.numbers`, `scope.values` and
-   `scope.arithmetic()` rather than re-implementing conversion.
-3. Register it with a complete `FunctionSpec`, including the unit rule and
-   the Excel export mode.
-4. Add tests: a unit test beside the code or a file under `src-tauri/tests/`.
-5. Extend `formula.pest` only if the function needs new syntax.
-
-The evaluator and the sheet do not change.
-
 ## Excel export
 
-`formats/excel/` turns a workbook into an `.xlsx` that recalculates to
+`formats/excel/` (in `unicel-core`) turns a workbook into an `.xlsx` that recalculates to
 Unicel's numbers. It is three steps with one job each:
 
 | File | Role |
@@ -148,16 +340,17 @@ to write and demotes any that disagree, so a translator defect cannot ship
 a wrong formula. Formulas that call a volatile function (`NOW`, `RAND`)
 are written without the check, since there is no fixed value to compare.
 
-Tests: `tests/excel_fidelity.rs` asserts the invariant for hand-built
+Tests (in `crates/unicel-core/tests/`): `excel_fidelity.rs` asserts the invariant for hand-built
 workbooks, the example workbooks and every registered function, and that
-the important cases really are formulas. `tests/excel_libreoffice.rs`
+the important cases really are formulas. `excel_libreoffice.rs`
 exports, lets LibreOffice recalculate with cached results off, and compares
 every formula cell; it skips with a notice where `soffice` is not installed.
-`cargo run --example excel_check -- <dir>` writes the same workbooks with
+`cargo run -p unicel-core --example excel_check -- <dir>` (from
+`src-tauri/`) writes the same workbooks with
 an `Excel Check` sheet that reports, in whatever application opens them,
 how many formulas differ from Unicel's values (D52): the way to verify in
 Excel itself.
-`tests/excel_gnumeric.rs` does the same with Gnumeric (`ssconvert`), an
+`excel_gnumeric.rs` does the same with Gnumeric (`ssconvert`), an
 unrelated implementation, with its five known departures from Excel named
 and counted (D44, D53).
 

@@ -1,5 +1,5 @@
 // The hand-written DTO types in `./dtos` against the checked-in contract
-// `./dto-contract.json`, which `src-tauri/tests/dto_contract.rs` checks
+// `./dto-contract.json`, which `crates/unicel-app/tests/dto_contract.rs` checks
 // against the Rust structs.
 //
 // Each sample below `satisfies` its interface, so `tsc` rejects a sample
@@ -119,7 +119,7 @@ const enumSamples: Record<string, readonly string[]> = {
 
 const UPDATE_HINT =
   'Update the TypeScript type in src/api/dtos.ts (and its sample in src/api/dtos.test.ts) ' +
-  'to match src/api/dto-contract.json, which the Rust test src-tauri/tests/dto_contract.rs ' +
+  'to match src/api/dto-contract.json, which the Rust test crates/unicel-app/tests/dto_contract.rs ' +
   'keeps equal to the Rust DTOs. If the TypeScript side is right, the Rust DTO must change ' +
   'first (then rerun that test with UPDATE_DTO_CONTRACT=1).';
 

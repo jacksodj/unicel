@@ -826,7 +826,7 @@ failures in `B1` (`B3` reads `ALL MATCH` or `DIFFERENCES FOUND`). Formulas
 carry no cached results, so the application has to calculate them.
 
 ```
-cd src-tauri && cargo run --example excel_check -- <output directory>
+cd src-tauri && cargo run -p unicel-core --example excel_check -- <output directory>
 ```
 
 writes nine workbooks (fidelity, cross-sheet, dates and money, the five
@@ -959,6 +959,85 @@ mixing currencies now give different results (at EUR 0.5 per dollar,
 
 *Not done:* JPY, CAD and AUD have default rates in the preferences but are
 not units in the library, so neither display nor formulas convert them.
+
+### D58. The Rust side is four crates with enforced contracts (owner decision)
+
+**Decided** (layout by the owner, December 2026; details by the
+implementer). Behaviour-preserving restructure: no feature, result or wire
+format changes. The single `src-tauri` crate became:
+
+- `crates/unicel-core` (lib `unicel_core`): the engine and the file
+  formats (`core/**` and `formats/**`), its tests and the Rust examples.
+- `crates/unicel-app` (lib `unicel_app`): the application layer that every
+  shell calls. One struct, `AppState`, with one public method per
+  operation, named after its Tauri command and taking and returning plain
+  data (DTOs, `CommandError`). The `*_impl` free functions are gone; tests
+  call the methods. No Tauri types in its API.
+- `crates/unicel-mcp` (lib `unicel_mcp`): the MCP server, depending on the
+  engine only, with the standalone server as a real `[[bin]]`,
+  `unicel-mcp-server`. This closes D34's "not done": Tauri bundles only the
+  shell's binaries, so declaring it in its own crate cannot affect the
+  app bundle. *Implementer's call, reversible:* fold it back into a module
+  of the shell or of `unicel-app` and drop the binary.
+- `src-tauri` (package `unicel`, lib `unicel_lib`, names unchanged because
+  Tauri's Xcode step and `default-run` use them): only the Tauri shell. One
+  desktop shell for macOS, Windows and Linux (owner decision), with
+  platform differences behind one trait, `platform::Platform`
+  (`desktop.rs`, `ios.rs`), selected by `cfg` as `platform::Current`. The
+  builder has no `cfg(target_os)` branches. Android is a documented seam
+  (`platform/mod.rs`, `docs/ARCHITECTURE.md`), not built (owner decision).
+
+Decided along the way, for review:
+- **The workspace root is `src-tauri/Cargo.toml`, not the repository
+  root.** CI runs `cargo test`, `cargo clippy` and `cargo fmt` with
+  `--manifest-path=./src-tauri/Cargo.toml`, and the workflow files are not
+  to be edited here. Cargo selects every default member only when that
+  manifest is the workspace root; from a member it would test the shell
+  alone. So the root moved there; the crates name it with
+  `package.workspace`, and `.cargo/config.toml` keeps the build output in
+  the top-level `target/` (where Xcode Cloud's script and the PR checks'
+  cache expect it). `Cargo.lock` moved with it. *Cost:* a bare `cargo`
+  command at the repository root finds no manifest; run it in `src-tauri/`
+  or pass `--manifest-path`. *To reverse:* move the `[workspace]` table to
+  a root `Cargo.toml` and change the CI commands to `--workspace` (one
+  word on each of the five cargo lines in `ci.yml` and `pr-checks.yml`).
+- **Formatting of every crate is a test.** CI's `cargo fmt
+  --manifest-path=./src-tauri/Cargo.toml --check` checks only the shell
+  crate (cargo fmt formats the manifest's own package), so
+  `src-tauri/tests/workspace.rs` runs `cargo fmt --all --check`. It prints
+  a NOTICE and passes where rustfmt is not installed.
+- **Contracts that are tests**, listed in `docs/ARCHITECTURE.md`: the
+  dependency directions (`src-tauri/tests/workspace.rs`, from `cargo
+  metadata`); every frontend `invoke` is a registered command, every
+  registered command is invoked or listed as backend-only, every public
+  `AppState` operation is registered, and `#[tauri::command]` appears only
+  in the `commands!` macro (`src-tauri/src/commands.rs`).
+- **The commands are generated** by one `macro_rules!` macro that also
+  builds the handler and the list of names, so a wrapper cannot hold logic
+  and the builder cannot miss one. `set_cell`'s `keep_unit` branch moved
+  into `AppState::set_cell`.
+- **The one platform hook in `unicel-app`** is the path a workbook is
+  loaded from: `AppState::with_path_preparer` (iOS copies outside files
+  into its sandbox). `get_example_workbook_path` and `prepare_bug_report`
+  need the Tauri app handle and live in the shell; `bug_report` (the text)
+  is in `unicel-app` and takes the platform name as a parameter. Recent-log
+  capture moved out of the iOS module into `log_capture.rs`; whether it is
+  installed is the platform's `BUG_REPORT_LOG_LINES`.
+- **`unicel-app` keeps `rust_xlsxwriter` out:** the Excel error's I/O case
+  is `ExcelError::is_io` in the engine.
+- **Test data paths.** Engine and application tests read the example
+  workbooks from the top-level `examples/` (identical to the bundled
+  `src-tauri/examples`, which `tests/version_consistency.rs` checks);
+  `date_display.rs` (in `unicel-app`, as it also checks the grid and MCP)
+  includes the engine's `excel_support` helpers by path. `unicel-app`'s
+  tests use `unicel-mcp` as a dev-dependency for the four grid-versus-MCP
+  agreement tests.
+- **Left public only for tests:** `AppState::with_workbook_mut` (tests set
+  up workbooks directly; operations never need it from outside).
+  `AppState::debug_export` is public and not a command: the text
+  `export_debug_to_clipboard` copies. The engine's modules stay public:
+  `unicel-app`, `unicel-mcp`, the tests and the examples use nearly all of
+  them.
 
 ## Function library
 
