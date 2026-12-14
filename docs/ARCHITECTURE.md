@@ -18,6 +18,11 @@ MCP server        ──tool calls──────▶  mcp/           thin ada
 formats/  json.rs (.usheet), excel/ (export)   ── read and write the core model
 ```
 
+The Tauri command wrappers and app start-up are in `app_builder.rs`, which
+the desktop binary (`main.rs`) and the iOS entry point (`lib.rs`) share;
+`ios_support.rs` holds the iOS file handling (importing shared workbooks
+into the app's folder, seeding the examples) and is a no-op elsewhere.
+
 Dependencies point inward: `commands`, `mcp` and `formats` depend on `core`;
 `core` depends on none of them. Inside `core`, dependencies run one way:
 

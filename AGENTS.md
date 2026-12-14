@@ -21,16 +21,21 @@ src-tauri/                  Rust crate `unicel` (lib `unicel_lib` + the app bina
   src/core/table/, workbook/      Sheets (storage, dependency graph, recalculation) and workbook model
   src/core/settings.rs      Workbook settings (unit preferences)
   src/formats/              json.rs (.usheet load/save), excel/ (one-way export: translate, plan, write)
-  src/commands/             Tauri commands the frontend calls
+  src/commands/             Tauri commands the frontend calls (implementations)
+  src/app_builder.rs        App start-up and the #[tauri::command] wrappers, shared by main.rs (desktop) and lib.rs (iOS entry point)
+  src/ios_support.rs        iOS file handling: imports into the app's folder, example seeding, log capture for bug reports
+  gen/apple/                Xcode project for the iOS viewer (ci_scripts/ are the Xcode Cloud scripts)
   src/mcp/                  MCP server, tools and types
   src/standalone/mcp-server.rs    Standalone MCP server binary (not declared in Cargo.toml; see below)
   tests/                    Rust integration tests, one file per topic
   examples/                 Rust examples that generate and exercise the sample workbooks
   tauri.conf.json           App config (version, window, bundling)
 src/                        React + TypeScript frontend (components/, api/tauri.ts wraps the Tauri commands, types/)
+  src/components/mobile/    The iOS read-only viewer (App.tsx shows it on iPhone and iPad)
+tools/tauri-options-daemon/ Stand-in for the Tauri CLI's options socket, used by the Xcode Cloud build
 examples/                   Sample .usheet workbooks
 requirements/               Design spec, original requirements and use cases
-docs/                       User guide, MCP docs, project plan, task history, changelog, release notes
+docs/                       User guide, MCP docs, project plan, task history, changelog, release notes; docs/ios/ and docs/app-store/ for the iOS viewer
 docs/agents/                Issue-tracker, triage-label and domain notes for agents
 .claude/agents/, .claude/commands/   Project agents (commit-gatekeeper, release-manager, unit-debugger, ...) and slash commands
 .claude/skills/             Vendored planning skills (installed by the repo standard; skills-lock.json pins them)

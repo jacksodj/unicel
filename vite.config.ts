@@ -37,9 +37,15 @@ export default defineConfig({
   clearScreen: false,
 
   // Tauri expects a fixed port, fail if that port is not available
+  // `tauri ios dev` sets TAURI_DEV_HOST so a device can reach the dev
+  // server; otherwise it listens on localhost only, as before.
   server: {
     port: 5173,
     strictPort: true,
+    host: process.env.TAURI_DEV_HOST || false,
+    hmr: process.env.TAURI_DEV_HOST
+      ? { protocol: 'ws', host: process.env.TAURI_DEV_HOST, port: 5183 }
+      : undefined,
     watch: {
       // Tell vite to ignore watching `src-tauri`
       ignored: ['**/src-tauri/**'],

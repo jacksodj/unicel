@@ -17,6 +17,11 @@ Use this directory as the starting point for project documentation.
 - [MCP Server](./MCP_SERVER.md) - How to build, run, and use the Unicel MCP server
 - [MCP Tool Design](./MCP_TOOL_DESIGN.md) - Design specification for MCP tools and LLM workflows
 
+## iOS Viewer
+
+- [iOS documentation](./ios/README.md) - The iOS viewer: status, setup, Xcode Cloud, testing and deployment guides
+- [App Store](./app-store/INDEX.md) - App Store metadata, submission and TestFlight guides, privacy policy and support page
+
 ## Demos & References
 
 - [Demo Script](./DEMO_SCRIPT.md) - Demo walkthrough for showcasing Unicel

@@ -56,3 +56,59 @@ fn the_top_level_examples_are_the_bundled_ones() {
         );
     }
 }
+
+/// The iOS app's marketing and build versions (`Info.plist`, and the
+/// `project.yml` it is generated from) are the app's version too.
+#[test]
+fn the_ios_project_carries_the_version() {
+    let apple = Path::new(env!("CARGO_MANIFEST_DIR")).join("gen/apple");
+    let cargo = env!("CARGO_PKG_VERSION");
+
+    let plist = std::fs::read_to_string(apple.join("unicel_iOS/Info.plist")).unwrap();
+    for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+        let after = plist
+            .split(&format!("<key>{key}</key>"))
+            .nth(1)
+            .unwrap_or_else(|| panic!("Info.plist has no {key}"));
+        let value = after
+            .split("<string>")
+            .nth(1)
+            .and_then(|rest| rest.split("</string>").next())
+            .unwrap_or_else(|| panic!("Info.plist {key} is not a string"));
+        assert_eq!(
+            value, cargo,
+            "Info.plist {key} disagrees with the workspace"
+        );
+    }
+
+    let project = std::fs::read_to_string(apple.join("project.yml")).unwrap();
+    for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
+        let line = project
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{key}:")))
+            .unwrap_or_else(|| panic!("project.yml has no {key}"));
+        let value = line.split(':').nth(1).unwrap().trim().trim_matches('"');
+        assert_eq!(
+            value, cargo,
+            "project.yml {key} disagrees with the workspace"
+        );
+    }
+}
+
+/// The Xcode project bundles the example workbooks from `gen/apple/assets`,
+/// where the Tauri CLI copies the app's resources; the copies checked in
+/// there must be the bundled ones.
+#[test]
+fn the_ios_examples_are_the_bundled_ones() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ios = manifest_dir.join("gen/apple/assets/examples");
+    for (name, _) in unicel_lib::commands::example_workbooks() {
+        let shipped = std::fs::read(manifest_dir.join("examples").join(&name)).unwrap();
+        let copy = std::fs::read(ios.join(&name))
+            .unwrap_or_else(|e| panic!("gen/apple/assets/examples/{name} is missing: {e}"));
+        assert!(
+            shipped == copy,
+            "gen/apple/assets/examples/{name} differs from src-tauri/examples/{name}"
+        );
+    }
+}

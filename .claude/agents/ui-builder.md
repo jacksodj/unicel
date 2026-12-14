@@ -86,7 +86,7 @@ pub fn your_command(arg: String) -> Result<ReturnType> {
 }
 ```
 
-Don't forget to register in `src-tauri/src/main.rs`:
+Don't forget to register in `src-tauri/src/app_builder.rs` (shared by the desktop and iOS apps):
 ```rust
 .invoke_handler(tauri::generate_handler![
     // ... existing commands,
