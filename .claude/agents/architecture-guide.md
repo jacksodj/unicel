@@ -83,7 +83,7 @@ This enables:
 
 ## Architecture by Component
 
-### 1. Unit System (`src-tauri/src/core/units/`)
+### 1. Unit System (`crates/unicel-core/src/units/`)
 
 **Purpose**: Represent units, perform conversions, dimensional analysis.
 
@@ -112,7 +112,7 @@ Show "30.48 m"
 - Compound units (mi/hr = mi^1 hr^-1)
 - Storage unit ≠ Display unit
 
-### 2. Formula Engine (`src-tauri/src/core/formula/`)
+### 2. Formula Engine (`crates/unicel-core/src/formula/`)
 
 **Purpose**: Parse and evaluate formulas with units.
 
@@ -141,7 +141,7 @@ Return CellValue with unit
 - Functions preserve or transform units
 - Dependencies tracked for recalculation
 
-### 3. Cell & Sheet (`src-tauri/src/core/cell/`, `sheet/`)
+### 3. Cell & Sheet (`crates/unicel-core/src/cell/`, `sheet/`)
 
 **Purpose**: Store cell data, manage sheets.
 
@@ -167,7 +167,7 @@ Workbook
 - Workbooks manage multiple sheets
 - Named ranges for cell references
 
-### 4. Storage Layer (`src-tauri/src/formats/`)
+### 4. Storage Layer (`crates/unicel-core/src/formats/`)
 
 **Purpose**: Save/load workbooks from disk.
 
@@ -247,21 +247,27 @@ export async function setCell(
 ```
 
 ```rust
-// Backend (src-tauri/src/commands/)
-#[tauri::command]
-pub fn set_cell(
-    sheet: usize,
-    address: CellAddress,
-    value: String,
-    state: State<AppState>
-) -> Result<CellValue> {
-    // Implementation
+// Backend: an AppState method (crates/unicel-app/src/operations.rs)
+impl AppState {
+    pub fn set_cell(
+        &self,
+        sheet_index: Option<usize>,
+        address: String,
+        value: String,
+        keep_unit: Option<bool>,
+    ) -> Result<CellData, CommandError> {
+        // Implementation
+    }
 }
+
+// Shell: one line in `commands!` (src-tauri/src/commands.rs)
+set_cell(sheet_index: Option<usize>, address: String, value: String, keep_unit: Option<bool>)
+    -> Result<CellData, CommandError>;
 ```
 
 **Key concepts**:
-- Commands defined and registered in app_builder.rs (desktop main.rs and the iOS entry point in lib.rs both run it)
-- State passed via Tauri's State management
+- Operations live in `unicel-app` (`AppState`, no Tauri types); `src-tauri/src/commands.rs` generates a one-line Tauri command for each and the handler that `app_builder.rs` registers (desktop main.rs and the iOS entry point in lib.rs both run it)
+- State passed via Tauri's State management (the managed `AppState`)
 - Async communication
 - Typed interfaces
 
@@ -316,20 +322,19 @@ unicel/
 │   ├── lib/               # Utilities, Tauri wrappers
 │   └── main.tsx           # Entry point
 │
-├── src-tauri/             # Backend (Rust)
+├── crates/                # Backend (Rust); see docs/ARCHITECTURE.md
+│   ├── unicel-core/       # The engine: units/, formula/, cell/, table/, workbook/, formats/ (file I/O); tests/, examples/
+│   ├── unicel-app/        # Application layer: AppState, one method per operation; DTOs, CommandError; tests/
+│   └── unicel-mcp/        # MCP server and the unicel-mcp-server binary; tests/
+│
+├── src-tauri/             # Tauri shell and Cargo workspace root
 │   ├── src/
-│   │   ├── core/          # Core engine
-│   │   │   ├── units/     # Unit system
-│   │   │   ├── formula/   # Formula engine
-│   │   │   ├── cell/      # Cell logic
-│   │   │   ├── sheet/     # Sheet management
-│   │   │   └── workbook/  # Workbook coordination
-│   │   ├── commands/      # Tauri commands
-│   │   ├── formats/       # File I/O
-│   │   ├── mcp/           # MCP integration
-│   │   └── main.rs        # Entry point
+│   │   ├── commands.rs    # Tauri commands (one line each, generated)
+│   │   ├── app_builder.rs # Start-up
+│   │   ├── platform/      # desktop.rs, ios.rs behind the Platform trait
+│   │   └── main.rs        # Desktop entry point (lib.rs: mobile)
 │   │
-│   └── tests/             # Rust tests
+│   └── tests/             # Workspace rules, version consistency
 │
 ├── docs/                  # Documentation
 │   ├── CLAUDE.md          # Project overview

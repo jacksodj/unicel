@@ -1,8 +1,8 @@
 // Tests for conversion-aware arithmetic
 // Tests the critical TB/GB cross-scale multiplication and GB cancellation issues
 
-use unicel_core::formula::ast::Expr;
-use unicel_core::formula::evaluator::{EvalValue, Evaluator};
+use unicel_core::formula::Expr;
+use unicel_core::formula::{EvalValue, Evaluator};
 use unicel_core::units::UnitLibrary;
 
 #[test]

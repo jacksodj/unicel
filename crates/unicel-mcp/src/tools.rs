@@ -12,7 +12,7 @@ use unicel_core::{
     address::{number_to_column, CellRange},
     cell::Cell,
     cell_input::parse_cell_entry,
-    formula::arithmetic::formula_converter,
+    formula::formula_converter,
     table::CellAddr,
     units::{parse_unit, RateSource, Unit, UnitLibrary},
     workbook::Workbook,

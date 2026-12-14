@@ -405,12 +405,9 @@ impl AppState {
                 .cell_addresses()
                 .into_iter()
                 .filter(|addr| {
-                    sheet.get(addr).is_some_and(|cell| {
-                        cell.storage_unit()
-                            .base_units()
-                            .iter()
-                            .any(|base| *base == base_unit)
-                    })
+                    sheet
+                        .get(addr)
+                        .is_some_and(|cell| cell.storage_unit().base_units().contains(&base_unit))
                 })
                 .map(|addr| addr.to_string())
                 .collect();

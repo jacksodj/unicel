@@ -48,7 +48,7 @@ pub fn markdown_for(registry: &FunctionRegistry) -> String {
     let _ = writeln!(out, "# Formula functions\n");
     let _ = writeln!(
         out,
-        "Generated from the function registry by `cargo run --example function_catalog`. \
+        "Generated from the function registry by `cargo run -p unicel-core --example function_catalog`. \
          Do not edit by hand; a test fails when this file is out of date.\n"
     );
     let _ = writeln!(
@@ -63,7 +63,7 @@ pub fn markdown_for(registry: &FunctionRegistry) -> String {
     let _ = writeln!(
         out,
         "The baseline is the set of Excel functions needed for everyday spreadsheet work \
-         (`core/formula/functions/baseline.rs`).\n"
+         (`crates/unicel-core/src/formula/functions/baseline.rs`).\n"
     );
     let _ = writeln!(out, "| Category | Implemented | Missing |");
     let _ = writeln!(out, "| --- | --- | --- |");

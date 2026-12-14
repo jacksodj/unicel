@@ -12,7 +12,7 @@ use unicel_app::AppState;
 /// platform's bug reports carry log lines, the recent lines are also kept
 /// in memory.
 fn init_logging() {
-    let capture = (Current::BUG_REPORT_LOG_LINES > 0).then_some(LogCaptureLayer);
+    let capture = (Current::BUG_REPORT_LOG_LINES != 0).then_some(LogCaptureLayer);
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()

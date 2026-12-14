@@ -19,11 +19,11 @@
 //! - [`plan`]: the whole export as data ([`plan_export`]), checked;
 //! - `writer`: the plan to an xlsx file.
 
-pub mod conversions;
-pub mod limits;
-pub mod plain;
-pub mod plan;
-pub mod translate;
+pub(crate) mod conversions;
+pub(crate) mod limits;
+pub(crate) mod plain;
+pub(crate) mod plan;
+pub(crate) mod translate;
 mod writer;
 
 pub use conversions::ConversionEntry;

@@ -11,16 +11,16 @@
 //! - [`evaluator`]: walks an `Expr` using the pieces above.
 //! - [`rewrite`]: adjusts references when rows or columns move.
 
-pub mod arithmetic;
-pub mod ast;
-pub mod context;
+pub(crate) mod arithmetic;
+pub(crate) mod ast;
+pub(crate) mod context;
 pub mod evaluator;
 pub mod functions;
-pub mod parser;
+pub(crate) mod parser;
 pub mod rewrite;
-pub mod value;
+pub(crate) mod value;
 
-pub use arithmetic::Arithmetic;
+pub use arithmetic::{formula_converter, Arithmetic};
 pub use ast::Expr;
 pub use context::{CellContent, EvalContext, Grid, NoContext};
 pub use evaluator::Evaluator;

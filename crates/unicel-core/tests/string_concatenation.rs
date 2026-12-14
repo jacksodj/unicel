@@ -1,5 +1,5 @@
-use unicel_core::formula::evaluator::Evaluator;
-use unicel_core::formula::parser::parse_formula;
+use unicel_core::formula::parse_formula;
+use unicel_core::formula::Evaluator;
 use unicel_core::units::UnitLibrary;
 
 #[test]

@@ -38,14 +38,14 @@ Units are data, not formatting. Values stored as `(number, unit)` tuples enable 
 
 ## Architecture
 
-Unicel is a Tauri 2 desktop app. All of the spreadsheet logic lives in one Rust library (`src-tauri/`), and the React frontend (`src/`) is a thin view that calls it through Tauri commands.
+Unicel is a Tauri 2 desktop app. The spreadsheet logic lives in Rust crates under `crates/`, the Tauri shell in `src-tauri/`, and the React frontend (`src/`) is a thin view that calls it through Tauri commands. [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) describes the crates and their contracts.
 
-- **Units** (`src-tauri/src/core/units/`): the built-in unit library, unit parsing, and the dimensions used for compatibility checks and conversion.
-- **Formulas** (`src-tauri/src/core/formula/`): a pest grammar, a parser that builds an AST, and an evaluator that carries units through every operation, cancelling matching units and producing compound ones.
-- **Cells, sheets and workbooks** (`src-tauri/src/core/`): a cell holds its value, its storage unit and its formula. The storage unit is what the user typed; the display unit (As Entered, Metric or Imperial) is applied on top without changing the stored value, so toggling it never recalculates anything. Incompatible operations produce a warning on the cell rather than an error.
-- **File formats** (`src-tauri/src/formats/`): workbooks save as human- and LLM-readable JSON (`.usheet`); Excel export is one-way and adds metadata sheets that record each cell's unit.
-- **Tauri commands** (`src-tauri/src/commands/`): the API the frontend calls, wrapped on the TypeScript side in `src/api/tauri.ts`.
-- **MCP** (`src-tauri/src/mcp/`): a Model Context Protocol server that lets AI tools read and write workbooks (see [docs/MCP_SERVER.md](./docs/MCP_SERVER.md)).
+- **Units** (`crates/unicel-core/src/units/`): the built-in unit library, unit parsing, and the dimensions used for compatibility checks and conversion.
+- **Formulas** (`crates/unicel-core/src/formula/`): a pest grammar, a parser that builds an AST, and an evaluator that carries units through every operation, cancelling matching units and producing compound ones.
+- **Cells, sheets and workbooks** (`crates/unicel-core/src/`): a cell holds its value, its storage unit and its formula. The storage unit is what the user typed; the display unit (As Entered, Metric or Imperial) is applied on top without changing the stored value, so toggling it never recalculates anything. Incompatible operations produce a warning on the cell rather than an error.
+- **File formats** (`crates/unicel-core/src/formats/`): workbooks save as human- and LLM-readable JSON (`.usheet`); Excel export is one-way and adds metadata sheets that record each cell's unit.
+- **Application layer** (`crates/unicel-app/`): every operation the frontend calls, as methods of one `AppState`; the Tauri shell (`src-tauri/src/commands.rs`) exposes each as a one-line Tauri command, wrapped on the TypeScript side in `src/api/tauri.ts`.
+- **MCP** (`crates/unicel-mcp/`): a Model Context Protocol server that lets AI tools read and write workbooks (see [docs/MCP_SERVER.md](./docs/MCP_SERVER.md)).
 
 The full design, including features not built yet, is in the [Design Document](./requirements/Unit%20Aware%20Spreadsheet%20Design.md).
 
@@ -133,18 +133,13 @@ unicel/
 │   ├── components/         # UI components
 │   ├── api/                # Wrappers for the Tauri commands
 │   └── types/              # Shared TypeScript types
-├── src-tauri/              # Rust backend
-│   ├── src/
-│   │   ├── core/           # Calculation engine
-│   │   │   ├── units/      # Unit system
-│   │   │   ├── formula/    # Formula parser/evaluator
-│   │   │   ├── table/      # Sheets
-│   │   │   └── workbook/   # Workbook management
-│   │   ├── commands/       # Tauri commands
-│   │   ├── formats/        # File I/O (JSON, Excel)
-│   │   └── mcp/            # MCP integration
-│   ├── tests/              # Rust integration tests
-│   └── examples/           # Rust examples that build the sample workbooks
+├── crates/                 # Rust backend
+│   ├── unicel-core/        # Calculation engine: units/, formula/, table/, workbook/, formats/ (JSON, Excel); tests/, examples/
+│   ├── unicel-app/         # Application layer: every operation the frontend calls
+│   └── unicel-mcp/         # MCP server and its binary
+├── src-tauri/              # Tauri shell (and the Cargo workspace root)
+│   ├── src/                # Start-up, Tauri commands, platform code
+│   └── examples/           # The example workbooks the app bundles
 ├── docs/                   # Documentation
 ├── requirements/           # Design document and use cases
 ├── scripts/                # Repo setup scripts (git hooks)
@@ -157,11 +152,12 @@ unicel/
 # Build the frontend first: the Rust build embeds dist/
 npm run build
 
-# Rust tests
+# Rust tests (run cargo in src-tauri/, the workspace root)
+cd src-tauri
 cargo test
 
 # Specific test file
-cargo test --test long_unit_names
+cargo test -p unicel-app --test long_unit_names
 ```
 
 Pull requests must pass the `PR checks` workflow (`tests`, `secrets` and `vulnerabilities`) before they merge.
@@ -170,11 +166,11 @@ Pull requests must pass the `PR checks` workflow (`tests`, `secrets` and `vulner
 
 ```bash
 # Format code
-cargo fmt
+cargo fmt --all            # in src-tauri/
 npm run format
 
 # Lint code
-cargo clippy
+cargo clippy --workspace --all-targets -- -D warnings   # in src-tauri/
 npm run lint
 ```
 

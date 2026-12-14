@@ -40,8 +40,8 @@ See [README.md](https://github.com/jacksodj/unicel/blob/main/README.md) for inst
 
 ### Rust
 
-- Use `rustfmt` for formatting: `cargo fmt`
-- Use `clippy` for linting: `cargo clippy`
+- Use `rustfmt` for formatting: `cargo fmt --all` (run cargo in `src-tauri/`, the workspace root)
+- Use `clippy` for linting: `cargo clippy --workspace --all-targets -- -D warnings`
 - Write doc comments for public APIs using `///`
 - Prefer `Result<T>` over panics
 - Use descriptive variable names
@@ -63,11 +63,11 @@ See [README.md](https://github.com/jacksodj/unicel/blob/main/README.md) for inst
 
 ```bash
 # Run all tests
-cargo test
+cd src-tauri && cargo test
 npm run test
 
 # Run specific test
-cargo test --test unit_conversions
+cargo test -p unicel-core --test conversion_service
 ```
 
 ## Commit Messages

@@ -24,7 +24,9 @@ DAEMON_LOG="$WORK_TMP/tauri-options-daemon.log"
 
 echo "Starting Tauri CLI options daemon..."
 echo "  - Building helper binary (release)..."
-(cd "$REPO_ROOT" && cargo build -p tauri-options-daemon --release)
+# The Cargo workspace root is src-tauri/ (docs/DECISIONS.md D58); the build
+# output stays in $REPO_ROOT/target (.cargo/config.toml).
+(cd "$REPO_ROOT" && cargo build --manifest-path src-tauri/Cargo.toml -p tauri-options-daemon --release)
 
 if [ ! -x "$DAEMON_BIN" ]; then
     echo "  ✗ Helper binary not found at $DAEMON_BIN"

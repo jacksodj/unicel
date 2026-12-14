@@ -1,9 +1,9 @@
 //! Sheets: cell storage, dependencies and recalculation.
 
-pub mod dependency;
+pub(crate) mod dependency;
 pub(crate) mod positions;
 mod references;
-pub mod sheet;
+pub(crate) mod sheet;
 mod store;
 
 pub use crate::address::CellAddr;
