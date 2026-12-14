@@ -1,17 +1,7 @@
 {
   "enums": {
-    "CellValueData": [
-      "Boolean",
-      "Empty",
-      "Error",
-      "Number",
-      "Text"
-    ],
-    "DisplayPreference": [
-      "AsEntered",
-      "Imperial",
-      "Metric"
-    ],
+    "CellValueData": ["Boolean", "Empty", "Error", "Number", "Text"],
+    "DisplayPreference": ["AsEntered", "Imperial", "Metric"],
     "ErrorKind": [
       "circular_reference",
       "export",
@@ -26,16 +16,11 @@
       "sheet_exists",
       "sheet_not_found"
     ],
-    "MetricSystem": [
-      "CGS",
-      "MKS"
-    ],
-    "UnitSystem": [
-      "imperial",
-      "metric"
-    ]
+    "MetricSystem": ["CGS", "MKS"],
+    "UnitSystem": ["imperial", "metric"]
   },
   "structs": {
+    "BugReportPayload": ["body", "subject"],
     "CellData": [
       "display_text",
       "display_unit",
@@ -45,54 +30,17 @@
       "value",
       "warning"
     ],
-    "CellValueData.Boolean": [
-      "type",
-      "value"
-    ],
-    "CellValueData.Empty": [
-      "type"
-    ],
-    "CellValueData.Error": [
-      "message",
-      "type"
-    ],
-    "CellValueData.Number": [
-      "type",
-      "value"
-    ],
-    "CellValueData.Text": [
-      "text",
-      "type"
-    ],
-    "CommandError": [
-      "kind",
-      "message"
-    ],
-    "HistoryState": [
-      "can_redo",
-      "can_undo",
-      "redo_label",
-      "undo_label"
-    ],
-    "LoadWarning": [
-      "cell",
-      "message",
-      "sheet"
-    ],
-    "NamedRangeInfo": [
-      "cell_address",
-      "name",
-      "sheet_index"
-    ],
-    "UnitGroup": [
-      "dimension",
-      "units"
-    ],
-    "UnitOption": [
-      "label",
-      "symbol",
-      "system"
-    ],
+    "CellValueData.Boolean": ["type", "value"],
+    "CellValueData.Empty": ["type"],
+    "CellValueData.Error": ["message", "type"],
+    "CellValueData.Number": ["type", "value"],
+    "CellValueData.Text": ["text", "type"],
+    "CommandError": ["kind", "message"],
+    "HistoryState": ["can_redo", "can_undo", "redo_label", "undo_label"],
+    "LoadWarning": ["cell", "message", "sheet"],
+    "NamedRangeInfo": ["cell_address", "name", "sheet_index"],
+    "UnitGroup": ["dimension", "units"],
+    "UnitOption": ["label", "symbol", "system"],
     "UnitPreferences": [
       "currency",
       "currency_rates",
@@ -108,11 +56,6 @@
       "metric_time",
       "time_rate_unit"
     ],
-    "WorkbookInfo": [
-      "active_sheet_index",
-      "is_dirty",
-      "name",
-      "sheet_names"
-    ]
+    "WorkbookInfo": ["active_sheet_index", "is_dirty", "name", "sheet_names"]
   }
 }

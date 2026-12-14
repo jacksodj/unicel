@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use unicel_lib::app_builder::BugReportPayload;
 use unicel_lib::commands::workbook::{CellData, CellValueData, NamedRangeInfo, WorkbookInfo};
 use unicel_lib::commands::{CommandError, ErrorKind, HistoryState};
 use unicel_lib::core::display::{UnitGroup, UnitOption, UnitSystem};
@@ -251,6 +252,16 @@ fn rust_contract() -> Contract {
         fields(
             "CommandError",
             &CommandError::new(ErrorKind::Io, "File not found"),
+        ),
+    );
+    add(
+        "BugReportPayload",
+        fields(
+            "BugReportPayload",
+            &BugReportPayload {
+                subject: "s".into(),
+                body: "b".into(),
+            },
         ),
     );
 

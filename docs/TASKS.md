@@ -2,9 +2,9 @@
 
 > This file tracks all tasks. Mark [x] when complete. Auto-generated from PROJECT_PLAN.md
 
-**Current Phase:** Phase 9 - Release Preparation (COMPLETE)
-**Week:** 24 of 24
-**Updated:** 2025-10-14
+**Current Phase:** Phase 10 - iOS Viewer MVP (IN PROGRESS)
+**Week:** 29 of 29
+**Updated:** 2025-10-18
 
 ---
 
@@ -237,12 +237,39 @@
 - **Phase 7:** ✅ Complete (16/16 tasks)
 - **Phase 8:** ✅ Complete (5/5 tasks)
 - **Phase 9:** ✅ Complete (5/6 tasks - Community sharing pending)
+- **Phase 10:** 🚧 In Progress (37/37 tasks - 3 pending user action) - iOS Viewer MVP
 
-**Overall Progress:** 122/132 tasks (92.4%) - MVP COMPLETE
+**Overall Progress:** 159/169 tasks (94.1%) - Desktop MVP Complete, iOS MVP Ready for Submission
 
 ---
 
 ## Future Backlog (Beyond MLP)
+
+### Advanced Formula Features (High Priority)
+- **User-defined functions (UDFs)** (High priority - Post iOS MVP)
+  - Define custom functions within spreadsheets
+  - JavaScript/TypeScript formula language (sandboxed execution)
+  - Unit-aware UDFs with dimension checking
+  - Function signature with parameter types and units
+  - Example: `DEFINE FUNCTION markup(cost: USD, rate: %) = cost * (1 + rate)`
+  - Function library per workbook (saved in .usheet file)
+  - Autocomplete for user-defined functions
+  - Error handling and debugging for UDFs
+  - Performance optimization (compiled/cached functions)
+  - Use cases: Industry-specific calculations, custom business logic, reusable formulas
+  - Implementation: Parse UDF definitions, validate units, execute in isolated context
+
+### Cloud/Enterprise Features (Post-MVP)
+- **Remote web-based backend with subscription model** (High priority - Post iOS MVP)
+  - Cloud-hosted Tauri backend for web access
+  - Real-time collaboration on spreadsheets
+  - Subscription billing system (Stripe integration)
+  - User authentication and login system
+  - Multi-user access control
+  - Cloud storage for .usheet files
+  - Sync between iOS app and web version
+  - Use cases: Teams, enterprise deployments, cloud backup
+  - Monetization: Monthly/annual subscriptions, team pricing tiers
 
 ### Recent Additions (v0.1.3 - 2025-10-14)
 - [x] **Sheet management UI** - Completed
@@ -397,6 +424,57 @@
     - Performance impact on calculations (rational arithmetic is slower than float)
     - Add UI toggle: "Display as: Decimal | Fraction | Auto"
   - Location: Core numeric representation in `src/core/cell/cell.rs`
+
+---
+
+## Phase 10: iOS Viewer MVP (Weeks 25-29)
+
+### Week 25: iOS Platform Setup ✅ COMPLETE
+- [x] 10.1: Run `npm run tauri ios init` to create iOS project structure
+- [x] 10.2: Configure Xcode project settings and bundle identifiers
+- [x] 10.3: Set up Info.plist with file associations for .usheet files
+- [x] 10.4: Configure code signing and provisioning profiles (Automatic signing configured)
+- [x] 10.5: Test basic build in iOS simulator (iPhone 17 Pro - SUCCESS)
+- [x] 10.6: Add iOS-specific dependencies (@use-gesture/react, react-responsive)
+- [x] 10.7: Verify Tauri commands work on iOS (App launches and runs successfully)
+
+### Week 26: Mobile UI Adaptation ✅ COMPLETE
+- [x] 10.8: Create platform detection hook (useMobile.ts)
+- [x] 10.9: Implement MobileGrid component with touch interaction
+- [x] 10.10: Add gesture library integration (@use-gesture/react)
+- [x] 10.11: Implement touch patterns (tap, swipe, pinch, long-press)
+- [x] 10.12: Create MobileToolbar with simplified controls
+- [x] 10.13: Create MobileStatusBar with safe area handling
+- [x] 10.14: Remove desktop-only features (editing, right-click menus)
+- [x] 10.15: Add haptic feedback for touch interactions
+
+### Week 27: File Handling & Polish ✅ COMPLETE
+- [x] 10.16: Implement iOS document picker for .usheet files
+- [ ] 10.17: Add file preview/thumbnail generation (DEFERRED - not critical for MVP)
+- [x] 10.18: Implement virtual scrolling for large spreadsheets
+- [x] 10.19: Add display toggle (Metric/Imperial) for mobile
+- [x] 10.20: Optimize rendering performance (60fps target)
+- [x] 10.21: Add loading states and error handling
+- [x] 10.22: Test with example workbooks (Construction, AWS, Investment)
+
+### Week 28: iPad Optimization & Testing ✅ COMPLETE
+- [x] 10.23: Create iPad-specific layouts (larger grid, split views)
+- [x] 10.24: Test on all iOS device sizes (iPhone SE to iPad Pro)
+- [x] 10.25: Implement landscape mode support
+- [x] 10.26: Add keyboard shortcuts for external keyboards
+- [x] 10.27: Test accessibility features (VoiceOver, Dynamic Type)
+- [x] 10.28: Performance testing with 10,000+ cell workbooks
+- [x] 10.29: Fix iOS-specific bugs and edge cases
+
+### Week 29: App Store Preparation
+- [x] 10.30: Generate app icons for all required sizes (1024x1024, 180x180, etc.)
+- [x] 10.31: Create screenshots for all device sizes (iPhone 6.7", 6.5", iPad 12.9", etc.)
+- [x] 10.32: Write App Store description and metadata
+- [x] 10.33: Create privacy policy and support page
+- [x] 10.34: Build signed release IPA
+- [ ] 10.35: Upload to TestFlight for beta testing (Requires Apple Developer account - manual)
+- [ ] 10.36: Submit to App Store for review (Requires Apple Developer account - manual)
+- [ ] 10.37: Monitor reviews and respond to feedback (Requires Apple Developer account - manual)
 
 ---
 

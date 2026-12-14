@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import contractText from './dto-contract.json?raw';
 import type {
+  BugReportPayload,
   CellData,
   CellValueData,
   CommandErrorData,
@@ -82,6 +83,7 @@ const structSamples: Record<string, object> = {
   } satisfies HistoryState,
   LoadWarning: { sheet: null, cell: null, message: 'm' } satisfies LoadWarning,
   CommandError: { kind: 'io', message: 'File not found' } satisfies CommandErrorData,
+  BugReportPayload: { subject: 's', body: 'b' } satisfies BugReportPayload,
 };
 
 /**

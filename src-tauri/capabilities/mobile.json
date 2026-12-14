@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Mobile-only permissions: the iOS viewer opens a mailto link for bug reports",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": ["opener:default"]
+}

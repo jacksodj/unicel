@@ -260,7 +260,7 @@ pub fn set_cell(
 ```
 
 **Key concepts**:
-- Commands registered in main.rs
+- Commands defined and registered in app_builder.rs (desktop main.rs and the iOS entry point in lib.rs both run it)
 - State passed via Tauri's State management
 - Async communication
 - Typed interfaces
