@@ -1,5 +1,7 @@
 # Xcode Cloud Setup Guide for Unicel iOS
 
+> **Superseded (December 2026).** iOS builds now go to TestFlight from the GitHub Actions release workflow; see `docs/RELEASING.md` and decision D60. This page is kept for reference only.
+
 This guide explains how to configure Xcode Cloud for automated iOS builds and TestFlight deployment of the Unicel iOS app.
 
 ## Overview

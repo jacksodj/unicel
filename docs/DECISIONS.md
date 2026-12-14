@@ -1039,6 +1039,77 @@ Decided along the way, for review:
   `unicel-app`, `unicel-mcp`, the tests and the examples use nearly all of
   them.
 
+### D60. One release workflow for Windows, macOS and iOS (owner decisions)
+
+**Decided by the owner, 14 December 2026:**
+- One GitHub Actions run releases a version. It builds Windows and macOS
+  into a GitHub release and builds the iOS app (iPhone and iPad) into
+  TestFlight. Xcode Cloud is dropped.
+- One App Store Connect API key authenticates everything Apple does in
+  the run: notarizing the Mac app (it replaces the Apple ID and
+  app-specific password), automatic signing of the iOS app, and the
+  TestFlight upload.
+- Windows stays unsigned for now. Signing must switch on by adding
+  secrets, with no rewrite of the workflow.
+- No auto-updater.
+- The version comes from the repository (`package.json`, Cargo,
+  `tauri.conf.json`, which a test keeps equal).
+
+**Decided by the implementer, for review** (details in `docs/RELEASING.md`):
+- **The workflows live in `release/workflows/`**, because sessions cannot
+  push `.github/workflows/`. `scripts/wizard-install-workflows.sh` copies
+  them in through a PR. `scripts/check-release.sh` reports any
+  difference, and `src/test/release-workflows.test.ts` parses both copies
+  and checks job names, action pins, the absence of
+  `pull_request_target`, and the secret names against the Apple wizard.
+  Owner set-up is in two wizards (`release/wizards/STAGES.md`).
+- **One draft per version, pinned to the commit built.** The `prepare`
+  job refuses a tag that is not `v<version>` or that points elsewhere,
+  and refuses a version already published. It reuses the newest draft
+  for the tag, clearing its assets and setting `target_commitish` to the
+  commit, or else creates one. Publishing creates the tag at that commit.
+  This fixes the old workflow's duplicate drafts and tags taken from
+  `main`'s head.
+- **iOS does not hold back the desktop release.** `publish` needs only the
+  three desktop builds; `ios` is reported separately (run summary). The
+  `.ipa` is a workflow artifact, not a release asset.
+- **iOS build number** = `<run number>.<run attempt>` through
+  `bundle.iOS.bundleVersion`, not `--build-number`, which would append a
+  fourth part to `X.Y.Z`. Xcode's export is told not to renumber
+  (`manageAppVersionAndBuildNumber` false, set on the runner only).
+- **Windows signing mechanism:** Azure Artifact Signing (formerly Trusted
+  Signing) through Tauri's `signCommand` and `artifact-signing-cli`
+  0.12.0, switched on when three secrets and three variables exist. A
+  `.pfx` route was not chosen: Tauri's guide applies it only to OV
+  certificates issued before June 2023.
+- **Secret names:** `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`,
+  `APPLE_API_PRIVATE_KEY` (the `.p8` text, written to a 0600 file on the
+  runner and removed after). The certificate secrets keep their names.
+  `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` become unused, and the
+  Apple wizard's `--cleanup` removes them after a green run.
+- **Pinned:** `tauri-action` stays at v0.6.2 (the version that ran
+  before; v1.0.0 renames inputs). The Tauri crates are pinned to the npm
+  minors (`~2.8`, dialog `~2.4`, opener `~2.5`), and a test compares the
+  two lockfiles, so the mismatch that broke the first v0.6.0 run fails
+  `cargo test` first. Node is 22 everywhere (20 is end-of-life); the
+  build and tests pass on 22.
+- **CI** runs `cargo test --workspace`, `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets -- -D warnings`, with
+  rust-cache pointed at `src-tauri -> ../target` and `npm ci`. Clippy is
+  now in the merge gate (`pr-checks.yml` `tests`), reversing the earlier
+  choice to keep it out. *Cost:* a new stable lint can block merges until
+  it is fixed. *To reverse:* delete the Clippy step from
+  `release/workflows/pr-checks.yml` and reinstall it.
+- The Xcode Cloud scripts (`src-tauri/gen/apple/ci_scripts/`) and
+  `tools/tauri-options-daemon` stay in the repository, but nothing in the
+  release path uses them (`docs/ios/README.md`).
+
+*Not verified before the first run* (the run shows each one):
+the minimum App Store Connect role, `agvtool` on this project,
+`altool --upload-app` under Xcode 26, automatic provisioning of the iCloud
+entitlements, and the Windows signing path. `docs/RELEASING.md` lists the
+sources checked.
+
 ## Function library
 
 The 150 baseline functions are implemented (see `docs/FUNCTIONS.md`). Each
@@ -1156,9 +1227,8 @@ large ranges are read sparsely (D46).
   Excel check is repeated by hand: `cargo run --example excel_check`.
 - CI's lint step (`.github/workflows/ci.yml`) runs `cargo clippy` without
   `--all-targets`, so tests and examples are not linted there. They are
-  clean today (checked locally on the toolchain CI uses). Adding the flag
-  is a one-line change this session is not permitted to push, because it
-  edits a workflow file.
+  clean today (checked locally on the toolchain CI uses). The fix is in
+  `release/workflows/ci.yml` and lands when the owner installs it (D60).
 - The lockfile and the user guide's copyright line were settled by the
   owner (D56).
 
