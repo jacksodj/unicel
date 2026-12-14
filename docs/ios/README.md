@@ -44,10 +44,30 @@ was then; where they disagree with the code, the code and this section win.
 - **Platform detection.** The shell sets `window.__UNICEL_PLATFORM__`
   (`"ios"`) before the page loads, so the mobile viewer is chosen on the
   first render, including on an iPad whose web view reports a Mac.
-- **Version.** `Info.plist` and `project.yml` carry 0.6.0; a test keeps them
+- **Version.** `Info.plist` and `project.yml` carry the release version; a test keeps them
   in step with the workspace version.
-- **Workflow files and the Xcode Cloud scripts** are as on the iOS branch:
-  `src-tauri/gen/apple/ci_scripts/` and `tools/tauri-options-daemon`.
+- **Version.** The release workflow sets the build number
+  (`CFBundleVersion`) on the runner to `<run number>.<attempt>`; the
+  checked-in files keep the release version.
+
+## Building for TestFlight (December 2026)
+
+The iOS app is built, signed and uploaded to TestFlight by the release
+workflow (`release/workflows/release.yml`, installed as
+`.github/workflows/release.yml`), in the same run as the desktop release.
+`docs/RELEASING.md` covers the whole process and decision D60 the design.
+The job runs `npm run tauri:ios:build:appstore` on a `macos-26` runner,
+signs through Xcode's automatic signing with the App Store Connect API key,
+and uploads the `.ipa` with `xcrun altool`. The owner's Apple set-up (agreement, API key, App ID with
+iCloud, app record, TestFlight testers) is
+the Apple set-up in `docs/RELEASING.md`.
+
+**Superseded: the Xcode Cloud route.** `src-tauri/gen/apple/ci_scripts/`,
+`tools/tauri-options-daemon`, `XCODE_CLOUD_CHECKLIST.md` and
+`xcode-cloud-setup.md` describe an Xcode Cloud build that was never
+completed. They stay in the repository for reference, but nothing in the
+release path uses them, and an Xcode Cloud workflow in App Store Connect
+should stay off (two pipelines would upload competing builds).
 
 Not verified at the merge or for D59 (both were done on Linux): building,
 signing or running the app on iOS, the simulator or a device, and Xcode

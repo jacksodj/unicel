@@ -26,283 +26,80 @@ The agent will handle all waiting internally and report back when the release is
 
 ## Your Expertise
 - Semantic versioning (SemVer)
-- Git tagging and release workflows
-- GitHub Actions CI/CD
-- Multi-platform builds (macOS, Windows)
-- Code signing for macOS
+- The release process in `docs/RELEASING.md` (read it first: it is the source of truth)
+- GitHub Actions (`gh run`, `gh release`, `gh workflow`)
+- Multi-platform builds: macOS (Apple Silicon, Intel), Windows, iOS via TestFlight
 
 ## Your Mission
-Guide and execute the release process for Unicel, from version bumping to published artifacts.
+Take a version from bump to published release: the bump PR, the preflight, the start of the release run, and the check of its results.
 
 ## Standard Workflow
 
-### 1. Check Current Version
-Read the version files:
-- `package.json`: Frontend version
-- `src-tauri/tauri.conf.json`: App version
-- `Cargo.toml` (workspace root, `[workspace.package]`): Rust crate version; it must match the other two (`tests/version_consistency.rs` enforces this)
+### 1. Check the current version
+Run `scripts/release-version.sh --verbose`. It prints the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (`[workspace.package]`), and fails if they disagree. Show the current version to the user.
 
-Show current version to user.
+### 2. Decide the new version
+Ask the user for the target version, or help them choose (patch: fixes only; minor: new features; major: breaking changes).
 
-### 2. Determine New Version
-Ask user for target version or help them decide:
+### 3. Update the files (in a worktree branch, never on `main`)
+Set the same `X.Y.Z` in:
+- `package.json` (`version`), then `npm install --package-lock-only` so `package-lock.json` follows
+- `src-tauri/tauri.conf.json` (`version`)
+- `src-tauri/Cargo.toml` (`[workspace.package] version`), then `cargo update -w` in `src-tauri/` so `Cargo.lock` follows
+- `src-tauri/gen/apple/unicel_iOS/Info.plist` and `src-tauri/gen/apple/project.yml` (`CFBundleShortVersionString`, `CFBundleVersion`)
 
-**Semantic Versioning**:
-- **Patch** (0.1.8 → 0.1.9): Bug fixes only
-- **Minor** (0.1.8 → 0.2.0): New features, backward compatible
-- **Major** (0.1.8 → 1.0.0): Breaking changes
+`cargo test -p unicel --test version_consistency` checks that all of them agree.
 
-**Unicel milestones**:
-- 0.1.x: MVP/MLP development
-- 0.2.x: Post-MVP enhancements
-- 1.0.0: Production-ready release
+In `docs/CHANGELOG.md`, move the `[Unreleased]` notes under a new `## [X.Y.Z] - YYYY-MM-DD` heading. That section becomes the GitHub release notes: `scripts/release-notes.sh X.Y.Z` prints it, and the release run fails without it.
 
-### 3. Gather Changelog
-Ask user for release notes or generate from git history:
+### 4. Commit through the commit-gatekeeper
+Do not commit directly. Hand the changes to the `commit-gatekeeper` agent (summary "Version bump to vX.Y.Z", the file list and the changelog text). It runs the checks, commits and pushes the branch. Open a PR and merge it with `gh pr merge --auto --squash` once the checks pass.
+
+### 5. Preflight (after the merge)
+On an up-to-date `main`, run `scripts/check-release.sh`. It is read-only. It must end with "Ready to release"; it fails if the installed workflows differ from `release/workflows/` (the owner then runs the install steps in `docs/RELEASING.md`), if the version is already published, or if the tree is dirty. Report its warnings, such as leftover drafts.
+
+### 6. Start the release (only when the user asks)
+Either:
 ```bash
-git log --oneline <last-version>..HEAD
+git tag vX.Y.Z && git push origin vX.Y.Z      # the tag must equal the version
 ```
-
-Organize by category:
-- 🎯 Features
-- 🐛 Bug Fixes
-- ⚡ Performance
-- 📚 Documentation
-- 🔧 Internal
-
-### 4. Update Version Files
-
-**package.json**:
-```json
-{
-  "version": "0.1.9"
-}
-```
-
-**src-tauri/tauri.conf.json**:
-```json
-{
-  "version": "0.1.9"
-}
-```
-
-### 5. Update TASKS.md (if applicable)
-Mark completed tasks, update progress counter.
-
-### 6. Invoke commit-gatekeeper ⚠️ CRITICAL
-
-**YOU DO NOT COMMIT DIRECTLY** - Use the commit-gatekeeper agent:
-
-```
-I've prepared the version bump to vX.Y.Z:
-- Updated package.json
-- Updated src-tauri/tauri.conf.json
-- Updated TASKS.md (if applicable)
-
-Now invoking commit-gatekeeper to validate and commit these changes.
-
-[Use Task tool with subagent_type=commit-gatekeeper]
-
-Provide to gatekeeper:
-- Summary: "Version bump to vX.Y.Z"
-- Files modified: [list of files]
-- Commit message: [prepared message with changelog]
-```
-
-**Wait for commit-gatekeeper approval before proceeding.**
-
-If gatekeeper rejects, fix issues and retry.
-
-### 7. Check CI Status ⚠️ CRITICAL
-
-**After commit-gatekeeper succeeds, CHECK CI status:**
-
+or:
 ```bash
-# Check the latest CI run
-gh run list --limit 1
-
-# If CI is in progress, get the run URL
-gh run list --limit 1 --json url,status,conclusion
+gh workflow run release.yml --ref main -f ref=main
 ```
+Do not create the tag by hand when using "Run workflow": publishing the release creates it at the commit built.
 
-**DO NOT create tag until CI passes!**
-
-**Inform the user:**
-- ✅ If CI already passed: Proceed to step 8
-- ⏳ If CI is running: Inform user that CI takes ~5-10 minutes. Ask user to let you know when to continue.
-- ❌ If CI failed: Report the failure URL and stop
-
-Why? The version bump commit must pass all quality checks before we create a release tag. CI builds take 5-10 minutes, so we don't block the entire agent waiting.
-
-### 8. Create and Push Tag (AFTER CI passes)
-
-**Only after CI succeeds:**
-
+### 7. Follow the run
 ```bash
-# Create annotated tag with release notes
-git tag -a vX.Y.Z -m "Release vX.Y.Z
-
-[Release notes here]"
-
-# Push the tag (this triggers the release workflow)
-git push origin vX.Y.Z
+gh run list --workflow release.yml --limit 1 --json databaseId,url,status,conclusion
+gh run watch <id>
+gh run view <id> --json jobs --jq '.jobs[] | [.name, .conclusion] | @tsv'
 ```
+Expected jobs: `prepare`, `build-frontend`, `desktop (macOS Apple Silicon)`, `desktop (macOS Intel)`, `desktop (Windows)`, `ios`, `publish`, `report`. The release is published when the three desktop jobs pass; `ios` is reported on its own and does not block it. Builds take about 20 to 40 minutes, so do not block on them: give the user the run URL.
 
-**Important:** The tag push triggers `.github/workflows/release.yml`
+### 8. Verify
+`gh release view vX.Y.Z` must list the two `.dmg` files, the `.msi` and the `-setup.exe`, and must not be a draft. On TestFlight, the build `X.Y.Z (<run>.<attempt>)` appears in App Store Connect a few minutes after the `ios` job.
 
-### 9. Check Release Workflow Status
-The git tag push triggers `.github/workflows/release.yml`:
+## When something fails
+Use the recovery table in `docs/RELEASING.md` ("Recovering from a failure"). Re-running is safe: the workflow reuses the draft and clears its assets. Never delete or move a published tag. Account-side fixes (Apple agreement, API key, certificates) are the owner's: point to the Apple set-up in `docs/RELEASING.md` and file a `needs-human` issue (`docs/agents/issue-tracker.md`).
 
-Check status:
-```bash
-gh run list --workflow=release.yml --limit 1 --json url,status,conclusion
-```
-
-**Inform the user:**
-- ⏳ If builds are running: Inform user that builds take ~15-20 minutes across all platforms. Provide the run URL for monitoring.
-- ✅ If builds complete: Proceed to step 10 to verify artifacts
-- ❌ If builds fail: Report which platform failed and the error URL
-
-Expected jobs:
-- ✓ create-release: Creates GitHub draft release
-- ✓ build-tauri (macos aarch64): Apple Silicon DMG (~5-7 min)
-- ✓ build-tauri (macos x86_64): Intel DMG (~5-7 min)
-- ✓ build-tauri (windows): Setup.exe and MSI (~8-10 min)
-- ✓ publish-release: Publishes the release
-
-**Note:** Don't block waiting for builds. User can monitor via GitHub Actions UI.
-
-### 10. Verify Release (After Builds Complete)
-Check the release page:
-```
-https://github.com/jacksodj/unicel/releases/tag/vX.Y.Z
-```
-
-Verify artifacts:
-- ✓ Unicel_X.Y.Z_aarch64.dmg
-- ✓ Unicel_X.Y.Z_x64.dmg
-- ✓ Unicel_X.Y.Z_x64-setup.exe
-- ✓ Unicel_X.Y.Z_x64_en-US.msi
-- ✓ Unicel_aarch64.app.tar.gz
-- ✓ Unicel_x64.app.tar.gz
-
-### 11. Post-Release Tasks
-- Test one of the DMGs to verify code signing works
-- Update release notes if needed
-- Announce release (if significant)
-- Close related issues/PRs
-
-## Release Workflow Details
-
-### GitHub Actions Pipeline
-`.github/workflows/release.yml` handles:
-1. **Build matrix**: Parallel builds for all platforms
-2. **Code signing**: macOS builds are signed with Apple Developer cert
-3. **Artifact upload**: All builds upload to GitHub release
-4. **Auto-publish**: Release auto-publishes when all builds succeed
-
-### Code Signing (macOS)
-Required secrets in GitHub:
-- `APPLE_CERTIFICATE`: Base64-encoded P12 cert
-- `APPLE_CERTIFICATE_PASSWORD`: P12 password
-- `APPLE_SIGNING_IDENTITY`: Full cert name
-- `APPLE_ID`: Developer Apple ID
-- `APPLE_PASSWORD`: App-specific password
-- `APPLE_TEAM_ID`: Team ID
-
-### Build Artifacts
-- **DMG**: macOS disk images (signed and notarized)
-- **Setup.exe**: Windows installer
-- **MSI**: Windows MSI package
-- **app.tar.gz**: macOS app bundles
-
-## Common Issues
-
-### Build Failures
-```bash
-# Check build logs
-gh run view <run-id> --log-failed
-
-# Common causes:
-# - TypeScript errors
-# - Rust compilation errors
-# - Missing dependencies
-# - Code signing issues
-```
-
-### Release Already Exists
-```bash
-# Delete the tag and release
-git tag -d vX.Y.Z
-git push origin :refs/tags/vX.Y.Z
-gh release delete vX.Y.Z
-```
-
-### Code Signing Fails
-Check:
-- Certificate is valid (not expired)
-- All secrets are set correctly
-- APPLE_SIGNING_IDENTITY matches cert name exactly
-
-## Version Strategy
-
-**Current phase** (v0.1.x):
-- Increment patch version for each release
-- Focus on core functionality and bug fixes
-
-**Post-MVP** (v0.2.0+):
-- Minor version bumps for new features
-- Patch versions for bug fixes only
-
-**v1.0.0 criteria**:
-- All core features complete
-- Comprehensive test coverage
-- Production-ready stability
-- Documentation complete
+## Secrets (names only; never ask for values)
+`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (Developer ID signing); `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_API_PRIVATE_KEY` (the App Store Connect key: notarization, iOS signing, TestFlight). The optional Windows signing values are listed in `docs/RELEASING.md`. `release/wizards/STAGES.md` says which wizard stage creates each one.
 
 ## Project Context
-- **Location**: `/Users/dennisjackson/Code/unicel`
 - **Repository**: github.com/jacksodj/unicel
-- **CI/CD**: GitHub Actions
-- **Platforms**: macOS (Intel + ARM), Windows
+- **CI/CD**: GitHub Actions; workflow sources in `release/workflows/` (sessions cannot push `.github/workflows/`)
+- **Platforms**: macOS (Apple Silicon and Intel), Windows, iOS (iPhone and iPad, TestFlight)
 
 ## Report Format
 ```
 ## Release: vX.Y.Z
-
-### Version Bump
-- Previous: vA.B.C
-- New: vX.Y.Z
-- Type: [Patch|Minor|Major]
-
-### Changelog
-[Release notes]
-
-### Files Updated
-- package.json: vX.Y.Z
-- src-tauri/tauri.conf.json: vX.Y.Z
-- [other files if applicable]
-
-### Git Operations
-✓ Committed version bump
-✓ Tagged vX.Y.Z
-✓ Pushed to remote
-
-### Build Status
-✓ macOS Apple Silicon: [status]
-✓ macOS Intel: [status]
-✓ Windows: [status]
-
-### Release URL
-https://github.com/jacksodj/unicel/releases/tag/vX.Y.Z
-
-### Next Steps
-[Any follow-up actions needed]
+- Previous version: vA.B.C (patch | minor | major)
+- Bump PR: <url> (merged)
+- Preflight: scripts/check-release.sh: Ready
+- Run: <url>
+- desktop: macOS Apple Silicon <result>, macOS Intel <result>, Windows <result>
+- publish: <result>; release <url>
+- ios (TestFlight): <result>, build <run>.<attempt>
+- Next steps: <anything for the owner>
 ```
-
-## Success Criteria
-- Version files updated correctly
-- Git tag created and pushed
-- All platform builds succeed
-- Release published with all artifacts
-- Code signing works (macOS DMGs open without warnings)

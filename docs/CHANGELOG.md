@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-14
+
 ### Added
 - **iOS viewer:** a read-only app for iPhone and iPad (`src-tauri/gen/apple`,
   `src/components/mobile`): opens `.usheet` files from Files, Mail and other
   apps and the bundled examples, switches sheets and Metric/Imperial units,
-  and sends bug reports by e-mail. Built with Xcode or Xcode Cloud; see
-  `docs/ios/README.md`. Desktop behaviour is unchanged.
+  and sends bug reports by e-mail. Released to TestFlight by the release
+  workflow; see `docs/ios/README.md`. Desktop behaviour is unchanged.
+
+### Changed
+- **Releases:** one workflow builds macOS (signed and notarized with an App
+  Store Connect API key), Windows and iOS (TestFlight), reuses one draft
+  per version and tags the commit it built. See `docs/RELEASING.md`.
 
 ## [0.6.0] - 2026-12-13
 

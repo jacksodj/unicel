@@ -5144,7 +5144,7 @@ dependencies = [
 
 [[package]]
 name = "unicel"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -5160,7 +5160,7 @@ dependencies = [
 
 [[package]]
 name = "unicel-app"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "arboard",
  "proptest",
@@ -5174,7 +5174,7 @@ dependencies = [
 
 [[package]]
 name = "unicel-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "pest",
@@ -5189,7 +5189,7 @@ dependencies = [
 
 [[package]]
 name = "unicel-mcp"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",

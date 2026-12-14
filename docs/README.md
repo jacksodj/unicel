@@ -19,7 +19,7 @@ Use this directory as the starting point for project documentation.
 
 ## iOS Viewer
 
-- [iOS documentation](./ios/README.md) - The iOS viewer: status, setup, Xcode Cloud, testing and deployment guides
+- [iOS documentation](./ios/README.md) - The iOS viewer: status, setup, testing and deployment guides
 - [App Store](./app-store/INDEX.md) - App Store metadata, submission and TestFlight guides, privacy policy and support page
 
 ## Demos & References
@@ -36,6 +36,7 @@ Use this directory as the starting point for project documentation.
 
 ## Release History
 
+- [Releasing](./RELEASING.md) - How a version is released (desktop and TestFlight), the owner set-up, and recovering from failures
 - [Changelog](./CHANGELOG.md) - Version-by-version changes
 - [Release Notes](./RELEASE_NOTES.md) - Notes for the current release
 

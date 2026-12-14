@@ -26,7 +26,7 @@ default-members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["Unicel Contributors"]
@@ -38,12 +38,16 @@ unicel-core = { path = "../crates/unicel-core" }
 unicel-app = { path = "../crates/unicel-app" }
 unicel-mcp = { path = "../crates/unicel-mcp" }
 
-# Tauri
-tauri = { version = "2.1" }
+# Tauri. Each crate below has a JavaScript half in package.json, and the
+# Tauri CLI refuses to build when a pair's minor versions differ (the first
+# v0.6.0 release run failed that way). So each is pinned to the same minor
+# as its npm package: tauri ~2.8 with @tauri-apps/api and @tauri-apps/cli
+# ~2.8.0, the dialog plugin ~2.4 with @tauri-apps/plugin-dialog ~2.4.0, the
+# opener plugin ~2.5 with @tauri-apps/plugin-opener 2.5.x. Move a pair
+# together; tests/version_consistency.rs checks the two lockfiles.
+tauri = { version = "~2.8" }
 tauri-build = "2.0"
-tauri-plugin-dialog = "2.0"
-# The opener plugin's JavaScript half (@tauri-apps/plugin-opener) is pinned
-# to the same minor version in package.json.
+tauri-plugin-dialog = "~2.4"
 tauri-plugin-opener = "~2.5"
 
 # Serialization
