@@ -1,3 +1,80 @@
+# The Tauri shell (package `unicel`) and the root of the Cargo workspace.
+#
+# The workspace root is here, not at the repository root, because Tauri and
+# CI address this manifest (`cargo test --manifest-path=./src-tauri/Cargo.toml`
+# in .github/workflows): only a workspace root selects every default member,
+# so those commands cover the engine, the application layer and the MCP
+# server as well as the shell. The build output stays in the repository's
+# `target/` (see `.cargo/config.toml`). Decision D58 in docs/DECISIONS.md.
+
+[workspace]
+members = [
+    ".",
+    "../crates/unicel-core",
+    "../crates/unicel-app",
+    "../crates/unicel-mcp",
+    "../tools/tauri-options-daemon",
+]
+# What a bare `cargo test`, `cargo clippy` or `cargo build` here covers: the
+# product crates. The Xcode Cloud helper daemon is built on its own (-p).
+default-members = [
+    ".",
+    "../crates/unicel-core",
+    "../crates/unicel-app",
+    "../crates/unicel-mcp",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.6.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Unicel Contributors"]
+repository = "https://github.com/jacksodj/unicel"
+
+[workspace.dependencies]
+# Unicel's own crates (paths relative to this file)
+unicel-core = { path = "../crates/unicel-core" }
+unicel-app = { path = "../crates/unicel-app" }
+unicel-mcp = { path = "../crates/unicel-mcp" }
+
+# Tauri
+tauri = { version = "2.1" }
+tauri-build = "2.0"
+tauri-plugin-dialog = "2.0"
+# The opener plugin's JavaScript half (@tauri-apps/plugin-opener) is pinned
+# to the same minor version in package.json.
+tauri-plugin-opener = "~2.5"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Error handling
+thiserror = "1.0"
+
+# Parsing
+pest = "2.7"
+pest_derive = "2.7"
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Engine and application
+rust_xlsxwriter = "0.79"
+statrs = "0.17"
+arboard = "3.4"
+
+# iOS documents folder (src/platform/ios.rs)
+dirs = "6"
+
+# Testing
+proptest = "1.4"
+
 [package]
 name = "unicel"
 version.workspace = true
@@ -8,6 +85,8 @@ repository.workspace = true
 description = "Unit-aware spreadsheet application"
 default-run = "unicel"
 
+# The library is what the iOS app links (as a static library; Tauri copies
+# it into the Xcode project as libapp.a). The name stays `unicel_lib`.
 [lib]
 name = "unicel_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
@@ -16,42 +95,25 @@ crate-type = ["lib", "cdylib", "staticlib"]
 name = "unicel"
 path = "src/main.rs"
 
-# NOTE: MCP server binary has been moved to src/standalone/mcp-server.rs
-# It is intentionally NOT declared here to prevent Tauri from bundling it with the app.
-# To build it separately, add this to Cargo.toml:
-# [[bin]]
-# name = "unicel-mcp-server"
-# path = "src/standalone/mcp-server.rs"
-
 [build-dependencies]
 tauri-build = { workspace = true }
 
 [dependencies]
-# Workspace dependencies
+unicel-app = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
 tauri-plugin-opener = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-thiserror = { workspace = true }
-pest = { workspace = true }
-pest_derive = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
-# Additional dependencies
-arboard = "3.4"
-rust_xlsxwriter = "0.79"
-statrs = "0.17"
-
 # iOS only: the documents folder for imported and example workbooks
-# (src/ios_support.rs).
+# (src/platform/ios.rs).
 [target.'cfg(target_os = "ios")'.dependencies]
-dirs = "6"
+dirs = { workspace = true }
 
 [dev-dependencies]
-proptest = { workspace = true }
+serde_json = { workspace = true }
 
 [features]
 default = ["custom-protocol"]

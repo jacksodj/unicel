@@ -33,7 +33,7 @@ Study relevant files:
 - `src/components/` - React components
 - `src/store/` - Zustand state management
 - `src/lib/tauri.ts` - Tauri command wrappers
-- `src-tauri/src/commands/` - Backend commands
+- `crates/unicel-app/src/operations.rs` - Backend operations (`AppState` methods); `src-tauri/src/commands.rs` registers them as Tauri commands
 
 ### 3. Design the Component
 Determine:
@@ -78,21 +78,21 @@ export async function yourCommand(arg: string): Promise<Result> {
 }
 ```
 
-**Backend command** (`src-tauri/src/commands/your_module.rs`):
+**Backend operation** (`crates/unicel-app/src/operations.rs`, a method of `AppState`):
 ```rust
-#[tauri::command]
-pub fn your_command(arg: String) -> Result<ReturnType> {
-    // Implementation
+impl AppState {
+    /// What it does.
+    pub fn your_command(&self, arg: String) -> Result<ReturnType, CommandError> {
+        // Implementation: edit_workbook for changes, with_workbook for reads
+    }
 }
 ```
 
-Don't forget to register in `src-tauri/src/app_builder.rs` (shared by the desktop and iOS apps):
+Then register it with one line in the `state` list of `commands!` in `src-tauri/src/commands.rs` (shared by the desktop and iOS apps):
 ```rust
-.invoke_handler(tauri::generate_handler![
-    // ... existing commands,
-    your_command,
-])
+your_command(arg: String) -> Result<ReturnType, CommandError>;
 ```
+Tests fail if the frontend invokes a command that is not registered, or the other way round (see "How to add a command" in `docs/ARCHITECTURE.md`).
 
 ### 6. Integrate into Parent
 - Import and use the component
@@ -240,7 +240,7 @@ Available:
 ### Files Modified/Created
 - src/components/ComponentName.tsx: [description]
 - src/lib/tauri.ts: [if backend integration]
-- src-tauri/src/commands/: [if new commands]
+- crates/unicel-app/src/operations.rs and src-tauri/src/commands.rs: [if new commands]
 
 ### Features Implemented
 - [Feature 1]

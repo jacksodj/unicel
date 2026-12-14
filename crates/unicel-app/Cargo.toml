@@ -1,0 +1,27 @@
+[package]
+name = "unicel-app"
+description = "Unicel's application layer: the open document, undo and every operation a shell offers"
+workspace = "../../src-tauri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "unicel_app"
+
+[dependencies]
+unicel-core = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+arboard = { workspace = true }
+
+[dev-dependencies]
+# The cross-surface tests (booleans, cross_sheet, currency_rates,
+# date_display) check that the grid and the MCP server agree.
+unicel-mcp = { workspace = true }
+serde_json = { workspace = true }
+proptest = { workspace = true }

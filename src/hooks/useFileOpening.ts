@@ -4,7 +4,7 @@
  *
  * Two routes bring a workbook in on iOS:
  * - the app is asked to open a file: the backend stages it and sends its
- *   path in the `ios-open-files` event (`ios_support::open_urls`);
+ *   path in the `ios-open-files` event (`platform::ios::open_urls` in src-tauri);
  * - a file shared with the app waits in its Inbox: the backend imports it
  *   when asked (`import_ios_pending_documents`), at start and whenever the
  *   app comes back to the foreground.

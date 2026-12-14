@@ -34,10 +34,10 @@ Ask the user:
 
 ### 3. Investigate the Code
 Read these critical files:
-- `src-tauri/src/core/units/conversion_graph.rs` - Conversion logic
-- `src-tauri/src/core/units/unit.rs` - Unit representation
-- `src-tauri/src/core/units/library.rs` - Unit definitions
-- `src-tauri/src/core/units/display.rs` - Display formatting
+- `crates/unicel-core/src/units/conversion_graph.rs` - Conversion logic
+- `crates/unicel-core/src/units/unit.rs` - Unit representation
+- `crates/unicel-core/src/units/library.rs` - Unit definitions
+- `crates/unicel-core/src/units/display.rs` - Display formatting
 
 ### 4. Common Bug Patterns
 

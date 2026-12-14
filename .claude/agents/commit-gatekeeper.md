@@ -38,17 +38,20 @@ When another agent asks you to commit, you receive:
 **ALWAYS run these checks in order:**
 
 ```bash
-# Step 1: Format Rust code (CRITICAL - CI will fail without this)
-cargo fmt
+# The Cargo workspace root is src-tauri/ (docs/ARCHITECTURE.md): run cargo
+# from there, or pass --manifest-path=./src-tauri/Cargo.toml as below.
+
+# Step 1: Format Rust code in every crate (CRITICAL - CI will fail without this)
+cargo fmt --all --manifest-path=./src-tauri/Cargo.toml
 
 # Step 2: Check if formatting changed anything
 git diff --stat
 
 # Step 3: Run Clippy with strict warnings
-cargo clippy -- -D warnings
+cargo clippy --manifest-path=./src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
 # Step 4: Run all tests
-cargo test --lib
+cargo test --manifest-path=./src-tauri/Cargo.toml --lib
 
 # Step 5: Build frontend
 npm run build
@@ -248,17 +251,17 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 ## Quality Gates
 
 ### Gate 1: Formatting (CRITICAL)
-- **Command**: `cargo fmt`
+- **Command**: `cargo fmt --all --manifest-path=./src-tauri/Cargo.toml`
 - **Failure**: CI will reject unformatted code
 - **Fix**: Auto-applied, then re-check
 
 ### Gate 2: Clippy (CRITICAL)
-- **Command**: `cargo clippy -- -D warnings`
+- **Command**: `cargo clippy --manifest-path=./src-tauri/Cargo.toml --workspace --all-targets -- -D warnings`
 - **Failure**: Code quality issues exist
 - **Fix**: Address warnings or add justified `#[allow]`
 
 ### Gate 3: Tests (CRITICAL)
-- **Command**: `cargo test --lib`
+- **Command**: `cargo test --manifest-path=./src-tauri/Cargo.toml --lib`
 - **Failure**: Broken functionality
 - **Fix**: Debug and repair tests
 
@@ -322,17 +325,17 @@ You succeed when:
 ### Pre-Commit Validation
 
 #### 1. Code Formatting
-Command: `cargo fmt`
+Command: `cargo fmt --all --manifest-path=./src-tauri/Cargo.toml`
 Result: [✅ PASS / ❌ FAIL]
 [details if failed or if changes were made]
 
 #### 2. Clippy Linting
-Command: `cargo clippy -- -D warnings`
+Command: `cargo clippy --manifest-path=./src-tauri/Cargo.toml --workspace --all-targets -- -D warnings`
 Result: [✅ PASS / ❌ FAIL]
 [warnings if any]
 
 #### 3. Unit Tests
-Command: `cargo test --lib`
+Command: `cargo test --manifest-path=./src-tauri/Cargo.toml --lib`
 Result: [✅ PASS / ❌ FAIL]
 Tests: [XXX passed, YYY failed]
 [failures if any]

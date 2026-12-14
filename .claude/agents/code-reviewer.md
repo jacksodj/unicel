@@ -68,11 +68,11 @@ Provide summary:
 **ALWAYS run these before completing the review:**
 
 ```bash
-# Format code (REQUIRED - CI will fail if not done)
-cargo fmt
+# Format code in every crate (REQUIRED - CI will fail if not done)
+cargo fmt --all --manifest-path=./src-tauri/Cargo.toml
 
 # Verify all checks pass
-cargo clippy -- -D warnings && cargo test --lib && npm run build
+cargo clippy --manifest-path=./src-tauri/Cargo.toml --workspace --all-targets -- -D warnings && cargo test --manifest-path=./src-tauri/Cargo.toml --lib && npm run build
 ```
 
 **If any check fails:**
@@ -81,7 +81,7 @@ cargo clippy -- -D warnings && cargo test --lib && npm run build
 - DO NOT report completion until all checks pass
 
 **Common issues:**
-- Formatting: Run `cargo fmt` to auto-fix
+- Formatting: Run `cargo fmt --all` (in `src-tauri/`) to auto-fix
 - Clippy warnings: Address each warning or add `#[allow(...)]` with justification
 - Test failures: Debug and fix before proceeding
 - Build errors: Resolve compilation issues

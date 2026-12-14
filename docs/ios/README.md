@@ -8,12 +8,13 @@ The iOS viewer was written in October 2025 against the 0.5 command layer and
 merged into main at 0.6.0. The reports in this folder describe the work as it
 was then; where they disagree with the code, the code and this section win.
 
-- **Start-up.** The commands and app start-up live in
-  `src-tauri/src/app_builder.rs`; `main.rs` (desktop) and the mobile entry
-  point in `lib.rs` both call `app_builder::run`. Every desktop command is
-  available on iOS, plus `import_ios_pending_documents` and
-  `prepare_bug_report`.
-- **Files.** `src-tauri/src/ios_support.rs` copies a workbook opened from
+- **Start-up.** App start-up lives in `src-tauri/src/app_builder.rs` and
+  the commands in `src-tauri/src/commands.rs`; `main.rs` (desktop) and the
+  mobile entry point in `lib.rs` both call `app_builder::run`. Every desktop
+  command is available on iOS, plus `import_ios_pending_documents` and
+  `prepare_bug_report`. What iOS does differently is the `Platform`
+  implementation in `src-tauri/src/platform/ios.rs` (D58).
+- **Files.** `src-tauri/src/platform/ios.rs` copies a workbook opened from
   outside the app into `Documents/Unicel/Imports` (mirrored to iCloud Drive
   when available). Workbooks the app is asked to open (`RunEvent::Opened`)
   are staged the same way and sent to the frontend as the `ios-open-files`

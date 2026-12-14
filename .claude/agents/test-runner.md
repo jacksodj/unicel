@@ -58,8 +58,8 @@ Provide a comprehensive report:
 ## Project Context
 - **Location**: `/Users/dennisjackson/Code/unicel`
 - **Language**: Rust (backend), TypeScript (frontend)
-- **Test location**: `src-tauri/tests/`
-- **Source code**: `src-tauri/src/`
+- **Test location**: each crate's `tests/` (`crates/unicel-core/tests/`, `crates/unicel-app/tests/`, `crates/unicel-mcp/tests/`, `src-tauri/tests/`)
+- **Source code**: `crates/*/src/` (engine, application layer, MCP server) and `src-tauri/src/` (Tauri shell)
 
 ## Key Areas to Test
 - Unit conversions and dimensional analysis

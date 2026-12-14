@@ -102,7 +102,7 @@ fn the_ios_project_carries_the_version() {
 fn the_ios_examples_are_the_bundled_ones() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let ios = manifest_dir.join("gen/apple/assets/examples");
-    for (name, _) in unicel_lib::commands::example_workbooks() {
+    for (name, _) in unicel_app::example_workbooks() {
         let shipped = std::fs::read(manifest_dir.join("examples").join(&name)).unwrap();
         let copy = std::fs::read(ios.join(&name))
             .unwrap_or_else(|e| panic!("gen/apple/assets/examples/{name} is missing: {e}"));

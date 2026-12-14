@@ -1,0 +1,24 @@
+[package]
+name = "unicel-mcp"
+description = "Unicel's Model Context Protocol server: workbooks as tools for AI clients"
+workspace = "../../src-tauri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "unicel_mcp"
+
+[[bin]]
+name = "unicel-mcp-server"
+path = "src/main.rs"
+
+[dependencies]
+unicel-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

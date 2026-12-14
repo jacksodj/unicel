@@ -1,12 +1,12 @@
 # Formula functions
 
-Generated from the function registry by `cargo run --example function_catalog`. Do not edit by hand; a test fails when this file is out of date.
+Generated from the function registry by `cargo run -p unicel-core --example function_catalog`. Do not edit by hand; a test fails when this file is out of date.
 
 Unicel provides 159 functions. 150 of the 150 functions in the Excel baseline are implemented.
 
 ## Excel baseline
 
-The baseline is the set of Excel functions needed for everyday spreadsheet work (`core/formula/functions/baseline.rs`).
+The baseline is the set of Excel functions needed for everyday spreadsheet work (`crates/unicel-core/src/formula/functions/baseline.rs`).
 
 | Category | Implemented | Missing |
 | --- | --- | --- |

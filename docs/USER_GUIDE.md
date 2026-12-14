@@ -774,7 +774,7 @@ Shows detailed logs for:
 - **Documentation**: `docs/` directory
 - **Issues**: https://github.com/jacksodj/unicel/issues
 - **Examples**: `examples/` directory
-- **Tests**: `src-tauri/tests/` for usage examples
+- **Tests**: `crates/unicel-core/tests/` and `crates/unicel-app/tests/` for usage examples
 
 ---
 

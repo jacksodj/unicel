@@ -8,18 +8,10 @@ The MCP server implements the JSON-RPC 2.0 protocol over STDIO, making it compat
 
 ## Building
 
-The standalone binary is deliberately not declared in `src-tauri/Cargo.toml`, so Tauri does not bundle it with the app. `src-tauri/src/standalone/mcp-server.rs` is a thin wrapper: it sets up logging to stderr and calls `unicel_lib::mcp::run_stdio`; all the server logic is in the library (`src-tauri/src/mcp/`), where it is compiled and tested. (`tests/mcp_protocol.rs` also compiles the wrapper as a module, so it keeps building.) To build the binary, add this to `src-tauri/Cargo.toml` locally:
-
-```toml
-[[bin]]
-name = "unicel-mcp-server"
-path = "src/standalone/mcp-server.rs"
-```
-
-then:
+The server is its own crate, `crates/unicel-mcp`: the library (`unicel_mcp`) holds all the server logic, where it is compiled and tested, and the `unicel-mcp-server` binary (`crates/unicel-mcp/src/main.rs`) sets up logging to stderr and calls `unicel_mcp::run_stdio`. Tauri bundles only the shell's binaries, so the server is not part of the app bundle. Build it from `src-tauri/` (the Cargo workspace root):
 
 ```bash
-cargo build --bin unicel-mcp-server
+cargo build -p unicel-mcp --bin unicel-mcp-server
 ```
 
 The binary will be located at: `target/debug/unicel-mcp-server`
@@ -428,9 +420,10 @@ These tools from the [tool design](./MCP_TOOL_DESIGN.md) are not built and are n
 ### Running Tests
 
 ```bash
-cargo test --lib mcp
-cargo test --test mcp_integration   # tools
-cargo test --test mcp_protocol      # JSON-RPC over the server loop
+cargo test -p unicel-mcp                          # everything below
+cargo test -p unicel-mcp --lib                    # unit tests
+cargo test -p unicel-mcp --test mcp_integration   # tools
+cargo test -p unicel-mcp --test mcp_protocol      # JSON-RPC over the server loop
 ```
 
 ### Debugging
