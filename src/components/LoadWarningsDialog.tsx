@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import type { LoadWarning } from '../api/tauri';
-import { warningLocation } from '../lib/loadWarnings';
+import { LOAD_WARNINGS_TITLE, loadWarningsSummary, warningLocation } from '../lib/loadWarnings';
 
 interface LoadWarningsDialogProps {
   warnings: LoadWarning[];
@@ -40,11 +40,10 @@ export default function LoadWarningsDialog({ warnings, onClose }: LoadWarningsDi
       >
         <div className="px-6 py-4 border-b border-gray-200">
           <h2 id={titleId} className="text-lg font-semibold text-gray-900">
-            Some of this file could not be loaded
+            {LOAD_WARNINGS_TITLE}
           </h2>
           <p id={descriptionId} className="text-sm text-gray-600 mt-1">
-            {warnings.length === 1 ? 'One item was' : `${warnings.length} items were`} skipped or
-            changed while loading. Saving the workbook will keep these changes.
+            {loadWarningsSummary(warnings.length)} Saving the workbook will keep these changes.
           </p>
         </div>
         <ul className="flex-1 overflow-y-auto px-6 py-4 space-y-2">

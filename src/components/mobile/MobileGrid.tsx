@@ -20,7 +20,6 @@ import { useState, useEffect, useRef, type MouseEvent } from 'react';
 import { useGesture } from '@use-gesture/react';
 import type { Cell } from '../../types/workbook';
 import { colNumberToLetter } from '../../lib/address';
-import { haptics } from '../../utils/haptics';
 import {
   CELL_HEIGHT,
   CELL_WIDTH,
@@ -110,7 +109,6 @@ export function MobileGrid({
     const cell = address ? cells.get(address) : undefined;
     if (address && cell) {
       setCellDetailsPopover({ address, cell, position: { x: event.clientX, y: event.clientY } });
-      haptics.medium();
     }
   };
 

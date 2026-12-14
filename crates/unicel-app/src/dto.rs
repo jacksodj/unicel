@@ -78,8 +78,21 @@ pub struct HistoryState {
 /// The bug report e-mail (`prepare_bug_report`); see [`crate::bug_report`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BugReportPayload {
+    /// The address to send the report to (the shell's
+    /// `BUG_REPORT_ADDRESS`).
+    pub recipient: String,
     pub subject: String,
     pub body: String,
+}
+
+/// An Excel file written to the platform's export folder
+/// (`export_to_excel_folder`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExportedFile {
+    /// The full path of the file written.
+    pub path: String,
+    /// Its file name (`Budget.xlsx`), for telling the user where it is.
+    pub file_name: String,
 }
 
 // Map engine cells to the DTOs above

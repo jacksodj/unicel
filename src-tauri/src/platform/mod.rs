@@ -5,8 +5,8 @@
 //!
 //! | Module | Platforms | What it does |
 //! | --- | --- | --- |
-//! | `desktop.rs` | macOS, Windows, Linux | Nothing extra: paths are opened as given, examples come from the bundled resources, logs are not captured. |
-//! | `ios.rs` | iOS | Imports workbooks into the app's sandbox, seeds the examples into `Documents/Unicel`, opens files sent from other apps, keeps recent log lines for bug reports. |
+//! | `desktop.rs` | macOS, Windows, Linux | Nothing extra: paths are opened as given, examples come from the bundled resources, Excel exports go through a save dialog, logs are not captured. |
+//! | `ios.rs` | iOS | Imports workbooks into the app's sandbox, seeds the examples into `Documents/Unicel`, exports Excel files into `Documents/Unicel/Exports`, opens files sent from other apps, keeps recent log lines for bug reports. |
 //!
 //! `ios.rs`'s file handling is plain Rust over explicit directories and is
 //! compiled and tested on every platform; only its [`Platform`]
@@ -49,6 +49,12 @@ pub(crate) trait Platform {
     /// The platform's name in bug reports.
     const NAME: &'static str;
 
+    /// What the frontend is told it runs on, before its first script runs
+    /// (`window.__UNICEL_PLATFORM__`, see `app_builder::platform_script`):
+    /// `"ios"`, `"android"` or `"desktop"`. The frontend shows the mobile
+    /// viewer for `"ios"` and the desktop UI for `"desktop"`.
+    const WEBVIEW_PLATFORM: &'static str;
+
     /// How many recent log lines a bug report carries. Zero means logs are
     /// not captured at all (`app_builder::init_logging` installs the
     /// capture layer only when this is above zero).
@@ -68,6 +74,11 @@ pub(crate) trait Platform {
     /// Import the workbooks other apps have shared with this one and
     /// return their paths (`import_ios_pending_documents`).
     fn import_pending_documents() -> Result<Vec<String>, CommandError>;
+
+    /// The folder `export_to_excel_folder` writes Excel files into, or
+    /// `None` where the user picks a file in a save dialog instead
+    /// (installed as [`unicel_app::AppState`]'s export folder).
+    fn export_folder() -> Result<Option<PathBuf>, CommandError>;
 
     /// This platform's own copy of an example workbook, if it keeps one;
     /// `None` falls back to the bundled resource

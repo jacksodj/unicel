@@ -1,19 +1,15 @@
 import { useState } from 'react';
 import Spreadsheet from './components/Spreadsheet';
 import { MobileApp } from './components/mobile/MobileApp';
-import { detectAppleDevice } from './hooks/useMobile';
+import { currentDevice } from './hooks/useMobile';
 
-/** Whether this is an iPhone or iPad (the device does not change while the app runs). */
-function isAppleMobile(): boolean {
-  const { isPhone, isTabletDevice } = detectAppleDevice(
-    navigator.userAgent,
-    navigator.maxTouchPoints ?? 0
-  );
-  return isPhone || isTabletDevice;
+/** Whether to show the mobile viewer: on a phone or tablet (see `useMobile`). */
+function isMobileDevice(): boolean {
+  return currentDevice() !== 'desktop';
 }
 
 function App() {
-  const [mobile] = useState(isAppleMobile);
+  const [mobile] = useState(isMobileDevice);
 
   // Route to the mobile viewer on iPhone and iPad
   if (mobile) {
