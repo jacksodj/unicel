@@ -112,3 +112,77 @@ fn the_ios_examples_are_the_bundled_ones() {
         );
     }
 }
+
+/// The version of each package named `name` in `Cargo.lock` (a lockfile
+/// can hold more than one version of a crate).
+fn cargo_lock_versions(lock: &str, name: &str) -> Vec<String> {
+    lock.split("[[package]]")
+        .filter(|entry| {
+            entry
+                .lines()
+                .any(|line| line.trim() == format!("name = \"{name}\""))
+        })
+        .filter_map(|entry| {
+            entry
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("version = \""))
+                .map(|rest| rest.trim_end_matches('"').to_string())
+        })
+        .collect()
+}
+
+/// `major.minor` of a version string.
+fn minor_of(version: &str) -> String {
+    version.split('.').take(2).collect::<Vec<_>>().join(".")
+}
+
+/// The Tauri CLI refuses to build when a Tauri crate and its npm package
+/// differ in minor version ("Found version mismatched Tauri packages"); the
+/// first v0.6.0 release run failed on exactly that (tauri 2.8 against
+/// @tauri-apps/api 2.13). This checks the two lockfiles, so the mismatch
+/// fails `cargo test` in CI before a release build is started.
+#[test]
+fn tauri_crates_and_npm_packages_share_their_minor_versions() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cargo_lock = std::fs::read_to_string(manifest_dir.join("Cargo.lock")).unwrap();
+    let npm_lock_path = manifest_dir.join("../package-lock.json");
+    let npm_lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&npm_lock_path).unwrap()).unwrap();
+
+    // (crate, npm package). The CLI is paired with the tauri crate too:
+    // they are released together, one minor version at a time.
+    let pairs = [
+        ("tauri", "@tauri-apps/api"),
+        ("tauri", "@tauri-apps/cli"),
+        ("tauri-plugin-dialog", "@tauri-apps/plugin-dialog"),
+        ("tauri-plugin-opener", "@tauri-apps/plugin-opener"),
+    ];
+    for (crate_name, npm_name) in pairs {
+        let npm_version = npm_lock["packages"][format!("node_modules/{npm_name}")]["version"]
+            .as_str()
+            .unwrap_or_else(|| panic!("package-lock.json has no {npm_name}"))
+            .to_string();
+        let crate_versions = cargo_lock_versions(&cargo_lock, crate_name);
+        assert!(!crate_versions.is_empty(), "Cargo.lock has no {crate_name}");
+        for crate_version in crate_versions {
+            assert_eq!(
+                minor_of(&crate_version),
+                minor_of(&npm_version),
+                "{crate_name} {crate_version} (Cargo.lock) and {npm_name} {npm_version} \
+                 (package-lock.json) differ in minor version; the Tauri CLI refuses to build. \
+                 Move both to the same minor (src-tauri/Cargo.toml [workspace.dependencies] \
+                 and package.json)."
+            );
+        }
+    }
+}
+
+#[test]
+fn cargo_lock_versions_reads_every_entry_of_a_crate() {
+    let lock = "[[package]]\nname = \"tauri\"\nversion = \"2.8.5\"\n\n\
+                [[package]]\nname = \"tauri-build\"\nversion = \"2.4.1\"\n\n\
+                [[package]]\nname = \"tauri\"\nversion = \"1.6.0\"\n";
+    assert_eq!(cargo_lock_versions(lock, "tauri"), ["2.8.5", "1.6.0"]);
+    assert_eq!(cargo_lock_versions(lock, "tauri-build"), ["2.4.1"]);
+    assert_eq!(minor_of("2.13.0"), "2.13");
+}
