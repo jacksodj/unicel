@@ -1,7 +1,7 @@
-use unicel_lib::commands::workbook::{set_cell_impl, AppState, CellValueData};
-use unicel_lib::core::cell_input::parse_cell_entry;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::UnitLibrary;
+use unicel_app::{AppState, CellValueData};
+use unicel_core::cell_input::parse_cell_entry;
+use unicel_core::table::CellAddr;
+use unicel_core::units::UnitLibrary;
 
 #[test]
 fn test_percentage_multiplication_bug() {
@@ -15,7 +15,7 @@ fn test_percentage_multiplication_bug() {
     let state = AppState::default();
 
     // Create a workbook
-    unicel_lib::commands::workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     // Set B2 = 250000 $/yr
     let b2_cell = parse_cell_entry("250000 $/yr", &UnitLibrary::new()).into_cell();
@@ -43,7 +43,7 @@ fn test_percentage_multiplication_bug() {
     );
 
     // Test is_percentage_unit manually
-    fn is_percentage_unit(unit: &unicel_lib::core::units::Unit) -> bool {
+    fn is_percentage_unit(unit: &unicel_core::units::Unit) -> bool {
         unit.canonical() == "%"
     }
     println!(
@@ -61,7 +61,9 @@ fn test_percentage_multiplication_bug() {
 
     // Set B8 = =B2*C7
     println!("\nSetting B8 formula =B2*C7...");
-    let b8_result = set_cell_impl(&state, None, "B8".to_string(), "=B2*C7".to_string()).unwrap();
+    let b8_result = state
+        .set_cell(None, "B8".to_string(), "=B2*C7".to_string(), None)
+        .unwrap();
 
     // Check the result
     println!(

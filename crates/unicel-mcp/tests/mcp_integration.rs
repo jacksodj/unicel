@@ -3,13 +3,13 @@
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use unicel_lib::core::{
+use unicel_core::{
     cell::Cell,
     table::CellAddr,
     units::{BaseDimension, Unit, UnitLibrary},
     workbook::Workbook,
 };
-use unicel_lib::mcp::{get_tool_definitions, McpServer, ToolHandler};
+use unicel_mcp::{get_tool_definitions, McpServer, ToolHandler};
 
 #[test]
 fn test_tool_definitions() {
@@ -75,7 +75,7 @@ fn test_read_cell_tool() {
     assert_eq!(result.content.len(), 1, "Should have one content item");
 
     // Parse the JSON response
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert_eq!(response["cell_ref"], "A1");
@@ -183,7 +183,7 @@ fn test_convert_value_tool() {
 
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert_eq!(response["original"]["value"], 10.0);
@@ -215,7 +215,7 @@ fn test_get_conversion_rate() {
 
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert_eq!(response["from_unit"], "USD");
@@ -240,7 +240,7 @@ fn test_list_compatible_units() {
 
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert_eq!(response["unit"], "m");
@@ -281,7 +281,7 @@ fn test_validate_unit() {
 
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert_eq!(response["valid"], true);
@@ -297,7 +297,7 @@ fn test_validate_unit() {
 
     assert_eq!(result.is_error, Some(false)); // Tool succeeds but unit is invalid
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert_eq!(response["valid"], false);
@@ -320,7 +320,7 @@ fn test_list_tables() {
 
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert!(response["tables"].is_array());
@@ -369,7 +369,7 @@ fn test_get_workbook_metadata() {
 
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert_eq!(response["name"], "My Test Workbook");
@@ -409,7 +409,7 @@ fn test_get_sheet_structure() {
 
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
 
         assert!(response["sheet_name"].is_string());
@@ -436,7 +436,7 @@ fn test_unknown_tool() {
         "Should be an error for unknown tool"
     );
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         assert!(text.contains("Unknown tool"));
     }
 }
@@ -525,7 +525,7 @@ fn test_multi_sheet_operations() {
     let result = handler.handle_tool_call("list_tables", None);
     assert_eq!(result.is_error, Some(false));
 
-    if let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] {
+    if let unicel_mcp::ToolContent::Text { text } = &result.content[0] {
         let response: serde_json::Value = serde_json::from_str(text).unwrap();
         let tables = response["tables"].as_array().unwrap();
         assert_eq!(tables.len(), 3);
@@ -550,7 +550,7 @@ fn call(
 ) -> Result<serde_json::Value, String> {
     let map: HashMap<String, serde_json::Value> = serde_json::from_value(args).unwrap();
     let result = handler.handle_tool_call(name, Some(map));
-    let unicel_lib::mcp::ToolContent::Text { text } = &result.content[0] else {
+    let unicel_mcp::ToolContent::Text { text } = &result.content[0] else {
         panic!("Expected text content");
     };
     if result.is_error == Some(true) {
@@ -661,7 +661,7 @@ fn rejected_formula_leaves_the_sheet_unchanged() {
 
 #[test]
 fn server_recalculates_every_sheet_when_it_opens_a_file() {
-    use unicel_lib::formats::json::WorkbookFile;
+    use unicel_core::formats::json::WorkbookFile;
 
     let dir = std::env::temp_dir().join(format!("unicel-mcp-open-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -794,7 +794,7 @@ fn text_values_are_parsed_like_typed_input() {
 
 #[test]
 fn save_workbook_writes_the_changes_to_the_file() {
-    use unicel_lib::formats::json::WorkbookFile;
+    use unicel_core::formats::json::WorkbookFile;
 
     let dir = std::env::temp_dir().join(format!("unicel-mcp-save-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

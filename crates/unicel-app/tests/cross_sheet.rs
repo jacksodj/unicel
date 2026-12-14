@@ -3,17 +3,14 @@
 //! range function, recalculation across sheets, cycles, row and column
 //! edits, renaming and deleting sheets, undo and redo, and save and load.
 
-use unicel_lib::commands::workbook::{
-    create_workbook_impl, delete_row_impl, delete_sheet_impl, redo_impl, rename_sheet_impl,
-    set_cell_impl, undo_impl, AppState,
-};
-use unicel_lib::core::cell::{Cell, CellValue};
-use unicel_lib::core::cell_input::parse_cell_entry;
-use unicel_lib::core::formula::{parse_formula, Expr};
-use unicel_lib::core::table::{CellAddr, SheetError};
-use unicel_lib::core::units::UnitLibrary;
-use unicel_lib::core::workbook::{Workbook, WorkbookError};
-use unicel_lib::formats::json::WorkbookFile;
+use unicel_app::AppState;
+use unicel_core::cell::{Cell, CellValue};
+use unicel_core::cell_input::parse_cell_entry;
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::formula::{parse_formula, Expr};
+use unicel_core::table::{CellAddr, SheetError};
+use unicel_core::units::UnitLibrary;
+use unicel_core::workbook::{Workbook, WorkbookError};
 
 fn addr(a1: &str) -> CellAddr {
     CellAddr::parse(a1).unwrap()
@@ -587,11 +584,13 @@ fn deleting_a_sheet_turns_references_to_it_into_reference_errors() {
 #[test]
 fn undo_and_redo_restore_cross_sheet_edits_exactly() {
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     let set = |sheet: usize, a1: &str, text: &str| {
-        set_cell_impl(&state, Some(sheet), a1.into(), text.into()).unwrap();
+        state
+            .set_cell(Some(sheet), a1.into(), text.into(), None)
+            .unwrap();
     };
-    unicel_lib::commands::workbook::add_sheet_impl(&state).unwrap();
+    state.add_sheet().unwrap();
     for row in 1..=4 {
         set(1, &format!("A{row}"), &format!("{row} m"));
     }
@@ -622,21 +621,22 @@ fn undo_and_redo_restore_cross_sheet_edits_exactly() {
     };
     type Step = Box<dyn Fn(&AppState)>;
     let steps: Vec<Step> = vec![
-        Box::new(|s| delete_row_impl(s, Some(1), 3).unwrap()),
-        Box::new(|s| rename_sheet_impl(s, 1, "Two Words".into()).unwrap()),
+        Box::new(|s| s.delete_row(Some(1), 3).unwrap()),
+        Box::new(|s| s.rename_sheet(1, "Two Words".into()).unwrap()),
         Box::new(|s| {
-            set_cell_impl(s, Some(1), "A1".into(), "10 m".into()).unwrap();
+            s.set_cell(Some(1), "A1".into(), "10 m".into(), None)
+                .unwrap();
         }),
-        Box::new(|s| delete_sheet_impl(s, 1).unwrap()),
+        Box::new(|s| s.delete_sheet(1).unwrap()),
     ];
     for step in &steps {
         let before = picture(&state);
         step(&state);
         let after = picture(&state);
         assert_ne!(before, after);
-        undo_impl(&state).unwrap();
+        state.undo().unwrap();
         assert_eq!(picture(&state), before);
-        redo_impl(&state).unwrap();
+        state.redo().unwrap();
         assert_eq!(picture(&state), after);
     }
     let last = picture(&state);
@@ -692,7 +692,7 @@ fn mcp_writes_recalculate_other_sheets_and_refuse_cycles_through_them() {
     use serde_json::json;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
-    use unicel_lib::mcp::ToolHandler;
+    use unicel_mcp::ToolHandler;
 
     let workbook = Arc::new(Mutex::new(three_sheets()));
     let handler = ToolHandler::new(workbook.clone(), Arc::new(UnitLibrary::new()));

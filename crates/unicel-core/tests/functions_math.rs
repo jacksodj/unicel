@@ -8,11 +8,11 @@
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
-use unicel_lib::core::formula::{
+use unicel_core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{BaseDimension, Unit, UnitLibrary};
+use unicel_core::table::CellAddr;
+use unicel_core::units::{BaseDimension, Unit, UnitLibrary};
 
 const TOLERANCE: f64 = 1e-9;
 
@@ -902,8 +902,8 @@ fn randbetween_keeps_the_unit_of_its_bounds() {
 
 #[test]
 fn math_functions_work_on_sheet_cells() {
-    use unicel_lib::core::cell::Cell;
-    use unicel_lib::core::table::Sheet;
+    use unicel_core::cell::Cell;
+    use unicel_core::table::Sheet;
 
     let mut sheet = Sheet::new();
     let metre = Unit::simple("m", BaseDimension::Length);

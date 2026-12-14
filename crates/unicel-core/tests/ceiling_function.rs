@@ -1,7 +1,7 @@
 // Tests for CEILING formula function
 
-use unicel_lib::core::formula::{parse_formula, Evaluator};
-use unicel_lib::core::units::UnitLibrary;
+use unicel_core::formula::{parse_formula, Evaluator};
+use unicel_core::units::UnitLibrary;
 
 #[test]
 fn test_ceiling_basic_positive() {

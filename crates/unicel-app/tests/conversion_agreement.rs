@@ -12,15 +12,12 @@
 //! as display does, so the same agreement holds under rates a user set,
 //! including after a rate changes.
 
-use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_sheet_cells_impl, set_cell_impl, set_currency_rate_impl,
-    set_display_mode_impl, update_unit_preferences_impl, AppState, CellValueData,
-};
-use unicel_lib::core::conversion::{convert_value, convert_value_for_display, display_value};
-use unicel_lib::core::formula::{parse_formula, Arithmetic, EvalResult, Evaluator};
-use unicel_lib::core::settings::UnitPreferences;
-use unicel_lib::core::units::{parse_unit, UnitLibrary};
-use unicel_lib::core::workbook::DisplayPreference;
+use unicel_app::{AppState, CellValueData};
+use unicel_core::conversion::{convert_value, convert_value_for_display, display_value};
+use unicel_core::formula::{parse_formula, Arithmetic, EvalResult, Evaluator};
+use unicel_core::settings::UnitPreferences;
+use unicel_core::units::{parse_unit, UnitLibrary};
+use unicel_core::workbook::DisplayPreference;
 
 /// Pairs of units of one dimension, simple and compound, including the
 /// rate periods (`/month`, `/quarter`, `/year`) both paths treat specially.
@@ -278,33 +275,37 @@ fn display_and_formulas_agree_under_user_rates() {
 #[test]
 fn a_cells_displayed_currency_is_the_formulas_value_after_rate_changes() {
     let state = AppState::default();
-    create_workbook_impl(&state, "agreement".into()).unwrap();
+    state.create_workbook("agreement".into()).unwrap();
     let inputs = [
         ("A1", "B1", "100 EUR"),
         ("A2", "B2", "40 GBP"),
         ("A3", "B3", "12 EUR/hr"),
     ];
     for (input, formula, text) in inputs {
-        set_cell_impl(&state, None, input.into(), text.into()).unwrap();
+        state
+            .set_cell(None, input.into(), text.into(), None)
+            .unwrap();
         // A USD cell plus the input: the input converted to the cell's unit.
         let target = if text.ends_with("/hr") {
             "0USD/hr"
         } else {
             "0USD"
         };
-        set_cell_impl(&state, None, formula.into(), format!("={target} + {input}")).unwrap();
+        state
+            .set_cell(None, formula.into(), format!("={target} + {input}"), None)
+            .unwrap();
     }
 
-    let number = |data: &unicel_lib::commands::workbook::CellData| match data.value {
+    let number = |data: &unicel_app::CellData| match data.value {
         CellValueData::Number { value } => value,
         ref other => panic!("not a number: {other:?}"),
     };
     let check = |label: &str| {
-        set_display_mode_impl(&state, "Metric".into()).unwrap();
-        let shown = get_sheet_cells_impl(&state, None).unwrap();
-        set_display_mode_impl(&state, "AsEntered".into()).unwrap();
-        let stored = get_sheet_cells_impl(&state, None).unwrap();
-        let find = |cells: &[(String, unicel_lib::commands::workbook::CellData)], a: &str| {
+        state.set_display_mode("Metric".into()).unwrap();
+        let shown = state.get_sheet_cells(None).unwrap();
+        state.set_display_mode("AsEntered".into()).unwrap();
+        let stored = state.get_sheet_cells(None).unwrap();
+        let find = |cells: &[(String, unicel_app::CellData)], a: &str| {
             cells.iter().find(|(x, _)| x == a).unwrap().1.clone()
         };
         for (input, formula, _) in inputs {
@@ -329,13 +330,13 @@ fn a_cells_displayed_currency_is_the_formulas_value_after_rate_changes() {
     };
 
     check("default rates");
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
     check("EUR at 0.5");
-    set_currency_rate_impl(&state, "GBP".into(), 0.25).unwrap();
+    state.set_currency_rate("GBP".into(), 0.25).unwrap();
     check("GBP at 0.25");
     let mut preferences = UnitPreferences::default();
     preferences.currency_rates.remove("GBP");
     preferences.currency_rates.insert("EUR".into(), 2.0);
-    update_unit_preferences_impl(&state, preferences).unwrap();
+    state.update_unit_preferences(preferences).unwrap();
     check("GBP at the library's rate, EUR at 2");
 }

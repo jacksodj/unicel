@@ -1,7 +1,7 @@
 //! Values produced by formula evaluation, and the errors it can raise.
 
-use crate::core::units::Unit;
-pub use crate::core::value_format::NumberFormat;
+use crate::units::Unit;
+pub use crate::value_format::NumberFormat;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -255,7 +255,7 @@ impl EvalResult {
     }
 }
 
-pub use crate::core::value_format::boolean_text;
+pub use crate::value_format::boolean_text;
 
 /// A number as text, to 15 significant digits (binary noise such as
 /// `0.30000000000000004` is not shown).

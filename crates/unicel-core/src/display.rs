@@ -32,12 +32,12 @@
 //! or `FALSE` (which reads back as the same boolean), and nothing for an
 //! empty cell or an error.
 
-use crate::core::cell::{boolean_text, Cell, CellValue, NumberFormat};
-use crate::core::conversion::format_unit;
-use crate::core::formula::value::display_number;
-use crate::core::settings::UnitPreferences;
-use crate::core::units::{symbol_dimension, BaseDimension, Converter, UnitLibrary};
-use crate::core::value_format::{format_serial, serial_in_days};
+use crate::cell::{boolean_text, Cell, CellValue, NumberFormat};
+use crate::conversion::format_unit;
+use crate::formula::value::display_number;
+use crate::settings::UnitPreferences;
+use crate::units::{symbol_dimension, BaseDimension, Converter, UnitLibrary};
+use crate::value_format::{format_serial, serial_in_days};
 use serde::Serialize;
 
 /// Currency signs that display conversion reads as currencies
@@ -72,9 +72,9 @@ pub fn date_text(
         return None;
     }
     let unit = if unit.is_empty() || unit == "1" {
-        crate::core::units::Unit::dimensionless()
+        crate::units::Unit::dimensionless()
     } else {
-        crate::core::units::parse_unit(unit, library).ok()?
+        crate::units::parse_unit(unit, library).ok()?
     };
     format_serial(serial_in_days(value, &unit, library)?, format)
 }
@@ -482,7 +482,7 @@ pub fn unit_groups(library: &UnitLibrary) -> Vec<UnitGroup> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::units::Unit;
+    use crate::units::Unit;
 
     fn library() -> UnitLibrary {
         UnitLibrary::new()
@@ -505,7 +505,7 @@ mod tests {
         } else if unit == "%" {
             Unit::simple("%", BaseDimension::Custom("%".to_string()))
         } else {
-            crate::core::units::parse_unit_lenient(unit, &library())
+            crate::units::parse_unit_lenient(unit, &library())
         };
         Cell::new(value, unit)
     }
@@ -646,12 +646,12 @@ mod tests {
     fn edit_text_round_trips_units_with_exponents() {
         // The editor shows the unit as stored, so committing the text
         // unchanged gives back the same cell: `ft²` would not parse as ft^2.
-        let library = crate::core::units::UnitLibrary::new();
+        let library = crate::units::UnitLibrary::new();
         for unit in ["ft^2", "kg*m/s^2", "USD/GB/month", "1/ft^2", "mi/hr"] {
             let cell = number_cell(3.0, unit);
             let text = edit_text(&cell);
             assert_eq!(text, format!("3 {unit}"));
-            let reparsed = crate::core::cell_input::parse_cell_entry(&text, &library).into_cell();
+            let reparsed = crate::cell_input::parse_cell_entry(&text, &library).into_cell();
             assert_eq!(reparsed.as_number(), Some(3.0), "{unit}");
             assert_eq!(
                 reparsed.storage_unit().dimension().exponents(),

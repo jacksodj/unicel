@@ -4,7 +4,11 @@ use super::args::*;
 use super::document;
 use super::serialize;
 use super::types::*;
-use crate::core::{
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use unicel_core::{
     address::{number_to_column, CellRange},
     cell::Cell,
     cell_input::parse_cell_entry,
@@ -13,10 +17,6 @@ use crate::core::{
     units::{parse_unit, RateSource, Unit, UnitLibrary},
     workbook::Workbook,
 };
-use serde_json::{json, Map, Value};
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Said by every tool that changes the workbook.
 const UNSAVED_NOTE: &str =
@@ -945,7 +945,7 @@ mod tests {
         );
     }
 
-    use crate::core::units::LibraryRates;
+    use unicel_core::units::LibraryRates;
 
     #[test]
     fn offset_rule_is_described_as_a_formula() {

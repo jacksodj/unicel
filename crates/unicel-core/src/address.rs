@@ -220,7 +220,7 @@ impl CellRange {
     ///
     /// This visits the whole rectangle, so its cost is the rectangle's area.
     /// To read the cells a sheet actually holds, use
-    /// [`EvalContext::range`](crate::core::formula::EvalContext::range) or
+    /// [`EvalContext::range`](crate::formula::EvalContext::range) or
     /// `Sheet::get_range`, which cost what the rectangle contains.
     pub fn addresses(&self) -> impl Iterator<Item = CellAddr> + '_ {
         (self.first_row..=self.last_row).flat_map(move |row| {

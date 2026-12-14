@@ -16,18 +16,18 @@
 //! one sheet gets. Each sheet also keeps its own graph of the references
 //! that stay on it, so a [`Sheet`] used on its own behaves as before.
 
-use crate::core::address::{column_to_number, number_to_column, CellRange};
-use crate::core::cell::Cell;
-use crate::core::formula::ast::sheet_names_match;
-use crate::core::formula::rewrite::{
+use crate::address::{column_to_number, number_to_column, CellRange};
+use crate::cell::Cell;
+use crate::formula::ast::sheet_names_match;
+use crate::formula::rewrite::{
     delete_column_on, delete_row_on, remove_sheet_in_expr, rename_sheet_in_expr, shift_columns_on,
     shift_rows_on, EditedSheet,
 };
-use crate::core::formula::{
+use crate::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator, Expr, NumberFormat,
 };
-use crate::core::settings::{MetricSystem, SettingsError, UnitPreferences};
-use crate::core::table::{
+use crate::settings::{MetricSystem, SettingsError, UnitPreferences};
+use crate::table::{
     references, CellAddr, DependencyGraph, Reference, Sheet, SheetCell, SheetError,
 };
 use serde::{Deserialize, Serialize};
@@ -1262,7 +1262,7 @@ impl Workbook {
 
     /// Resolve all named ranges to their current values
     /// Returns a HashMap mapping name to (value, unit)
-    pub fn resolve_named_ranges(&self) -> HashMap<String, (f64, crate::core::units::Unit)> {
+    pub fn resolve_named_ranges(&self) -> HashMap<String, (f64, crate::units::Unit)> {
         let mut resolved = HashMap::new();
 
         for (name, (sheet_idx, addr)) in &self.named_ranges {
@@ -1393,9 +1393,9 @@ impl Default for Workbook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::cell::Cell;
-    use crate::core::table::CellAddr;
-    use crate::core::units::{BaseDimension, Unit};
+    use crate::cell::Cell;
+    use crate::table::CellAddr;
+    use crate::units::{BaseDimension, Unit};
 
     #[test]
     fn test_workbook_creation() {

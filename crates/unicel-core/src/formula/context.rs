@@ -7,8 +7,8 @@
 //! that contain literals only.
 
 use super::value::{EvalError, EvalResult, EvalValue, NumberFormat};
-use crate::core::address::{CellAddr, CellRange};
-use crate::core::units::Unit;
+use crate::address::{CellAddr, CellRange};
+use crate::units::Unit;
 
 /// What a cell holds, as far as formula evaluation is concerned.
 #[derive(Debug, Clone, PartialEq)]

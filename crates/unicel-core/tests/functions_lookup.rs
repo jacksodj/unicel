@@ -2,11 +2,11 @@
 //! COLUMNS, ROW and COLUMN.
 
 use std::collections::HashMap;
-use unicel_lib::core::formula::{
+use unicel_core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::UnitLibrary;
+use unicel_core::table::CellAddr;
+use unicel_core::units::UnitLibrary;
 
 /// Cells held in a plain map.
 struct Cells(HashMap<CellAddr, CellContent>);

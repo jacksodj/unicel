@@ -3,8 +3,8 @@
 //! the rectangle.
 
 use super::positions::PositionIndex;
-use crate::core::address::{CellAddr, CellRange};
-use crate::core::cell::Cell;
+use crate::address::{CellAddr, CellRange};
+use crate::cell::Cell;
 use std::collections::hash_map;
 use std::collections::HashMap;
 

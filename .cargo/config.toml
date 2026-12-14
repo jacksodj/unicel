@@ -1,0 +1,7 @@
+# The Cargo workspace root is src-tauri/Cargo.toml (see the note there and
+# decision D58). Build output stays in the repository's top-level target/,
+# where it has always been: Xcode Cloud's scripts and the CI caches look
+# for it there. Cargo finds this file from the repository root and from
+# every directory below it.
+[build]
+target-dir = "target"

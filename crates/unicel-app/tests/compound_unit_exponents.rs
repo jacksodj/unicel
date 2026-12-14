@@ -1,10 +1,10 @@
 // Test compound unit conversions with exponents
 // This tests the fix for the bug where exponents in denominators weren't properly handled
 
-use unicel_lib::commands::workbook::{self, AppState, CellValueData};
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{BaseDimension, Unit};
+use unicel_app::{AppState, CellValueData};
+use unicel_core::cell::Cell;
+use unicel_core::table::CellAddr;
+use unicel_core::units::{BaseDimension, Unit};
 
 /// Helper function to parse a unit string into a Unit struct
 fn parse_unit(unit_str: &str) -> Unit {
@@ -67,7 +67,7 @@ fn test_area_conversion_ft2_to_m2() {
     let state = AppState::default();
 
     // Create workbook
-    workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     // Set a cell with area value
     let cell = Cell::new(100.0, parse_unit("ft^2"));
@@ -81,10 +81,10 @@ fn test_area_conversion_ft2_to_m2() {
         .unwrap();
 
     // Switch to metric mode
-    workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
     // Get the cell data
-    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     // Extract the value
@@ -113,7 +113,7 @@ fn test_reciprocal_area_conversion_1_per_ft2() {
     let state = AppState::default();
 
     // Create workbook
-    workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     // Set a cell with reciprocal area value (1 per square foot)
     let cell = Cell::new(
@@ -134,10 +134,10 @@ fn test_reciprocal_area_conversion_1_per_ft2() {
         .unwrap();
 
     // Switch to metric mode
-    workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
     // Get the cell data
-    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     // Extract the value
@@ -164,7 +164,7 @@ fn test_volume_conversion_ft3_to_m3() {
     // Expected: 10 * (0.3048)^3 = 10 * 0.028316846592 = 0.28316846592 m^3
     let state = AppState::default();
 
-    workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     let cell = Cell::new(10.0, parse_unit("ft^3"));
 
@@ -176,9 +176,9 @@ fn test_volume_conversion_ft3_to_m3() {
         })
         .unwrap();
 
-    workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {
@@ -202,7 +202,7 @@ fn test_price_per_area_conversion() {
     // Expected: 15 / (0.3048)^2 = 15 / 0.09290304 = 161.45865625 USD/m^2
     let state = AppState::default();
 
-    workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     let cell = Cell::new(
         15.0,
@@ -221,9 +221,9 @@ fn test_price_per_area_conversion() {
         })
         .unwrap();
 
-    workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {
@@ -251,7 +251,7 @@ fn test_mixed_compound_unit_mi_per_hr2() {
     // Result: 1 mi/hr^2 = 1.60934 / 12960000 km/s^2 = 0.0000001241898... km/s^2
     let state = AppState::default();
 
-    workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     let cell = Cell::new(
         1.0,
@@ -272,15 +272,15 @@ fn test_mixed_compound_unit_mi_per_hr2() {
 
     // Set preferences to use km and s
     {
-        let mut prefs = workbook::get_unit_preferences_impl(&state).unwrap();
+        let mut prefs = state.get_unit_preferences().unwrap();
         prefs.metric_length = "km".to_string();
         prefs.metric_time = "s".to_string();
-        workbook::update_unit_preferences_impl(&state, prefs).unwrap();
+        state.update_unit_preferences(prefs).unwrap();
     }
 
-    workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {
@@ -308,7 +308,7 @@ fn test_area_with_numerator_exponent_ft2_per_s() {
     // Expected: (0.3048)^2 / 1 = 0.09290304
     let state = AppState::default();
 
-    workbook::create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     let cell = Cell::new(
         50.0,
@@ -327,9 +327,9 @@ fn test_area_with_numerator_exponent_ft2_per_s() {
         })
         .unwrap();
 
-    workbook::set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
-    let cells = workbook::get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let cell_data = cells.iter().find(|(addr, _)| addr == "A1").unwrap();
 
     if let CellValueData::Number { value } = cell_data.1.value {

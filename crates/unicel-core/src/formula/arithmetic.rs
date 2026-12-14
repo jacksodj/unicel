@@ -61,12 +61,12 @@
 //! computed from the dimensionless value afterwards.
 
 use super::value::{EvalError, EvalResult, EvalValue, NumberFormat};
-use crate::core::units::algebra::transform_unit_exponents_in;
-use crate::core::units::algebra::{
+use crate::units::algebra::transform_unit_exponents_in;
+use crate::units::algebra::{
     build_unit_from_symbols, cancel_and_convert_units, extract_unit_symbols, is_percentage_unit,
 };
-use crate::core::units::{Converter, LibraryRates, RateSource, Unit, UnitLibrary};
-use crate::core::value_format::serial_in_days;
+use crate::units::{Converter, LibraryRates, RateSource, Unit, UnitLibrary};
+use crate::value_format::serial_in_days;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 

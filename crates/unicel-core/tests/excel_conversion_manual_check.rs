@@ -7,11 +7,11 @@
 /// The cells are formulas (blue italic) that multiply by a named scale factor
 /// from the Conversions sheet, so Excel recalculates them to these values.
 /// The automated equivalent is `tests/excel_conversion_arithmetic.rs`.
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{BaseDimension, Unit};
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::{export_to_excel, plan_export};
+use unicel_core::cell::Cell;
+use unicel_core::formats::excel::{export_to_excel, plan_export};
+use unicel_core::table::CellAddr;
+use unicel_core::units::{BaseDimension, Unit};
+use unicel_core::workbook::Workbook;
 
 #[test]
 #[ignore] // Run manually with: cargo test --test excel_conversion_manual_check -- --ignored --nocapture

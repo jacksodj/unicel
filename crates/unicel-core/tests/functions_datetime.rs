@@ -2,11 +2,11 @@
 //! years, unit-carrying durations and a pinned clock.
 
 use chrono::{NaiveDate, NaiveDateTime};
-use unicel_lib::core::formula::{
+use unicel_core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::UnitLibrary;
+use unicel_core::table::CellAddr;
+use unicel_core::units::UnitLibrary;
 
 /// A context with no cells and a fixed clock.
 struct PinnedClock(NaiveDateTime);

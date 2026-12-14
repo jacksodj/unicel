@@ -1,4 +1,4 @@
-//! The error every Tauri command returns.
+//! The error every operation returns, and every Tauri command with it.
 //!
 //! # Wire format
 //!
@@ -28,15 +28,15 @@
 //! | `export` | the Excel export failed for a reason other than I/O |
 //! | `internal` | a bug: the application state is unusable (a lock was poisoned by an earlier panic) or an invariant broke |
 
-use crate::core::address::AddressError;
-use crate::core::cell_input::CellInputError;
-use crate::core::settings::SettingsError;
-use crate::core::table::SheetError;
-use crate::core::workbook::WorkbookError;
-use crate::formats::excel::ExcelError;
-use crate::formats::json::SerializationError;
 use serde::Serialize;
 use thiserror::Error;
+use unicel_core::address::AddressError;
+use unicel_core::cell_input::CellInputError;
+use unicel_core::formats::excel::ExcelError;
+use unicel_core::formats::json::SerializationError;
+use unicel_core::settings::SettingsError;
+use unicel_core::table::SheetError;
+use unicel_core::workbook::WorkbookError;
 
 /// The kind of a [`CommandError`]. Serialised as its snake_case name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -174,10 +174,10 @@ impl From<SerializationError> for CommandError {
 /// export command has always reported them.
 impl From<ExcelError> for CommandError {
     fn from(error: ExcelError) -> Self {
-        let kind = match &error {
-            ExcelError::IoError(_)
-            | ExcelError::XlsxError(rust_xlsxwriter::XlsxError::IoError(_)) => ErrorKind::Io,
-            ExcelError::ExportFailed(_) | ExcelError::XlsxError(_) => ErrorKind::Export,
+        let kind = if error.is_io() {
+            ErrorKind::Io
+        } else {
+            ErrorKind::Export
         };
         Self::new(kind, format!("Failed to export to Excel: {}", error))
     }

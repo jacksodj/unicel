@@ -13,23 +13,23 @@
 //! and comparisons, `multiply`/`divide` on unit values for the scale factor
 //! of a product), at the workbook's currency rates as the formulas were
 //! evaluated. Functions are exported according to their
-//! [`FunctionSpec::excel`](crate::core::formula::FunctionSpec) annotation.
+//! [`FunctionSpec::excel`](crate::formula::FunctionSpec) annotation.
 //!
 //! The translator works on the AST only: it never rewrites formula text.
 //! Its output is an [`XExpr`] tree printed with one precedence table.
 
 use super::conversions::{ConversionTable, FactorKind};
 use super::plain::PlainError;
-use crate::core::address::{column_to_number, number_to_column, CellAddr, CellRange};
-use crate::core::cell::CellValue;
-use crate::core::formula::ast::quote_sheet_name;
-use crate::core::formula::Category;
-use crate::core::formula::{
+use crate::address::{column_to_number, number_to_column, CellAddr, CellRange};
+use crate::cell::CellValue;
+use crate::formula::ast::quote_sheet_name;
+use crate::formula::Category;
+use crate::formula::{
     Arithmetic, EvalError, EvalResult, EvalValue, ExcelExport, Expr, FunctionRegistry,
 };
-use crate::core::table::Sheet;
-use crate::core::units::{parse_unit, Unit, UnitLibrary};
-use crate::core::workbook::Workbook;
+use crate::table::Sheet;
+use crate::units::{parse_unit, Unit, UnitLibrary};
+use crate::workbook::Workbook;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fmt;
@@ -1239,7 +1239,7 @@ impl Translator<'_, '_> {
 /// `f(1)`. `None` when `f` is not affine.
 fn affine(
     f: impl Fn(f64) -> Option<f64>,
-    direct: Option<&crate::core::units::ConversionFactor>,
+    direct: Option<&crate::units::ConversionFactor>,
 ) -> Option<(f64, f64)> {
     let (f0, f1, f10) = (f(0.0)?, f(1.0)?, f(10.0)?);
     let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0);
@@ -1287,7 +1287,7 @@ fn boolean_safe(name: &str, category: Option<Category>, index: usize, count: usi
         "PRODUCT" | "SUMSQ" | "SUMPRODUCT" | "GCD" | "LCM" | "NPV" | "IRR" => false,
         // Excel refuses a logical value in these (#VALUE!); LibreOffice and
         // Gnumeric read it as 1.
-        _ if crate::core::formula::functions::refuses_logicals(name) => false,
+        _ if crate::formula::functions::refuses_logicals(name) => false,
         // A single number (ABS, ROUND, PMT, DATE, ...): every application
         // reads TRUE as 1 there. Lists, text, lookups and type tests are
         // where they part.
@@ -1331,8 +1331,8 @@ pub(crate) fn numbers_agree(a: f64, b: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::cell::Cell;
-    use crate::core::formula::parse_formula;
+    use crate::cell::Cell;
+    use crate::formula::parse_formula;
 
     fn print(formula: &str) -> String {
         // Translate a formula over an empty sheet; only structure matters.

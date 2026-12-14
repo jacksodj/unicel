@@ -1,8 +1,8 @@
 // Test percentage unit handling in formulas
 
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::{CellAddr, Sheet};
-use unicel_lib::core::units::{BaseDimension, Unit};
+use unicel_core::cell::Cell;
+use unicel_core::table::{CellAddr, Sheet};
+use unicel_core::units::{BaseDimension, Unit};
 
 #[test]
 fn test_percentage_multiplication() {

@@ -1,7 +1,7 @@
 // Integration test to verify conversion-aware arithmetic works in the runtime Sheet evaluator
 // This test exercises the SheetEvaluator path (used in production) rather than just the Evaluator
 
-use unicel_lib::core::table::{CellAddr, Sheet};
+use unicel_core::table::{CellAddr, Sheet};
 
 #[test]
 fn test_sheet_tb_times_dollar_per_gb() {
@@ -17,26 +17,26 @@ fn test_sheet_tb_times_dollar_per_gb() {
     sheet
         .set(
             b1.clone(),
-            unicel_lib::core::cell::Cell::new(
+            unicel_core::cell::Cell::new(
                 100.0,
-                unicel_lib::core::units::Unit::simple(
+                unicel_core::units::Unit::simple(
                     "TB",
-                    unicel_lib::core::units::BaseDimension::DigitalStorage,
+                    unicel_core::units::BaseDimension::DigitalStorage,
                 ),
             ),
         )
         .unwrap();
 
     // A2: 15 $/GB
-    let dollar_per_gb = unicel_lib::core::units::Unit::compound(
+    let dollar_per_gb = unicel_core::units::Unit::compound(
         "$/GB".to_string(),
-        vec![(unicel_lib::core::units::BaseDimension::Currency, 1)],
-        vec![(unicel_lib::core::units::BaseDimension::DigitalStorage, 1)],
+        vec![(unicel_core::units::BaseDimension::Currency, 1)],
+        vec![(unicel_core::units::BaseDimension::DigitalStorage, 1)],
     );
     sheet
         .set(
             a2.clone(),
-            unicel_lib::core::cell::Cell::new(15.0, dollar_per_gb),
+            unicel_core::cell::Cell::new(15.0, dollar_per_gb),
         )
         .unwrap();
 
@@ -44,7 +44,7 @@ fn test_sheet_tb_times_dollar_per_gb() {
     sheet
         .set(
             b2.clone(),
-            unicel_lib::core::cell::Cell::with_formula("=B1*A2".to_string()),
+            unicel_core::cell::Cell::with_formula("=B1*A2".to_string()),
         )
         .unwrap();
 
@@ -86,29 +86,29 @@ fn test_sheet_gb_cancellation() {
     sheet
         .set(
             c1.clone(),
-            unicel_lib::core::cell::Cell::new(
+            unicel_core::cell::Cell::new(
                 100.0,
-                unicel_lib::core::units::Unit::simple(
+                unicel_core::units::Unit::simple(
                     "GB",
-                    unicel_lib::core::units::BaseDimension::DigitalStorage,
+                    unicel_core::units::BaseDimension::DigitalStorage,
                 ),
             ),
         )
         .unwrap();
 
     // A3: 0.005 $/GB/month (stored as compound unit)
-    let dollar_per_gb_month = unicel_lib::core::units::Unit::compound(
+    let dollar_per_gb_month = unicel_core::units::Unit::compound(
         "$/GB/month".to_string(),
-        vec![(unicel_lib::core::units::BaseDimension::Currency, 1)],
+        vec![(unicel_core::units::BaseDimension::Currency, 1)],
         vec![
-            (unicel_lib::core::units::BaseDimension::DigitalStorage, 1),
-            (unicel_lib::core::units::BaseDimension::Time, 1),
+            (unicel_core::units::BaseDimension::DigitalStorage, 1),
+            (unicel_core::units::BaseDimension::Time, 1),
         ],
     );
     sheet
         .set(
             a3.clone(),
-            unicel_lib::core::cell::Cell::new(0.005, dollar_per_gb_month),
+            unicel_core::cell::Cell::new(0.005, dollar_per_gb_month),
         )
         .unwrap();
 
@@ -116,7 +116,7 @@ fn test_sheet_gb_cancellation() {
     sheet
         .set(
             c3.clone(),
-            unicel_lib::core::cell::Cell::with_formula("=C1*A3".to_string()),
+            unicel_core::cell::Cell::with_formula("=C1*A3".to_string()),
         )
         .unwrap();
 
@@ -159,26 +159,26 @@ fn test_sheet_cross_scale_conversion_mb_to_kb() {
     sheet
         .set(
             a1.clone(),
-            unicel_lib::core::cell::Cell::new(
+            unicel_core::cell::Cell::new(
                 100.0,
-                unicel_lib::core::units::Unit::simple(
+                unicel_core::units::Unit::simple(
                     "MB",
-                    unicel_lib::core::units::BaseDimension::DigitalStorage,
+                    unicel_core::units::BaseDimension::DigitalStorage,
                 ),
             ),
         )
         .unwrap();
 
     // B1: 0.001 $/KB
-    let dollar_per_kb = unicel_lib::core::units::Unit::compound(
+    let dollar_per_kb = unicel_core::units::Unit::compound(
         "$/KB".to_string(),
-        vec![(unicel_lib::core::units::BaseDimension::Currency, 1)],
-        vec![(unicel_lib::core::units::BaseDimension::DigitalStorage, 1)],
+        vec![(unicel_core::units::BaseDimension::Currency, 1)],
+        vec![(unicel_core::units::BaseDimension::DigitalStorage, 1)],
     );
     sheet
         .set(
             b1.clone(),
-            unicel_lib::core::cell::Cell::new(0.001, dollar_per_kb),
+            unicel_core::cell::Cell::new(0.001, dollar_per_kb),
         )
         .unwrap();
 
@@ -186,7 +186,7 @@ fn test_sheet_cross_scale_conversion_mb_to_kb() {
     sheet
         .set(
             c1.clone(),
-            unicel_lib::core::cell::Cell::with_formula("=A1*B1".to_string()),
+            unicel_core::cell::Cell::with_formula("=A1*B1".to_string()),
         )
         .unwrap();
 

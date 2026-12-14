@@ -5,20 +5,20 @@
 use super::dependency::DependencyGraph;
 use super::references::{references, Reference};
 use super::store::CellStore;
-use crate::core::address::{column_to_number, number_to_column, AddressError, CellRange};
-use crate::core::cell::{Cell, CellValue, NumberFormat};
-use crate::core::formula::ast::sheet_names_match;
-use crate::core::formula::rewrite::{
+use crate::address::{column_to_number, number_to_column, AddressError, CellRange};
+use crate::cell::{Cell, CellValue, NumberFormat};
+use crate::formula::ast::sheet_names_match;
+use crate::formula::rewrite::{
     delete_column_on, delete_row_on, shift_columns_on, shift_rows_on, EditedSheet,
 };
-use crate::core::formula::{
+use crate::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, EvalValue, Evaluator, Expr,
 };
-use crate::core::units::{Unit, UnitLibrary};
+use crate::units::{Unit, UnitLibrary};
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
-pub use crate::core::address::CellAddr;
+pub use crate::address::CellAddr;
 
 #[derive(Debug, Error)]
 pub enum SheetError {

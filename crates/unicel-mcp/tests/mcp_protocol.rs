@@ -2,14 +2,8 @@
 // exact sequence of responses.
 
 use serde_json::{json, Value};
-use unicel_lib::core::{units::UnitLibrary, workbook::Workbook};
-use unicel_lib::mcp::McpServer;
-
-// The standalone binary is not a cargo target (see docs/MCP_SERVER.md);
-// compiling it here as a module keeps it building against the library.
-#[path = "../src/standalone/mcp-server.rs"]
-#[allow(dead_code)]
-mod standalone;
+use unicel_core::{units::UnitLibrary, workbook::Workbook};
+use unicel_mcp::McpServer;
 
 /// Run the server over the given lines and return each output line parsed.
 fn exchange(lines: &[&str]) -> Vec<Value> {

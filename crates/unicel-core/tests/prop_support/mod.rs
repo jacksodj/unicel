@@ -4,9 +4,9 @@
 
 use proptest::prelude::*;
 use std::collections::BTreeMap;
-use unicel_lib::core::formula::EvalResult;
-use unicel_lib::core::units::algebra::extract_unit_symbols;
-use unicel_lib::core::units::{BaseDimension, Unit, UnitLibrary};
+use unicel_core::formula::EvalResult;
+use unicel_core::units::algebra::extract_unit_symbols;
+use unicel_core::units::{BaseDimension, Unit, UnitLibrary};
 
 /// Library units used by the multiplicative and additive properties, with
 /// the dimension each one has. Temperature is kept apart (its conversions

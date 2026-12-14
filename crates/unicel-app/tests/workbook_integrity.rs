@@ -1,13 +1,9 @@
 //! Workbook invariants: unique sheet names, safe example-file lookups,
 //! valid currency rates.
 
-use unicel_lib::commands::workbook::{
-    add_sheet_impl, create_workbook_impl, delete_sheet_impl, get_workbook_info_impl,
-    rename_sheet_impl, set_currency_rate_impl, update_unit_preferences_impl,
-    validate_example_filename, AppState,
-};
-use unicel_lib::core::settings::UnitPreferences;
-use unicel_lib::core::workbook::{Workbook, WorkbookError};
+use unicel_app::{validate_example_filename, AppState};
+use unicel_core::settings::UnitPreferences;
+use unicel_core::workbook::{Workbook, WorkbookError};
 
 #[test]
 fn add_sheet_picks_a_free_default_name() {
@@ -52,14 +48,14 @@ fn duplicate_sheet_names_are_errors_ignoring_case() {
 #[test]
 fn the_sheet_commands_keep_names_unique() {
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    add_sheet_impl(&state).unwrap(); // Sheet2
-    delete_sheet_impl(&state, 0).unwrap();
-    add_sheet_impl(&state).unwrap();
-    let names = get_workbook_info_impl(&state).unwrap().sheet_names;
+    state.create_workbook("t".into()).unwrap();
+    state.add_sheet().unwrap(); // Sheet2
+    state.delete_sheet(0).unwrap();
+    state.add_sheet().unwrap();
+    let names = state.get_workbook_info().unwrap().sheet_names;
     assert_eq!(names, vec!["Sheet2", "Sheet3"]);
 
-    assert!(rename_sheet_impl(&state, 1, "sheet2".into()).is_err());
+    assert!(state.rename_sheet(1, "sheet2".into()).is_err());
 }
 
 #[test]
@@ -84,16 +80,16 @@ fn example_file_names_must_be_bare_file_names() {
 fn currency_rates_must_be_positive_and_finite() {
     let state = AppState::default();
     // The rates belong to the workbook.
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     for rate in [0.0, -1.5, f64::NAN, f64::INFINITY] {
         assert!(
-            set_currency_rate_impl(&state, "CAD".into(), rate).is_err(),
+            state.set_currency_rate("CAD".into(), rate).is_err(),
             "{rate} accepted"
         );
     }
-    set_currency_rate_impl(&state, "CAD".into(), 1.35).unwrap();
+    state.set_currency_rate("CAD".into(), 1.35).unwrap();
 
     let mut preferences = UnitPreferences::default();
     preferences.currency_rates.insert("BAD".into(), -2.0);
-    assert!(update_unit_preferences_impl(&state, preferences).is_err());
+    assert!(state.update_unit_preferences(preferences).is_err());
 }

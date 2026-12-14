@@ -10,9 +10,9 @@
 
 use super::information::is_not_available;
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::context::CellContent;
-use crate::core::formula::value::{EvalError, EvalResult};
+use crate::formula::ast::Expr;
+use crate::formula::context::CellContent;
+use crate::formula::value::{EvalError, EvalResult};
 use std::cmp::Ordering;
 
 const BOOLEAN: &str =

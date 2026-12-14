@@ -8,8 +8,8 @@ mod prop_support;
 
 use prop_support::*;
 use proptest::prelude::*;
-use unicel_lib::core::formula::{Arithmetic, EvalResult};
-use unicel_lib::core::units::Unit;
+use unicel_core::formula::{Arithmetic, EvalResult};
+use unicel_core::units::Unit;
 
 #[derive(Debug, Clone)]
 enum Step {

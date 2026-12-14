@@ -1,6 +1,6 @@
 // Tests for column and row insertion and deletion
 
-use unicel_lib::core::{
+use unicel_core::{
     cell::Cell,
     table::{CellAddr, Sheet},
     units::{BaseDimension, Unit},

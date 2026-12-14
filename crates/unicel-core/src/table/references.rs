@@ -1,7 +1,7 @@
 //! What a formula reads, as the dependency graphs need it.
 
-use crate::core::address::{CellAddr, CellRange};
-use crate::core::formula::Expr;
+use crate::address::{CellAddr, CellRange};
+use crate::formula::Expr;
 
 /// One thing a formula reads.
 #[derive(Debug, Clone, PartialEq)]

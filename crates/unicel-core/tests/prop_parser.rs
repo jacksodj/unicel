@@ -9,13 +9,13 @@ mod prop_support;
 use prop_support::*;
 use proptest::prelude::*;
 use std::collections::HashMap;
-use unicel_lib::core::address::CellRange;
-use unicel_lib::core::formula::{
+use unicel_core::address::CellRange;
+use unicel_core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, EvalValue, Evaluator, Expr,
     NoContext,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::Unit;
+use unicel_core::table::CellAddr;
+use unicel_core::units::Unit;
 
 /// A fixed grid A1:C3 with numbers (with and without units), text and a
 /// blank, plus two names.

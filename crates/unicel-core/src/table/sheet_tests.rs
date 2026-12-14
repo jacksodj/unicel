@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::units::{BaseDimension, Unit};
+use crate::units::{BaseDimension, Unit};
 
 #[test]
 fn test_cell_addr() {

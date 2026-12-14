@@ -1,5 +1,5 @@
-//! Application state shared by the Tauri commands, and the only code that
-//! takes its locks.
+//! [`AppState`]: the open document behind its lock, and the only code that
+//! takes the locks. The operations themselves are in `operations.rs`.
 //!
 //! # Locks
 //!
@@ -33,26 +33,27 @@
 //! (dependencies registered, every sheet recalculated) and marks it
 //! unsaved. Replacing the workbook (New, Open) starts an empty history.
 
-use super::error::CommandError;
-use crate::core::history::History;
-use crate::core::workbook::Workbook;
-use crate::formats::json::{LoadWarning, WorkbookFile};
-use serde::Serialize;
+use crate::dto::HistoryState;
+use crate::error::CommandError;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use unicel_core::formats::json::{LoadWarning, WorkbookFile};
+use unicel_core::history::History;
+use unicel_core::workbook::Workbook;
 
 /// How many recent files are remembered.
-pub const RECENT_FILES_CAPACITY: usize = 3;
+pub(crate) const RECENT_FILES_CAPACITY: usize = 3;
 
 /// A most-recent-first list of file paths without duplicates, holding at
 /// most a fixed number of entries. Kept in memory only.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecentFiles {
+pub(crate) struct RecentFiles {
     paths: Vec<String>,
     capacity: usize,
 }
 
 impl RecentFiles {
-    pub fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             paths: Vec::new(),
             capacity,
@@ -61,7 +62,7 @@ impl RecentFiles {
 
     /// Put `path` first. An existing entry for it moves to the front; the
     /// oldest entry beyond the capacity is dropped.
-    pub fn add(&mut self, path: impl Into<String>) {
+    pub(crate) fn add(&mut self, path: impl Into<String>) {
         let path = path.into();
         self.paths.retain(|p| p != &path);
         self.paths.insert(0, path);
@@ -69,7 +70,7 @@ impl RecentFiles {
     }
 
     /// The paths, most recent first.
-    pub fn paths(&self) -> &[String] {
+    pub(crate) fn paths(&self) -> &[String] {
         &self.paths
     }
 }
@@ -125,37 +126,47 @@ impl Snapshot {
     }
 }
 
-/// What Undo and Redo would do (`get_history_state`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HistoryState {
-    pub can_undo: bool,
-    pub can_redo: bool,
-    /// The label of the step Undo would undo ("Edit B3").
-    pub undo_label: Option<String>,
-    /// The label of the step Redo would redo.
-    pub redo_label: Option<String>,
-}
-
 /// Which way [`AppState::step_history`] moves.
 #[derive(Debug, Clone, Copy)]
-enum Direction {
+pub(crate) enum Direction {
     Undo,
     Redo,
 }
 
 /// Which workbook, and which version of it, a snapshot was taken from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Stamp {
+pub(crate) struct Stamp {
     generation: u64,
     revision: u64,
 }
 
-/// Application state managed by Tauri. See the module documentation for
-/// the locking rules.
-#[derive(Debug, Default)]
+/// How a shell turns the path of a workbook the user chose into the path to
+/// open. On iOS a file outside the app's folder is copied into it first;
+/// on the desktop the path is opened as given.
+pub type PreparePath = fn(&Path) -> Result<PathBuf, CommandError>;
+
+/// The path opened as given: the default [`PreparePath`].
+fn path_as_given(path: &Path) -> Result<PathBuf, CommandError> {
+    Ok(path.to_path_buf())
+}
+
+/// The application: the open workbook, its file, its undo history and the
+/// recent-files list, with one method per operation a shell offers (see
+/// `operations.rs` and the crate documentation).
+///
+/// It is `Send + Sync`: a shell keeps one and calls it from any thread. See
+/// the module documentation for the locking rules.
+#[derive(Debug)]
 pub struct AppState {
     document: Mutex<Document>,
     recent_files: Mutex<RecentFiles>,
+    prepare_path: PreparePath,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn poisoned(what: &str) -> CommandError {
@@ -166,12 +177,33 @@ fn poisoned(what: &str) -> CommandError {
 }
 
 impl AppState {
+    /// An application with no workbook open, which opens files at the path
+    /// it is given.
+    pub fn new() -> Self {
+        Self::with_path_preparer(path_as_given)
+    }
+
+    /// An application with no workbook open that passes every path it is
+    /// asked to load through `prepare` first (the shell's platform hook).
+    pub fn with_path_preparer(prepare: PreparePath) -> Self {
+        Self {
+            document: Mutex::default(),
+            recent_files: Mutex::default(),
+            prepare_path: prepare,
+        }
+    }
+
+    /// The path to load for `path`, as the shell's [`PreparePath`] says.
+    pub(crate) fn prepare_path(&self, path: &Path) -> Result<PathBuf, CommandError> {
+        (self.prepare_path)(path)
+    }
+
     fn document(&self) -> Result<MutexGuard<'_, Document>, CommandError> {
         self.document.lock().map_err(|_| poisoned("open workbook"))
     }
 
-    /// Run `f` with the open workbook. Fails with `no_workbook` if there is
-    /// none and `internal` if the lock is poisoned.
+    /// Run `f` with the open workbook, read-only. Fails with `no_workbook`
+    /// if there is none and `internal` if the lock is poisoned.
     pub fn with_workbook<T>(
         &self,
         f: impl FnOnce(&Workbook) -> Result<T, CommandError>,
@@ -191,7 +223,7 @@ impl AppState {
     /// fails or changed nothing, the history is untouched, and whatever a
     /// failing `f` had already changed is put back. Fails like
     /// [`AppState::with_workbook`].
-    pub fn edit_workbook<T>(
+    pub(crate) fn edit_workbook<T>(
         &self,
         label: impl FnOnce(&Workbook) -> String,
         f: impl FnOnce(&mut Workbook) -> Result<T, CommandError>,
@@ -223,20 +255,10 @@ impl AppState {
         }
     }
 
-    /// Undo the latest step: the workbook goes back to how it was before
-    /// it. Returns the step's label; `invalid_input` "Nothing to undo" if
-    /// there is none.
-    pub fn undo(&self) -> Result<String, CommandError> {
-        self.step_history(Direction::Undo)
-    }
-
-    /// Redo the latest undone step. Returns its label; `invalid_input`
-    /// "Nothing to redo" if there is none.
-    pub fn redo(&self) -> Result<String, CommandError> {
-        self.step_history(Direction::Redo)
-    }
-
-    fn step_history(&self, direction: Direction) -> Result<String, CommandError> {
+    /// Undo or redo the latest step: the workbook goes back to how it was
+    /// before it (or after it). Returns the step's label; `invalid_input`
+    /// "Nothing to undo" or "Nothing to redo" if there is none.
+    pub(crate) fn step_history(&self, direction: Direction) -> Result<String, CommandError> {
         let mut document = self.document()?;
         let Document {
             workbook, history, ..
@@ -256,7 +278,7 @@ impl AppState {
     }
 
     /// Whether Undo and Redo can run, and what they would undo or redo.
-    pub fn history_state(&self) -> Result<HistoryState, CommandError> {
+    pub(crate) fn history_state(&self) -> Result<HistoryState, CommandError> {
         let document = self.document()?;
         if document.workbook.is_none() {
             return Err(CommandError::no_workbook());
@@ -274,6 +296,9 @@ impl AppState {
     /// For changes that are not undoable (switching the active sheet); a
     /// change to content or structure goes through
     /// [`AppState::edit_workbook`]. Fails like [`AppState::with_workbook`].
+    ///
+    /// Public for tests that set up a workbook directly; an operation never
+    /// needs it from outside this crate.
     pub fn with_workbook_mut<T>(
         &self,
         f: impl FnOnce(&mut Workbook) -> Result<T, CommandError>,
@@ -286,20 +311,20 @@ impl AppState {
     }
 
     /// The file the open workbook was loaded from or last saved to.
-    pub fn current_file(&self) -> Result<Option<String>, CommandError> {
+    pub(crate) fn current_file(&self) -> Result<Option<String>, CommandError> {
         Ok(self.document()?.current_file.clone())
     }
 
     /// What the last load could not read as written (empty after a clean
     /// load or a new workbook).
-    pub fn load_warnings(&self) -> Result<Vec<LoadWarning>, CommandError> {
+    pub(crate) fn load_warnings(&self) -> Result<Vec<LoadWarning>, CommandError> {
         Ok(self.document()?.load_warnings.clone())
     }
 
     /// Make `workbook` the open workbook, with its file and load warnings,
     /// in one step, with an empty undo history. Recovers a poisoned lock
     /// (everything behind it is replaced).
-    pub fn replace_workbook(
+    pub(crate) fn replace_workbook(
         &self,
         workbook: Workbook,
         current_file: Option<String>,
@@ -322,7 +347,7 @@ impl AppState {
     /// Run `f` with the open workbook and return its result with a
     /// [`Stamp`] of the workbook's identity and revision, for
     /// [`AppState::finish_save`].
-    pub(super) fn snapshot<T>(
+    pub(crate) fn snapshot<T>(
         &self,
         f: impl FnOnce(&Workbook) -> T,
     ) -> Result<(T, Stamp), CommandError> {
@@ -341,7 +366,7 @@ impl AppState {
     /// After the workbook stamped `stamp` was written to `path`: if it is
     /// still the open workbook, remember `path` as its file, and mark it
     /// saved unless it changed while the file was being written.
-    pub(super) fn finish_save(&self, stamp: Stamp, path: String) -> Result<(), CommandError> {
+    pub(crate) fn finish_save(&self, stamp: Stamp, path: String) -> Result<(), CommandError> {
         let mut document = self.document()?;
         if document.generation != stamp.generation {
             return Ok(());
@@ -356,7 +381,7 @@ impl AppState {
     }
 
     /// Run `f` with the recent-files list.
-    pub fn with_recent_files<T>(
+    pub(crate) fn with_recent_files<T>(
         &self,
         f: impl FnOnce(&mut RecentFiles) -> T,
     ) -> Result<T, CommandError> {

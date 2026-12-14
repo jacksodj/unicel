@@ -1,6 +1,6 @@
-use unicel_lib::core::formula::evaluator::Evaluator;
-use unicel_lib::core::formula::parser::parse_formula;
-use unicel_lib::core::units::UnitLibrary;
+use unicel_core::formula::evaluator::Evaluator;
+use unicel_core::formula::parser::parse_formula;
+use unicel_core::units::UnitLibrary;
 
 #[test]
 fn test_string_concatenation() {

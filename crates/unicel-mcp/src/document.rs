@@ -4,9 +4,9 @@
 //! once when it loads a file, as the desktop app does, and recalculates after
 //! every write so formulas and their dependents never go stale.
 
-use crate::core::workbook::Workbook;
-use crate::formats::json::WorkbookFile;
 use std::path::Path;
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::workbook::Workbook;
 
 /// Load a `.usheet` file and recalculate every sheet.
 ///

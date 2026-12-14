@@ -3,11 +3,11 @@ mod excel_support;
 use excel_support::{assert_fidelity, cell, number};
 use std::env;
 use std::fs;
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{BaseDimension, Unit};
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::{export_to_excel, plan_export};
+use unicel_core::cell::Cell;
+use unicel_core::formats::excel::{export_to_excel, plan_export};
+use unicel_core::table::CellAddr;
+use unicel_core::units::{BaseDimension, Unit};
+use unicel_core::workbook::Workbook;
 
 /// Test that Excel export correctly captures conversion-aware arithmetic results
 ///

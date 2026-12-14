@@ -19,7 +19,7 @@
 //! - [`serial_in_days`] is the serial a value stands for: a plain number,
 //!   or a duration in a day-based unit (seconds to days) converted to days.
 
-use crate::core::units::{BaseDimension, Converter, Unit, UnitLibrary};
+use crate::units::{BaseDimension, Converter, Unit, UnitLibrary};
 use chrono::{Datelike, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 

@@ -13,12 +13,12 @@
 use super::conversions::{ConversionEntry, ConversionTable};
 use super::plain::{self, PlainError, PlainWorkbook};
 use super::translate::{self, numbers_agree, TranslateContext, Translation};
-use crate::core::address::{column_to_number, number_to_column, CellAddr};
-use crate::core::cell::{boolean_text, NumberFormat};
-use crate::core::cell::{Cell, CellValue};
-use crate::core::formula::{parse_formula, EvalResult, EvalValue, Expr, FunctionRegistry};
-use crate::core::units::UnitLibrary;
-use crate::core::workbook::Workbook;
+use crate::address::{column_to_number, number_to_column, CellAddr};
+use crate::cell::{boolean_text, NumberFormat};
+use crate::cell::{Cell, CellValue};
+use crate::formula::{parse_formula, EvalResult, EvalValue, Expr, FunctionRegistry};
+use crate::units::UnitLibrary;
+use crate::workbook::Workbook;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -468,7 +468,7 @@ fn excel_name_problem(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::formula::EvalError;
+    use crate::formula::EvalError;
 
     #[test]
     fn excel_rejects_names_that_look_like_references() {

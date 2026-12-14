@@ -1,9 +1,9 @@
 //! Aggregates over ranges and argument lists.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::context::{CellContent, Grid};
-use crate::core::formula::value::{EvalError, EvalResult};
+use crate::formula::ast::Expr;
+use crate::formula::context::{CellContent, Grid};
+use crate::formula::value::{EvalError, EvalResult};
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
     registry.builtin(

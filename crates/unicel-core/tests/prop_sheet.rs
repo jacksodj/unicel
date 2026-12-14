@@ -14,11 +14,11 @@ mod prop_support;
 use prop_support::*;
 use proptest::prelude::*;
 use std::collections::{BTreeSet, HashMap};
-use unicel_lib::core::address::{column_to_number, number_to_column, CellRange};
-use unicel_lib::core::cell::{Cell, CellValue};
-use unicel_lib::core::formula::Expr;
-use unicel_lib::core::table::{CellAddr, DependencyGraph, Sheet, SheetError};
-use unicel_lib::core::workbook::{Workbook, WorkbookError};
+use unicel_core::address::{column_to_number, number_to_column, CellRange};
+use unicel_core::cell::{Cell, CellValue};
+use unicel_core::formula::Expr;
+use unicel_core::table::{CellAddr, DependencyGraph, Sheet, SheetError};
+use unicel_core::workbook::{Workbook, WorkbookError};
 
 const COLUMNS: usize = 3;
 const LENGTHS: &[&str] = &["m", "cm", "mm", "km", "ft", "in"];
@@ -463,7 +463,7 @@ proptest! {
         a in corner(),
         b in corner(),
     ) {
-        let number_unit = if metres { unit("m") } else { unicel_lib::core::units::Unit::dimensionless() };
+        let number_unit = if metres { unit("m") } else { unicel_core::units::Unit::dimensionless() };
         let mut sheet = Sheet::new();
         for ((col, row), stored) in &cells {
             let cell = match stored {
@@ -507,7 +507,7 @@ proptest! {
         let number = |formula: String| -> Result<(f64, String), String> {
             let result = eval(formula.clone()).map_err(|e| e.to_string())?;
             match result.value {
-                unicel_lib::core::formula::EvalValue::Number(n) => {
+                unicel_core::formula::EvalValue::Number(n) => {
                     Ok((n, result.unit.canonical().to_string()))
                 }
                 other => Err(format!("{formula} gave {other:?}")),

@@ -17,19 +17,19 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use unicel_lib::app_builder::BugReportPayload;
-use unicel_lib::commands::workbook::{CellData, CellValueData, NamedRangeInfo, WorkbookInfo};
-use unicel_lib::commands::{CommandError, ErrorKind, HistoryState};
-use unicel_lib::core::display::{UnitGroup, UnitOption, UnitSystem};
-use unicel_lib::core::settings::{MetricSystem, UnitPreferences};
-use unicel_lib::core::workbook::DisplayPreference;
-use unicel_lib::formats::json::LoadWarning;
+use unicel_app::BugReportPayload;
+use unicel_app::{CellData, CellValueData, NamedRangeInfo, WorkbookInfo};
+use unicel_app::{CommandError, ErrorKind, HistoryState};
+use unicel_core::display::{UnitGroup, UnitOption, UnitSystem};
+use unicel_core::formats::json::LoadWarning;
+use unicel_core::settings::{MetricSystem, UnitPreferences};
+use unicel_core::workbook::DisplayPreference;
 
 /// Field names (structs) or strings (enums), sorted.
 type Contract = BTreeMap<String, BTreeMap<String, Vec<String>>>;
 
 fn fixture_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/api/dto-contract.json")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/api/dto-contract.json")
 }
 
 /// The sorted keys of a serialised struct. Every field must be populated

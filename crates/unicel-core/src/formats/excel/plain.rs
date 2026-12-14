@@ -14,13 +14,13 @@
 
 use super::conversions::ConversionEntry;
 use super::plan::{ExportPlan, ExportValue};
-use crate::core::address::{column_to_number, CellAddr};
-use crate::core::formula::ast::sheet_names_match;
-use crate::core::formula::{
+use crate::address::{column_to_number, CellAddr};
+use crate::formula::ast::sheet_names_match;
+use crate::formula::{
     parse_formula, CallScope, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
     ExcelExport, Expr, FormulaFunction, FunctionRegistry, FunctionSpec,
 };
-use crate::core::units::{Unit, UnitLibrary};
+use crate::units::{Unit, UnitLibrary};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;

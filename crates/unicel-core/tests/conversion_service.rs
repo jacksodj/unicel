@@ -10,7 +10,7 @@ mod prop_support;
 use prop_support::*;
 use proptest::prelude::*;
 use std::collections::BTreeMap;
-use unicel_lib::core::units::{
+use unicel_core::units::{
     parse_unit, BaseDimension, ConversionError, Converter, RateSource, Ratio,
 };
 

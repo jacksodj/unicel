@@ -2,13 +2,13 @@
 // Demonstrates all unit conversion features of Unicel
 
 use std::path::PathBuf;
-use unicel_lib::core::{
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::{
     cell::Cell,
     table::CellAddr,
     units::{BaseDimension, Unit, UnitLibrary},
     workbook::Workbook,
 };
-use unicel_lib::formats::json::WorkbookFile;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new("Unit Conversion Tutorial");

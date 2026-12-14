@@ -1,6 +1,6 @@
 // Test unit cancellation with user-style input parsing
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::{CellAddr, Sheet};
+use unicel_core::cell::Cell;
+use unicel_core::table::{CellAddr, Sheet};
 
 // Import the parse functions from workbook module
 // We'll simulate what happens when a user enters "0.0416 USD/hr" and "730 hr/month"
@@ -11,7 +11,7 @@ fn main() {
     let mut sheet = Sheet::new();
 
     // Parse "0.0416 USD/hr" like the UI would
-    use unicel_lib::core::units::{BaseDimension, Unit};
+    use unicel_core::units::{BaseDimension, Unit};
 
     // Simulate parse_unit("USD/hr")
     let usd_per_hr = Unit::compound(

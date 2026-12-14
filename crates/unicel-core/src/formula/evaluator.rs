@@ -8,14 +8,14 @@ use super::arithmetic::{Arithmetic, WarningSink};
 use super::ast::Expr;
 use super::context::{CellContent, EvalContext, NoContext};
 use super::functions::FunctionRegistry;
-use crate::core::address::CellAddr;
-use crate::core::units::{parse_unit, LibraryRates, RateSource, UnitLibrary};
+use crate::address::CellAddr;
+use crate::units::{parse_unit, LibraryRates, RateSource, UnitLibrary};
 use std::cell::Cell;
 use std::cmp::Ordering;
 
 pub use super::value::{EvalError, EvalResult, EvalValue};
 // The unit algebra used to live in this module; keep the old paths working.
-pub use crate::core::units::algebra::{
+pub use crate::units::algebra::{
     build_unit_from_dimensions, build_unit_from_symbols, cancel_and_convert_units,
     divide_units_with_cancellation, extract_dimensions, extract_unit_symbols,
     multiply_units_with_cancellation, transform_unit_exponents,

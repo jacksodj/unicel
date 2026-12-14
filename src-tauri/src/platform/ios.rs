@@ -1,6 +1,6 @@
-//! iOS support: where workbooks live in the app's sandbox, importing files
-//! shared from other apps, seeding the example workbooks, and the recent log
-//! lines a bug report carries.
+//! The iOS platform: where workbooks live in the app's sandbox, importing
+//! files shared from other apps, and seeding the example workbooks. (The
+//! recent log lines a bug report carries are kept by `log_capture.rs`.)
 //!
 //! On iOS the app may only keep files inside its own container. A workbook
 //! opened from elsewhere (shared from Mail or Messages, picked in Files, or
@@ -10,21 +10,13 @@
 //!
 //! The file logic works on explicit directories and is compiled and tested
 //! on every platform; only finding the iOS directories and the bundled
-//! resources is iOS-specific. On other platforms the public entry points do
-//! nothing: [`prepare_workbook_path`] returns the path unchanged and
-//! [`import_pending_documents`] finds nothing.
+//! resources (the `folders` module and the [`Platform`](super::Platform)
+//! implementation) is iOS-only.
 
-use crate::commands::{CommandError, ErrorKind};
-use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
-use tracing::field::{Field, Visit};
-use tracing::{Event, Subscriber};
-use tracing_subscriber::layer::{Context, Layer};
-use tracing_subscriber::registry::LookupSpan;
+use unicel_app::{CommandError, ErrorKind};
 
 /// The app's folder inside each storage root (`Documents/Unicel`).
 pub const APP_FOLDER_NAME: &str = "Unicel";
@@ -252,115 +244,11 @@ pub fn import_inboxes(
 }
 
 // ---------------------------------------------------------------------------
-// Recent log lines, for bug reports
-// ---------------------------------------------------------------------------
-
-/// How many log lines are kept.
-pub const LOG_CAPACITY: usize = 500;
-
-static LOG_BUFFER: LazyLock<Mutex<VecDeque<String>>> =
-    LazyLock::new(|| Mutex::new(VecDeque::with_capacity(LOG_CAPACITY)));
-
-fn push_log_line(line: String) {
-    // A poisoned buffer only loses log lines.
-    if let Ok(mut buffer) = LOG_BUFFER.lock() {
-        if buffer.len() == LOG_CAPACITY {
-            buffer.pop_front();
-        }
-        buffer.push_back(line);
-    }
-}
-
-/// The last `limit` captured log lines, oldest first, one per line.
-pub fn collect_recent_logs(limit: usize) -> String {
-    let Ok(buffer) = LOG_BUFFER.lock() else {
-        return String::new();
-    };
-    let skip = buffer.len().saturating_sub(limit);
-    buffer
-        .iter()
-        .skip(skip)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-#[derive(Default)]
-struct EventFieldCollector {
-    message: Option<String>,
-    fields: Vec<String>,
-}
-
-impl Visit for EventFieldCollector {
-    fn record_str(&mut self, field: &Field, value: &str) {
-        if field.name() == "message" && self.message.is_none() {
-            self.message = Some(value.to_string());
-        } else {
-            self.fields.push(format!("{}=\"{value}\"", field.name()));
-        }
-    }
-
-    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        if field.name() == "message" && self.message.is_none() {
-            self.message = Some(format!("{value:?}"));
-        } else {
-            self.fields.push(format!("{}={value:?}", field.name()));
-        }
-    }
-}
-
-fn format_event<S>(event: &Event<'_>, ctx: &Context<'_, S>) -> Option<String>
-where
-    S: Subscriber + for<'a> LookupSpan<'a>,
-{
-    let metadata = event.metadata();
-    let mut collector = EventFieldCollector::default();
-    event.record(&mut collector);
-
-    let mut line = format!("{} {}:", metadata.level(), metadata.target());
-    if let Some(scope) = ctx.event_scope(event) {
-        let spans: Vec<_> = scope.from_root().map(|span| span.name()).collect();
-        if !spans.is_empty() {
-            line.push(' ');
-            line.push_str(&spans.join("::"));
-        }
-    }
-    if let Some(message) = &collector.message {
-        line.push(' ');
-        line.push_str(message);
-    }
-    if !collector.fields.is_empty() {
-        line.push(' ');
-        line.push_str(&collector.fields.join(" "));
-    }
-
-    let line = line.trim_end().to_string();
-    (!line.is_empty()).then_some(line)
-}
-
-/// A tracing layer that keeps the last [`LOG_CAPACITY`] log lines in memory
-/// for [`collect_recent_logs`]. Installed on iOS only (see
-/// `app_builder::init_logging`), where a bug report carries them.
-#[derive(Default)]
-pub struct LogCaptureLayer;
-
-impl<S> Layer<S> for LogCaptureLayer
-where
-    S: Subscriber + for<'a> LookupSpan<'a>,
-{
-    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-        if let Some(line) = format_event(event, &ctx) {
-            push_log_line(line);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // The iOS directories and bundled resources
 // ---------------------------------------------------------------------------
 
 #[cfg(target_os = "ios")]
-mod platform {
+mod folders {
     use super::*;
     use tauri::{path::BaseDirectory, AppHandle, Manager};
 
@@ -428,107 +316,94 @@ mod platform {
     }
 }
 
-/// Prepare the app's folders on iOS and seed the example workbooks. Does
-/// nothing elsewhere.
-#[cfg(target_os = "ios")]
-pub fn initialize_environment(app: &tauri::AppHandle) -> Result<(), CommandError> {
-    tracing::info!("Initializing iOS filesystem environment");
-    let roots = platform::storage_roots()?;
-    create_app_folders(&roots)?;
-    let examples: Vec<(String, PathBuf)> = crate::commands::example_workbooks()
-        .into_iter()
-        .filter_map(|(filename, _)| {
-            let source = platform::bundled_example(app, &filename);
-            if source.is_none() {
-                tracing::warn!("Failed to locate bundled example {filename}");
-            }
-            source.map(|source| (filename, source))
-        })
-        .collect();
-    seed_examples(&examples, &roots);
-    Ok(())
-}
-
-/// Prepare the app's folders on iOS and seed the example workbooks. Does
-/// nothing elsewhere.
-#[cfg(not(target_os = "ios"))]
-pub fn initialize_environment(_app: &tauri::AppHandle) -> Result<(), CommandError> {
-    Ok(())
-}
-
-/// The path to open for a workbook at `path`. On iOS a file outside the
-/// app's folder is copied into it first (see [`stage_workbook`]); elsewhere
-/// the path is returned unchanged.
-#[cfg(target_os = "ios")]
-pub fn prepare_workbook_path(path: &Path) -> Result<PathBuf, CommandError> {
-    tracing::info!("Preparing workbook path: {}", path.display());
-    stage_workbook(path, &platform::app_root()?, &platform::storage_roots()?)
-}
-
-/// The path to open for a workbook at `path`. On iOS a file outside the
-/// app's folder is copied into it first (see [`stage_workbook`]); elsewhere
-/// the path is returned unchanged.
-#[cfg(not(target_os = "ios"))]
-pub fn prepare_workbook_path(path: &Path) -> Result<PathBuf, CommandError> {
-    Ok(path.to_path_buf())
-}
-
-/// On iOS, import the workbooks other apps have shared with this one (they
-/// wait in `Documents/Inbox`) and return the imported paths. Empty
-/// elsewhere.
-#[cfg(target_os = "ios")]
-pub fn import_pending_documents() -> Result<Vec<String>, CommandError> {
-    import_inboxes(
-        &platform::inboxes()?,
-        &platform::app_root()?,
-        &platform::storage_roots()?,
-    )
-}
-
-/// On iOS, import the workbooks other apps have shared with this one (they
-/// wait in `Documents/Inbox`) and return the imported paths. Empty
-/// elsewhere.
-#[cfg(not(target_os = "ios"))]
-pub fn import_pending_documents() -> Result<Vec<String>, CommandError> {
-    Ok(Vec::new())
-}
-
-/// On iOS, the path of an example workbook: the copy seeded into the app's
-/// folder, else the bundled file. `None` elsewhere, or when neither exists.
-#[cfg(target_os = "ios")]
-pub fn example_workbook_path(
-    app: &tauri::AppHandle,
-    filename: &str,
-) -> Result<Option<PathBuf>, CommandError> {
-    let roots = platform::storage_roots()?;
-    Ok(find_example(&roots, filename).or_else(|| platform::bundled_example(app, filename)))
-}
-
-/// On iOS, the path of an example workbook: the copy seeded into the app's
-/// folder, else the bundled file. `None` elsewhere, or when neither exists.
-#[cfg(not(target_os = "ios"))]
-pub fn example_workbook_path(
-    _app: &tauri::AppHandle,
-    _filename: &str,
-) -> Result<Option<PathBuf>, CommandError> {
-    Ok(None)
-}
-
 /// The event that carries workbooks opened with the app (staged paths) to
-/// the frontend.
+/// the frontend (`useFileOpening`).
 pub const OPEN_FILES_EVENT: &str = "ios-open-files";
+
+/// The iOS platform (see `platform/mod.rs`).
+#[cfg(target_os = "ios")]
+pub(crate) struct Ios;
+
+#[cfg(target_os = "ios")]
+impl super::Platform for Ios {
+    const NAME: &'static str = "iOS";
+
+    /// How many recent log lines a bug report carries.
+    const BUG_REPORT_LOG_LINES: usize = 300;
+
+    /// The opener plugin sends bug reports to the mail app; only the mobile
+    /// UI uses it.
+    fn plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+        builder.plugin(tauri_plugin_opener::init())
+    }
+
+    /// Prepare the app's folders and seed the example workbooks.
+    fn initialize(app: &tauri::AppHandle) -> Result<(), CommandError> {
+        tracing::info!("Initializing iOS filesystem environment");
+        let roots = folders::storage_roots()?;
+        create_app_folders(&roots)?;
+        let examples: Vec<(String, PathBuf)> = unicel_app::example_workbooks()
+            .into_iter()
+            .filter_map(|(filename, _)| {
+                let source = folders::bundled_example(app, &filename);
+                if source.is_none() {
+                    tracing::warn!("Failed to locate bundled example {filename}");
+                }
+                source.map(|source| (filename, source))
+            })
+            .collect();
+        seed_examples(&examples, &roots);
+        Ok(())
+    }
+
+    /// A file outside the app's folder is copied into it first (see
+    /// [`stage_workbook`]).
+    fn prepare_workbook_path(path: &Path) -> Result<PathBuf, CommandError> {
+        tracing::info!("Preparing workbook path: {}", path.display());
+        stage_workbook(path, &folders::app_root()?, &folders::storage_roots()?)
+    }
+
+    /// Import the workbooks other apps have shared with this one (they wait
+    /// in `Documents/Inbox`) and return the imported paths.
+    fn import_pending_documents() -> Result<Vec<String>, CommandError> {
+        import_inboxes(
+            &folders::inboxes()?,
+            &folders::app_root()?,
+            &folders::storage_roots()?,
+        )
+    }
+
+    /// The copy seeded into the app's folder, else the bundled file; `None`
+    /// when neither exists.
+    fn example_workbook_path(
+        app: &tauri::AppHandle,
+        filename: &str,
+    ) -> Result<Option<PathBuf>, CommandError> {
+        let roots = folders::storage_roots()?;
+        Ok(find_example(&roots, filename).or_else(|| folders::bundled_example(app, filename)))
+    }
+
+    /// A workbook opened with the app from another app or Files: stage it
+    /// and tell the frontend (`useFileOpening`).
+    fn on_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
+        if let tauri::RunEvent::Opened { urls } = event {
+            open_urls(app, urls);
+        }
+    }
+}
 
 /// Stage the `.usheet` files among `urls` (from `RunEvent::Opened`) and
 /// send their paths to the frontend as [`OPEN_FILES_EVENT`].
 #[cfg(target_os = "ios")]
-pub fn open_urls(app: &tauri::AppHandle, urls: Vec<tauri::Url>) {
+fn open_urls(app: &tauri::AppHandle, urls: Vec<tauri::Url>) {
+    use super::Platform;
     use tauri::Emitter;
 
     let paths: Vec<String> = urls
         .iter()
         .filter_map(|url| url.to_file_path().ok())
         .filter(|path| is_usheet(path))
-        .filter_map(|path| match prepare_workbook_path(&path) {
+        .filter_map(|path| match Ios::prepare_workbook_path(&path) {
             Ok(staged) => Some(staged.to_string_lossy().into_owned()),
             Err(err) => {
                 tracing::warn!("Failed to open {}: {err}", path.display());
@@ -684,49 +559,5 @@ mod tests {
         );
         assert_eq!(find_example(&roots, "demo.usheet"), Some(first));
         assert_eq!(find_example(&roots, "other.usheet"), None);
-    }
-
-    #[test]
-    fn non_ios_entry_points_change_nothing() {
-        if cfg!(target_os = "ios") {
-            return;
-        }
-        let path = Path::new("/some/where/book.usheet");
-        assert_eq!(prepare_workbook_path(path).unwrap(), path);
-        assert!(import_pending_documents().unwrap().is_empty());
-    }
-
-    #[test]
-    fn captured_logs_keep_the_latest_lines() {
-        use tracing_subscriber::layer::SubscriberExt;
-
-        let subscriber = tracing_subscriber::registry().with(LogCaptureLayer);
-        tracing::subscriber::with_default(subscriber, || {
-            let span = tracing::info_span!("load");
-            let _guard = span.enter();
-            tracing::warn!(cells = 3, "capture-test {}", "first");
-            tracing::info!(file = "x.usheet", "capture-test second");
-        });
-        let logs = collect_recent_logs(LOG_CAPACITY);
-        let ours: Vec<&str> = logs
-            .lines()
-            .filter(|l| l.contains("capture-test"))
-            .collect();
-        assert_eq!(ours.len(), 2, "{logs}");
-        assert!(ours[0].starts_with("WARN "), "{}", ours[0]);
-        assert!(
-            ours[0].contains(" load capture-test first cells=3"),
-            "{}",
-            ours[0]
-        );
-        assert!(
-            ours[1].contains("capture-test second file=\"x.usheet\""),
-            "{}",
-            ours[1]
-        );
-
-        // The limit keeps the newest lines.
-        let last = collect_recent_logs(1);
-        assert_eq!(last.lines().count(), 1);
     }
 }

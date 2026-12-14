@@ -7,8 +7,8 @@ mod prop_support;
 use prop_support::*;
 use proptest::prelude::*;
 use std::cmp::Ordering;
-use unicel_lib::core::formula::{Arithmetic, EvalError, EvalResult, Evaluator, Expr};
-use unicel_lib::core::units::Unit;
+use unicel_core::formula::{Arithmetic, EvalError, EvalResult, Evaluator, Expr};
+use unicel_core::units::Unit;
 
 fn arithmetic() -> Arithmetic<'static> {
     Arithmetic::new(library())
@@ -382,7 +382,7 @@ fn regression_compound_units_of_one_dimension_align() {
 #[test]
 fn regression_dividing_by_a_fail_soft_zero_is_a_division_by_zero() {
     let evaluator = Evaluator::new(library());
-    let expr = unicel_lib::core::formula::parse_formula("=1m / (1m * (70m - 70s))").unwrap();
+    let expr = unicel_core::formula::parse_formula("=1m / (1m * (70m - 70s))").unwrap();
     assert!(matches!(
         evaluator.eval(&expr),
         Err(EvalError::DivisionByZero)

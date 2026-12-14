@@ -3,12 +3,9 @@
 // This test ensures that unit names like "miles", "feet", "hours" etc. are properly
 // recognized and converted in display mode.
 
-use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_sheet_cells_impl, get_unit_preferences_impl, set_cell_impl,
-    set_display_mode_impl, update_unit_preferences_impl, AppState, CellValueData,
-};
-use unicel_lib::core::cell_input::parse_cell_entry;
-use unicel_lib::core::units::UnitLibrary;
+use unicel_app::{AppState, CellValueData};
+use unicel_core::cell_input::parse_cell_entry;
+use unicel_core::units::UnitLibrary;
 
 #[test]
 fn test_long_unit_name_recognition() {
@@ -55,21 +52,23 @@ fn test_miles_to_km_conversion() {
     let state = AppState::default();
 
     // Create a workbook
-    create_workbook_impl(&state, "Test".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
 
     // Set a cell with "60 miles"
-    set_cell_impl(&state, None, "A1".to_string(), "60 miles".to_string()).unwrap();
+    state
+        .set_cell(None, "A1".to_string(), "60 miles".to_string(), None)
+        .unwrap();
 
     // Switch to Metric mode
-    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
     // Set metric preferences to use km for length
-    let mut prefs = get_unit_preferences_impl(&state).unwrap();
+    let mut prefs = state.get_unit_preferences().unwrap();
     prefs.metric_length = "km".to_string();
-    update_unit_preferences_impl(&state, prefs.clone()).unwrap();
+    state.update_unit_preferences(prefs.clone()).unwrap();
 
     // Get the cells
-    let cells = get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let (addr, cell_data) = &cells[0];
 
     assert_eq!(addr, "A1");
@@ -102,16 +101,18 @@ fn test_miles_to_km_conversion() {
 fn test_feet_to_meters_conversion() {
     let state = AppState::default();
 
-    create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, None, "A1".to_string(), "100 feet".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
+    state
+        .set_cell(None, "A1".to_string(), "100 feet".to_string(), None)
+        .unwrap();
 
-    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
-    let mut prefs = get_unit_preferences_impl(&state).unwrap();
+    let mut prefs = state.get_unit_preferences().unwrap();
     prefs.metric_length = "m".to_string();
-    update_unit_preferences_impl(&state, prefs).unwrap();
+    state.update_unit_preferences(prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "feet");
@@ -132,16 +133,18 @@ fn test_feet_to_meters_conversion() {
 fn test_pounds_to_kilograms_conversion() {
     let state = AppState::default();
 
-    create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, None, "A1".to_string(), "100 pounds".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
+    state
+        .set_cell(None, "A1".to_string(), "100 pounds".to_string(), None)
+        .unwrap();
 
-    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
-    let mut prefs = get_unit_preferences_impl(&state).unwrap();
+    let mut prefs = state.get_unit_preferences().unwrap();
     prefs.metric_mass = "kg".to_string();
-    update_unit_preferences_impl(&state, prefs).unwrap();
+    state.update_unit_preferences(prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "pounds");
@@ -162,16 +165,18 @@ fn test_pounds_to_kilograms_conversion() {
 fn test_hours_conversion() {
     let state = AppState::default();
 
-    create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, None, "A1".to_string(), "2 hours".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
+    state
+        .set_cell(None, "A1".to_string(), "2 hours".to_string(), None)
+        .unwrap();
 
-    set_display_mode_impl(&state, "Metric".to_string()).unwrap();
+    state.set_display_mode("Metric".to_string()).unwrap();
 
-    let mut prefs = get_unit_preferences_impl(&state).unwrap();
+    let mut prefs = state.get_unit_preferences().unwrap();
     prefs.metric_time = "min".to_string(); // Convert hours to minutes
-    update_unit_preferences_impl(&state, prefs).unwrap();
+    state.update_unit_preferences(prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "hours");
@@ -190,16 +195,18 @@ fn test_hours_conversion() {
 fn test_celsius_to_fahrenheit_conversion() {
     let state = AppState::default();
 
-    create_workbook_impl(&state, "Test".to_string()).unwrap();
-    set_cell_impl(&state, None, "A1".to_string(), "0 Celsius".to_string()).unwrap();
+    state.create_workbook("Test".to_string()).unwrap();
+    state
+        .set_cell(None, "A1".to_string(), "0 Celsius".to_string(), None)
+        .unwrap();
 
-    set_display_mode_impl(&state, "Imperial".to_string()).unwrap();
+    state.set_display_mode("Imperial".to_string()).unwrap();
 
-    let mut prefs = get_unit_preferences_impl(&state).unwrap();
+    let mut prefs = state.get_unit_preferences().unwrap();
     prefs.imperial_temperature = "F".to_string();
-    update_unit_preferences_impl(&state, prefs).unwrap();
+    state.update_unit_preferences(prefs).unwrap();
 
-    let cells = get_sheet_cells_impl(&state, None).unwrap();
+    let cells = state.get_sheet_cells(None).unwrap();
     let (_, cell_data) = &cells[0];
 
     assert_eq!(cell_data.storage_unit, "Celsius");

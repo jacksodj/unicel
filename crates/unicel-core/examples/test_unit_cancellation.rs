@@ -1,4 +1,4 @@
-use unicel_lib::{core::table::CellAddr, formats::json::WorkbookFile};
+use unicel_core::{formats::json::WorkbookFile, table::CellAddr};
 
 fn main() {
     println!("Testing unit cancellation preservation...\n");

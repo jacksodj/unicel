@@ -6,10 +6,10 @@
 // - Error: "Incompatible units: cannot CONVERT $/quarter and $/year"
 // - Expected: Should convert successfully (1 quarter = 0.25 years, so 30000 $/quarter = 7500 $/year)
 
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{parse_unit, BaseDimension, Unit, UnitLibrary};
-use unicel_lib::core::workbook::Workbook;
+use unicel_core::cell::Cell;
+use unicel_core::table::CellAddr;
+use unicel_core::units::{parse_unit, BaseDimension, Unit, UnitLibrary};
+use unicel_core::workbook::Workbook;
 
 #[test]
 fn test_simple_quarter_to_year_conversion() {
@@ -45,7 +45,7 @@ fn test_parse_dollar_per_quarter() {
 
     // Check that it has the correct dimension (Currency/Time)
     match unit.dimension() {
-        unicel_lib::core::units::Dimension::Compound {
+        unicel_core::units::Dimension::Compound {
             numerator,
             denominator,
         } => {
@@ -74,7 +74,7 @@ fn test_parse_dollar_per_year() {
 
     // Check that it has the correct dimension (Currency/Time)
     match unit.dimension() {
-        unicel_lib::core::units::Dimension::Compound {
+        unicel_core::units::Dimension::Compound {
             numerator,
             denominator,
         } => {
@@ -256,7 +256,7 @@ fn test_convert_function_actually_evaluates_quarter_to_year() {
 
     // Check the result value
     match value {
-        unicel_lib::core::cell::CellValue::Number(n) => {
+        unicel_core::cell::CellValue::Number(n) => {
             // Correct conversion: 30000 $/quarter * 4 quarters/year = 120000 $/year
             // If you earn $30,000 per quarter, you earn $120,000 per year (4 quarters/year)
             assert!((n - 120000.0).abs() < 0.01, "Expected 120000, got {}", n);
@@ -304,7 +304,7 @@ fn test_convert_function_actually_evaluates_year_to_quarter() {
 
     // Check the result value
     match value {
-        unicel_lib::core::cell::CellValue::Number(n) => {
+        unicel_core::cell::CellValue::Number(n) => {
             // Correct conversion: 10000 $/year / 4 quarters/year = 2500 $/quarter
             // If you earn $10,000 per year, you earn $2,500 per quarter (1/4 of annual)
             assert!((n - 2500.0).abs() < 0.01, "Expected 2500, got {}", n);
@@ -360,7 +360,7 @@ fn test_convert_with_manual_cell_input() {
     let (result_value, result_unit) = result.unwrap();
 
     match result_value {
-        unicel_lib::core::cell::CellValue::Number(n) => {
+        unicel_core::cell::CellValue::Number(n) => {
             println!("Result value: {}", n);
             println!("Result unit: {}", result_unit.canonical());
 

@@ -22,11 +22,11 @@
 //!   averaged.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::arithmetic::Arithmetic;
-use crate::core::formula::ast::Expr;
-use crate::core::formula::context::CellContent;
-use crate::core::formula::value::{EvalError, EvalResult, EvalValue};
-use crate::core::units::{parse_unit, BaseDimension, Unit, UnitLibrary};
+use crate::formula::arithmetic::Arithmetic;
+use crate::formula::ast::Expr;
+use crate::formula::context::CellContent;
+use crate::formula::value::{EvalError, EvalResult, EvalValue};
+use crate::units::{parse_unit, BaseDimension, Unit, UnitLibrary};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 

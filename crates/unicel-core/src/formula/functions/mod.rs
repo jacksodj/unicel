@@ -25,8 +25,8 @@ use super::ast::Expr;
 use super::context::{CellContent, EvalContext, Grid};
 use super::evaluator::Evaluator;
 use super::value::{EvalError, EvalResult};
-use crate::core::address::{CellAddr, CellRange};
-use crate::core::units::{Unit, UnitLibrary};
+use crate::address::{CellAddr, CellRange};
+use crate::units::{Unit, UnitLibrary};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 

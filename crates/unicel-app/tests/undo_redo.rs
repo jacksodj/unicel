@@ -6,20 +6,11 @@
 
 use proptest::prelude::*;
 use std::path::PathBuf;
-use unicel_lib::commands::workbook::{
-    add_sheet_impl, create_named_range_impl, create_workbook_impl, delete_column_impl,
-    delete_named_range_impl, delete_row_impl, delete_sheet_impl, get_history_state_impl,
-    get_unit_preferences_impl, insert_column_after_impl, insert_column_before_impl,
-    insert_row_after_impl, insert_row_before_impl, load_workbook_impl, redo_impl,
-    rename_named_range_impl, rename_sheet_impl, save_workbook_impl, set_active_sheet_impl,
-    set_cell_as_typed_impl, set_cell_impl, set_column_width_impl, set_currency_rate_impl,
-    set_display_mode_impl, set_metric_system_impl, set_row_height_impl, undo_impl,
-    update_unit_preferences_impl, AppState, HistoryState,
-};
-use unicel_lib::commands::ErrorKind;
-use unicel_lib::core::cell::CellValue;
-use unicel_lib::core::settings::UnitPreferences;
-use unicel_lib::core::workbook::Workbook;
+use unicel_app::ErrorKind;
+use unicel_app::{AppState, HistoryState};
+use unicel_core::cell::CellValue;
+use unicel_core::settings::UnitPreferences;
+use unicel_core::workbook::Workbook;
 
 // ---- a comparable picture of a whole workbook ----
 
@@ -133,7 +124,7 @@ fn picture(state: &AppState) -> Picture {
 }
 
 fn history(state: &AppState) -> HistoryState {
-    get_history_state_impl(state).unwrap()
+    state.get_history_state().unwrap()
 }
 
 fn is_dirty(state: &AppState) -> bool {
@@ -145,7 +136,8 @@ fn revision(state: &AppState) -> u64 {
 }
 
 fn set(state: &AppState, address: &str, value: &str) {
-    set_cell_impl(state, None, address.to_string(), value.to_string())
+    state
+        .set_cell(None, address.to_string(), value.to_string(), None)
         .unwrap_or_else(|e| panic!("setting {address} to {value:?}: {e}"));
 }
 
@@ -168,7 +160,7 @@ fn number(n: f64) -> String {
 /// edits stay in the history; tests look at the steps above them.
 fn fixture() -> AppState {
     let state = AppState::default();
-    create_workbook_impl(&state, "fixture".into()).unwrap();
+    state.create_workbook("fixture".into()).unwrap();
     set(&state, "A1", "100 m");
     set(&state, "A2", "3 ft");
     set(&state, "A3", "=A1 + A2");
@@ -178,12 +170,16 @@ fn fixture() -> AppState {
     set(&state, "B2", "=price * 4");
     set(&state, "C1", "Label");
     set(&state, "C2", "7%");
-    set_column_width_impl(&state, None, "B".into(), 140.0).unwrap();
-    set_row_height_impl(&state, None, 2, 33.0).unwrap();
-    add_sheet_impl(&state).unwrap();
-    set_cell_impl(&state, Some(1), "A1".into(), "=price + 5 USD".into()).unwrap();
-    set_cell_impl(&state, Some(1), "A2".into(), "2 kg".into()).unwrap();
-    set_currency_rate_impl(&state, "EUR".into(), 0.9).unwrap();
+    state.set_column_width(None, "B".into(), 140.0).unwrap();
+    state.set_row_height(None, 2, 33.0).unwrap();
+    state.add_sheet().unwrap();
+    state
+        .set_cell(Some(1), "A1".into(), "=price + 5 USD".into(), None)
+        .unwrap();
+    state
+        .set_cell(Some(1), "A2".into(), "2 kg".into(), None)
+        .unwrap();
+    state.set_currency_rate("EUR".into(), 0.9).unwrap();
     state
 }
 
@@ -198,19 +194,19 @@ fn check_round_trip(label: &str, change: impl FnOnce(&AppState)) {
     assert_eq!(history(&state).undo_label.as_deref(), Some(label));
 
     let revision_before_undo = revision(&state);
-    assert_eq!(undo_impl(&state).unwrap(), label);
+    assert_eq!(state.undo().unwrap(), label);
     assert_eq!(picture(&state), before, "{label}: undo");
     assert!(revision(&state) > revision_before_undo, "{label}: revision");
     assert!(is_dirty(&state));
     assert_eq!(history(&state).redo_label.as_deref(), Some(label));
 
-    assert_eq!(redo_impl(&state).unwrap(), label);
+    assert_eq!(state.redo().unwrap(), label);
     assert_eq!(picture(&state), after, "{label}: redo");
     assert_eq!(history(&state).undo_label.as_deref(), Some(label));
     assert!(!history(&state).can_redo);
 
     // And back once more: the steps are reusable.
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert_eq!(picture(&state), before, "{label}: second undo");
 }
 
@@ -220,12 +216,14 @@ fn check_round_trip(label: &str, change: impl FnOnce(&AppState)) {
 fn cell_edits_undo_and_redo() {
     check_round_trip("Edit A1", |s| set(s, "A1", "250 cm"));
     check_round_trip("Edit A1", |s| {
-        set_cell_as_typed_impl(s, None, "A1".into(), "7".into()).unwrap();
+        s.set_cell(None, "A1".into(), "7".into(), Some(false))
+            .unwrap();
     });
     check_round_trip("Edit D7", |s| set(s, "d7", "=A3 * 2"));
     check_round_trip("Clear A1", |s| set(s, "A1", ""));
     check_round_trip("Edit A2", |s| {
-        set_cell_impl(s, Some(1), "A2".into(), "5 lb".into()).unwrap();
+        s.set_cell(Some(1), "A2".into(), "5 lb".into(), None)
+            .unwrap();
     });
 }
 
@@ -240,53 +238,49 @@ fn a_labelled_edit_that_creates_a_name_undoes_the_name_too() {
     let has_rate = |state: &AppState| picture(state).names.iter().any(|(n, _, _)| n == "rate");
     assert!(has_rate(&state));
     assert_eq!(value_at(&state, 0, "D2"), number(24.0));
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert!(!has_rate(&state));
     assert!(value_at(&state, 0, "D2").starts_with("error"));
-    redo_impl(&state).unwrap();
+    state.redo().unwrap();
     assert!(has_rate(&state));
     assert_eq!(value_at(&state, 0, "D2"), number(24.0));
 }
 
 #[test]
 fn row_and_column_edits_undo_and_redo() {
-    check_round_trip("Insert row 1", |s| {
-        insert_row_before_impl(s, None, 1).unwrap()
-    });
-    check_round_trip("Insert row 3", |s| {
-        insert_row_after_impl(s, None, 2).unwrap()
-    });
-    check_round_trip("Delete row 1", |s| delete_row_impl(s, None, 1).unwrap());
+    check_round_trip("Insert row 1", |s| s.insert_row_before(None, 1).unwrap());
+    check_round_trip("Insert row 3", |s| s.insert_row_after(None, 2).unwrap());
+    check_round_trip("Delete row 1", |s| s.delete_row(None, 1).unwrap());
     check_round_trip("Insert column A", |s| {
-        insert_column_before_impl(s, None, "A".into()).unwrap()
+        s.insert_column_before(None, "A".into()).unwrap()
     });
     check_round_trip("Insert column C", |s| {
-        insert_column_after_impl(s, None, "B".into()).unwrap()
+        s.insert_column_after(None, "B".into()).unwrap()
     });
     // Deleting column B deletes the named cell, so the name goes too.
     check_round_trip("Delete column B", |s| {
-        delete_column_impl(s, None, "B".into()).unwrap()
+        s.delete_column(None, "B".into()).unwrap()
     });
 }
 
 #[test]
 fn sheet_edits_undo_and_redo() {
     check_round_trip("Add sheet", |s| {
-        add_sheet_impl(s).unwrap();
+        s.add_sheet().unwrap();
     });
     check_round_trip("Rename sheet Sheet1 to Data", |s| {
-        rename_sheet_impl(s, 0, "Data".into()).unwrap()
+        s.rename_sheet(0, "Data".into()).unwrap()
     });
     // The named cell's sheet goes, so formulas on Sheet2 lose the name.
-    check_round_trip("Delete sheet Sheet1", |s| delete_sheet_impl(s, 0).unwrap());
-    check_round_trip("Delete sheet Sheet2", |s| delete_sheet_impl(s, 1).unwrap());
+    check_round_trip("Delete sheet Sheet1", |s| s.delete_sheet(0).unwrap());
+    check_round_trip("Delete sheet Sheet2", |s| s.delete_sheet(1).unwrap());
 
     // Undo goes back to the sheet that was active when the step was taken.
     let state = fixture();
-    set_active_sheet_impl(&state, 1).unwrap();
-    delete_sheet_impl(&state, 1).unwrap();
+    state.set_active_sheet(1).unwrap();
+    state.delete_sheet(1).unwrap();
     assert_eq!(picture(&state).active_sheet, 0);
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert_eq!(picture(&state).active_sheet, 1);
     assert_eq!(picture(&state).sheets.len(), 2);
 }
@@ -294,45 +288,44 @@ fn sheet_edits_undo_and_redo() {
 #[test]
 fn name_edits_undo_and_redo() {
     check_round_trip("Create name total", |s| {
-        create_named_range_impl(s, "total".into(), 0, "A3".into()).unwrap()
+        s.create_named_range("total".into(), 0, "A3".into())
+            .unwrap()
     });
     check_round_trip("Rename name price to cost", |s| {
-        rename_named_range_impl(s, "price".into(), "cost".into()).unwrap()
+        s.rename_named_range("price".into(), "cost".into()).unwrap()
     });
     check_round_trip("Delete name price", |s| {
-        delete_named_range_impl(s, "price".into()).unwrap()
+        s.delete_named_range("price".into()).unwrap()
     });
 }
 
 #[test]
 fn size_edits_undo_and_redo() {
     check_round_trip("Resize column B", |s| {
-        set_column_width_impl(s, None, "B".into(), 200.0).unwrap()
+        s.set_column_width(None, "B".into(), 200.0).unwrap()
     });
     check_round_trip("Resize column D", |s| {
-        set_column_width_impl(s, None, "D".into(), 80.0).unwrap()
+        s.set_column_width(None, "D".into(), 80.0).unwrap()
     });
-    check_round_trip("Resize row 5", |s| {
-        set_row_height_impl(s, None, 5, 40.0).unwrap()
-    });
+    check_round_trip("Resize row 5", |s| s.set_row_height(None, 5, 40.0).unwrap());
 }
 
 #[test]
 fn preference_edits_undo_and_redo() {
     check_round_trip("Switch display to Metric", |s| {
-        set_display_mode_impl(s, "Metric".into()).unwrap()
+        s.set_display_mode("Metric".into()).unwrap()
     });
     check_round_trip("Use CGS units", |s| {
-        set_metric_system_impl(s, "CGS".into()).unwrap()
+        s.set_metric_system("CGS".into()).unwrap()
     });
     check_round_trip("Set GBP rate", |s| {
-        set_currency_rate_impl(s, "GBP".into(), 0.75).unwrap()
+        s.set_currency_rate("GBP".into(), 0.75).unwrap()
     });
     check_round_trip("Change unit preferences", |s| {
-        let mut preferences = get_unit_preferences_impl(s).unwrap();
+        let mut preferences = s.get_unit_preferences().unwrap();
         preferences.metric_length = "km".into();
         preferences.time_rate_unit = "month".into();
-        update_unit_preferences_impl(s, preferences).unwrap()
+        s.update_unit_preferences(preferences).unwrap()
     });
 }
 
@@ -346,20 +339,20 @@ fn formulas_are_recalculated_after_undo_and_redo() {
     assert_eq!(value_at(&state, 0, "B2"), number(160.0));
     assert_eq!(value_at(&state, 1, "A1"), number(45.0));
 
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert_eq!(value_at(&state, 0, "B2"), number(100.0));
     assert_eq!(
         value_at(&state, 1, "A1"),
         number(30.0),
         "a dependent on another sheet"
     );
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert_eq!(value_at(&state, 0, "A1"), number(100.0));
     assert_eq!(value_at(&state, 0, "A3"), number(100.0 + 0.9144));
 
-    redo_impl(&state).unwrap();
+    state.redo().unwrap();
     assert_eq!(value_at(&state, 0, "A3"), number(200.0 + 0.9144));
-    redo_impl(&state).unwrap();
+    state.redo().unwrap();
     assert_eq!(value_at(&state, 1, "A1"), number(45.0));
 }
 
@@ -373,7 +366,7 @@ fn a_failed_command_adds_no_step_and_keeps_the_redo_steps() {
     let state = fixture();
     set(&state, "D1", "1");
     set(&state, "D2", "2");
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     let expected = history(&state);
     assert_eq!(expected.undo_label.as_deref(), Some("Edit D1"));
     assert_eq!(expected.redo_label.as_deref(), Some("Edit D2"));
@@ -383,7 +376,7 @@ fn a_failed_command_adds_no_step_and_keeps_the_redo_steps() {
         (
             "a formula that does not parse",
             Box::new(|s| {
-                set_cell_impl(s, None, "E1".into(), "=1 +".into())
+                s.set_cell(None, "E1".into(), "=1 +".into(), None)
                     .unwrap_err()
                     .kind
             }),
@@ -391,7 +384,7 @@ fn a_failed_command_adds_no_step_and_keeps_the_redo_steps() {
         (
             "a circular formula",
             Box::new(|s| {
-                set_cell_impl(s, None, "A1".into(), "=A3".into())
+                s.set_cell(None, "A1".into(), "=A3".into(), None)
                     .unwrap_err()
                     .kind
             }),
@@ -399,7 +392,7 @@ fn a_failed_command_adds_no_step_and_keeps_the_redo_steps() {
         (
             "a bad address",
             Box::new(|s| {
-                set_cell_impl(s, None, "1A".into(), "5".into())
+                s.set_cell(None, "1A".into(), "5".into(), None)
                     .unwrap_err()
                     .kind
             }),
@@ -407,50 +400,46 @@ fn a_failed_command_adds_no_step_and_keeps_the_redo_steps() {
         (
             "a label naming another cell",
             Box::new(|s| {
-                set_cell_impl(s, None, "E1".into(), "price: 1".into())
+                s.set_cell(None, "E1".into(), "price: 1".into(), None)
                     .unwrap_err()
                     .kind
             }),
         ),
         (
             "a sheet name in use",
-            Box::new(|s| rename_sheet_impl(s, 0, "sheet2".into()).unwrap_err().kind),
+            Box::new(|s| s.rename_sheet(0, "sheet2".into()).unwrap_err().kind),
         ),
         (
             "an existing name",
             Box::new(|s| {
-                create_named_range_impl(s, "price".into(), 0, "A1".into())
+                s.create_named_range("price".into(), 0, "A1".into())
                     .unwrap_err()
                     .kind
             }),
         ),
         (
             "a missing name",
-            Box::new(|s| delete_named_range_impl(s, "nope".into()).unwrap_err().kind),
+            Box::new(|s| s.delete_named_range("nope".into()).unwrap_err().kind),
         ),
         (
             "row 0",
-            Box::new(|s| delete_row_impl(s, None, 0).unwrap_err().kind),
+            Box::new(|s| s.delete_row(None, 0).unwrap_err().kind),
         ),
         (
             "a missing sheet",
             Box::new(|s| {
-                set_column_width_impl(s, Some(9), "A".into(), 1.0)
+                s.set_column_width(Some(9), "A".into(), 1.0)
                     .unwrap_err()
                     .kind
             }),
         ),
         (
             "a bad display mode",
-            Box::new(|s| set_display_mode_impl(s, "Martian".into()).unwrap_err().kind),
+            Box::new(|s| s.set_display_mode("Martian".into()).unwrap_err().kind),
         ),
         (
             "a zero currency rate",
-            Box::new(|s| {
-                set_currency_rate_impl(s, "EUR".into(), 0.0)
-                    .unwrap_err()
-                    .kind
-            }),
+            Box::new(|s| s.set_currency_rate("EUR".into(), 0.0).unwrap_err().kind),
         ),
     ];
     for (what, fail) in failures {
@@ -462,9 +451,9 @@ fn a_failed_command_adds_no_step_and_keeps_the_redo_steps() {
 
     // Deleting the last sheet fails too.
     let single = AppState::default();
-    create_workbook_impl(&single, "one".into()).unwrap();
+    single.create_workbook("one".into()).unwrap();
     assert_eq!(
-        delete_sheet_impl(&single, 0).unwrap_err().kind,
+        single.delete_sheet(0).unwrap_err().kind,
         ErrorKind::InvalidInput
     );
     assert!(!history(&single).can_undo);
@@ -474,10 +463,12 @@ fn a_failed_command_adds_no_step_and_keeps_the_redo_steps() {
 fn a_command_that_changes_nothing_adds_no_step() {
     let state = fixture();
     let expected = history(&state);
-    set_display_mode_impl(&state, "AsEntered".into()).unwrap();
-    let preferences = get_unit_preferences_impl(&state).unwrap();
-    update_unit_preferences_impl(&state, preferences).unwrap();
-    rename_named_range_impl(&state, "price".into(), "price".into()).unwrap();
+    state.set_display_mode("AsEntered".into()).unwrap();
+    let preferences = state.get_unit_preferences().unwrap();
+    state.update_unit_preferences(preferences).unwrap();
+    state
+        .rename_named_range("price".into(), "price".into())
+        .unwrap();
     assert_eq!(history(&state), expected);
 }
 
@@ -485,20 +476,20 @@ fn a_command_that_changes_nothing_adds_no_step() {
 fn switching_sheets_is_not_undoable() {
     let state = fixture();
     let expected = history(&state);
-    set_active_sheet_impl(&state, 1).unwrap();
-    set_active_sheet_impl(&state, 0).unwrap();
+    state.set_active_sheet(1).unwrap();
+    state.set_active_sheet(0).unwrap();
     assert_eq!(history(&state), expected);
 }
 
 #[test]
 fn undo_past_the_start_and_redo_past_the_end_are_typed_errors() {
     let state = AppState::default();
-    assert_eq!(undo_impl(&state).unwrap_err().kind, ErrorKind::NoWorkbook);
+    assert_eq!(state.undo().unwrap_err().kind, ErrorKind::NoWorkbook);
     assert_eq!(
-        get_history_state_impl(&state).unwrap_err().kind,
+        state.get_history_state().unwrap_err().kind,
         ErrorKind::NoWorkbook
     );
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     assert_eq!(
         history(&state),
         HistoryState {
@@ -509,10 +500,10 @@ fn undo_past_the_start_and_redo_past_the_end_are_typed_errors() {
         }
     );
 
-    let error = undo_impl(&state).unwrap_err();
+    let error = state.undo().unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidInput);
     assert_eq!(error.message, "Nothing to undo");
-    let error = redo_impl(&state).unwrap_err();
+    let error = state.redo().unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidInput);
     assert_eq!(error.message, "Nothing to redo");
     assert_eq!(
@@ -521,19 +512,19 @@ fn undo_past_the_start_and_redo_past_the_end_are_typed_errors() {
     );
 
     set(&state, "A1", "1");
-    undo_impl(&state).unwrap();
-    assert_eq!(undo_impl(&state).unwrap_err().message, "Nothing to undo");
-    redo_impl(&state).unwrap();
-    assert_eq!(redo_impl(&state).unwrap_err().message, "Nothing to redo");
+    state.undo().unwrap();
+    assert_eq!(state.undo().unwrap_err().message, "Nothing to undo");
+    state.redo().unwrap();
+    assert_eq!(state.redo().unwrap_err().message, "Nothing to redo");
     assert_eq!(value_at(&state, 0, "A1"), number(1.0));
 }
 
 #[test]
 fn the_history_state_names_the_next_steps() {
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     set(&state, "b3", "5 m");
-    insert_row_before_impl(&state, None, 4).unwrap();
+    state.insert_row_before(None, 4).unwrap();
     assert_eq!(
         history(&state),
         HistoryState {
@@ -543,7 +534,7 @@ fn the_history_state_names_the_next_steps() {
             redo_label: None,
         }
     );
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert_eq!(
         history(&state),
         HistoryState {
@@ -581,21 +572,21 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn new_and_load_clear_the_history() {
     let state = fixture();
     assert!(history(&state).can_undo);
-    create_workbook_impl(&state, "new".into()).unwrap();
+    state.create_workbook("new".into()).unwrap();
     assert!(!history(&state).can_undo);
 
     let dir = temp_dir("load");
     let path = dir.join("book.usheet").to_string_lossy().to_string();
     set(&state, "A1", "1");
-    save_workbook_impl(&state, path.clone()).unwrap();
+    state.save_workbook(path.clone()).unwrap();
     set(&state, "A1", "2");
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert!(history(&state).can_undo && history(&state).can_redo);
 
-    load_workbook_impl(&state, path).unwrap();
+    state.load_workbook(path).unwrap();
     let after_load = history(&state);
     assert!(!after_load.can_undo && !after_load.can_redo);
-    assert_eq!(undo_impl(&state).unwrap_err().message, "Nothing to undo");
+    assert_eq!(state.undo().unwrap_err().message, "Nothing to undo");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -604,18 +595,18 @@ fn saving_keeps_the_history_and_undo_after_a_save_is_unsaved() {
     let dir = temp_dir("save");
     let path = dir.join("book.usheet").to_string_lossy().to_string();
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     set(&state, "A1", "1 m");
     set(&state, "A2", "=A1 * 3");
-    save_workbook_impl(&state, path.clone()).unwrap();
+    state.save_workbook(path.clone()).unwrap();
     assert!(!is_dirty(&state));
     assert_eq!(history(&state).undo_label.as_deref(), Some("Edit A2"));
 
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert!(is_dirty(&state), "the workbook now differs from the file");
-    save_workbook_impl(&state, path.clone()).unwrap();
+    state.save_workbook(path.clone()).unwrap();
     assert!(!is_dirty(&state));
-    redo_impl(&state).unwrap();
+    state.redo().unwrap();
     assert!(is_dirty(&state), "redo after a save is unsaved too");
     assert_eq!(value_at(&state, 0, "A2"), number(3.0));
     let _ = std::fs::remove_dir_all(dir);
@@ -623,15 +614,18 @@ fn saving_keeps_the_history_and_undo_after_a_save_is_unsaved() {
 
 #[test]
 fn undo_restores_a_loaded_example_exactly() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    // The repository's example workbooks (the files the app bundles).
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let state = AppState::default();
     let path = dir.join("construction_estimator.usheet");
-    load_workbook_impl(&state, path.to_string_lossy().to_string()).unwrap();
+    state
+        .load_workbook(path.to_string_lossy().to_string())
+        .unwrap();
     let loaded = picture(&state);
     set(&state, "A1", "changed");
-    insert_row_before_impl(&state, None, 2).unwrap();
-    undo_impl(&state).unwrap();
-    undo_impl(&state).unwrap();
+    state.insert_row_before(None, 2).unwrap();
+    state.undo().unwrap();
+    state.undo().unwrap();
     assert_eq!(picture(&state), loaded);
 }
 
@@ -640,17 +634,17 @@ fn undo_restores_a_loaded_example_exactly() {
 #[test]
 fn only_the_last_100_steps_are_kept() {
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     for i in 1..=150 {
         set(&state, "A1", &i.to_string());
     }
     for _ in 0..100 {
-        undo_impl(&state).unwrap();
+        state.undo().unwrap();
     }
-    assert_eq!(undo_impl(&state).unwrap_err().message, "Nothing to undo");
+    assert_eq!(state.undo().unwrap_err().message, "Nothing to undo");
     assert_eq!(value_at(&state, 0, "A1"), number(50.0));
     for _ in 0..100 {
-        redo_impl(&state).unwrap();
+        state.redo().unwrap();
     }
     assert_eq!(value_at(&state, 0, "A1"), number(150.0));
 }
@@ -709,23 +703,24 @@ fn op() -> impl Strategy<Value = Op> {
 /// expected and add no step.
 fn apply(state: &AppState, op: &Op) {
     let _ = match op {
-        Op::Set(c, r, v) => set_cell_impl(
-            state,
-            None,
-            format!("{}{}", COLUMNS[*c], r),
-            CONTENTS[*v].to_string(),
-        )
-        .map(|_| ()),
-        Op::InsertRow(r) => insert_row_before_impl(state, None, *r),
-        Op::DeleteRow(r) => delete_row_impl(state, None, *r),
-        Op::InsertColumn(c) => insert_column_after_impl(state, None, COLUMNS[*c].into()),
-        Op::DeleteColumn(c) => delete_column_impl(state, None, COLUMNS[*c].into()),
-        Op::AddSheet => add_sheet_impl(state).map(|_| ()),
+        Op::Set(c, r, v) => state
+            .set_cell(
+                None,
+                format!("{}{}", COLUMNS[*c], r),
+                CONTENTS[*v].to_string(),
+                None,
+            )
+            .map(|_| ()),
+        Op::InsertRow(r) => state.insert_row_before(None, *r),
+        Op::DeleteRow(r) => state.delete_row(None, *r),
+        Op::InsertColumn(c) => state.insert_column_after(None, COLUMNS[*c].into()),
+        Op::DeleteColumn(c) => state.delete_column(None, COLUMNS[*c].into()),
+        Op::AddSheet => state.add_sheet().map(|_| ()),
         Op::Name(n, c, r) => {
-            create_named_range_impl(state, NAMES[*n].into(), 0, format!("{}{}", COLUMNS[*c], r))
+            state.create_named_range(NAMES[*n].into(), 0, format!("{}{}", COLUMNS[*c], r))
         }
-        Op::Width(c, w) => set_column_width_impl(state, None, COLUMNS[*c].into(), f64::from(*w)),
-        Op::Display(m) => set_display_mode_impl(state, MODES[*m].into()),
+        Op::Width(c, w) => state.set_column_width(None, COLUMNS[*c].into(), f64::from(*w)),
+        Op::Display(m) => state.set_display_mode(MODES[*m].into()),
     };
 }
 
@@ -739,7 +734,7 @@ proptest! {
         ops in prop::collection::vec(op(), 1..25)
     ) {
         let state = AppState::default();
-        create_workbook_impl(&state, "run".into()).unwrap();
+        state.create_workbook("run".into()).unwrap();
         set(&state, "A1", "1 m");
         set(&state, "B2", "=A1 * 4");
         let start = picture(&state);
@@ -756,13 +751,13 @@ proptest! {
         let end = picture(&state);
 
         for _ in 0..steps {
-            undo_impl(&state).unwrap();
+            state.undo().unwrap();
         }
         prop_assert_eq!(picture(&state), start);
 
         prop_assert_eq!(history(&state).undo_label, Some("Edit B2".to_string()));
         for _ in 0..steps {
-            redo_impl(&state).unwrap();
+            state.redo().unwrap();
         }
         prop_assert!(!history(&state).can_redo);
         prop_assert_eq!(picture(&state), end);

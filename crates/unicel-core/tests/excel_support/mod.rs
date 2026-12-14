@@ -3,15 +3,15 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::formula::{Arity, FunctionRegistry};
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{parse_unit, BaseDimension, Unit, UnitLibrary};
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::{
+use unicel_core::cell::Cell;
+use unicel_core::formats::excel::{
     evaluate_excel_formula, plan_export, ExportPlan, ExportValue, PlainError, PlannedCell,
     Translation,
 };
+use unicel_core::formula::{Arity, FunctionRegistry};
+use unicel_core::table::CellAddr;
+use unicel_core::units::{parse_unit, BaseDimension, Unit, UnitLibrary};
+use unicel_core::workbook::Workbook;
 
 /// A unit parsed the way cell input parses it.
 pub fn unit(symbol: &str) -> Unit {
@@ -172,7 +172,7 @@ pub fn close(a: f64, b: f64) -> bool {
 
 fn agrees(
     expected: &ExportValue,
-    outcome: &Result<unicel_lib::core::formula::EvalResult, PlainError>,
+    outcome: &Result<unicel_core::formula::EvalResult, PlainError>,
 ) -> bool {
     match (expected, outcome) {
         (ExportValue::Number(a), Ok(r)) => r.as_number().is_some_and(|b| close(*a, b)),
@@ -550,7 +550,8 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
 
 /// Load, recalculate and plan the example workbooks.
 pub fn example_plans() -> Vec<(String, ExportPlan)> {
-    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    // The repository's example workbooks (the files the app bundles).
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut paths: Vec<_> = std::fs::read_dir(&examples)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -560,13 +561,13 @@ pub fn example_plans() -> Vec<(String, ExportPlan)> {
     paths
         .into_iter()
         .map(|path| {
-            let mut workbook = unicel_lib::formats::WorkbookFile::load_from_file(&path)
+            let mut workbook = unicel_core::formats::WorkbookFile::load_from_file(&path)
                 .unwrap()
                 .to_workbook()
                 .unwrap();
             recalculate(&mut workbook);
             let name = path.file_stem().unwrap().to_string_lossy().to_string();
-            (name, unicel_lib::formats::excel::plan_export(&workbook))
+            (name, unicel_core::formats::excel::plan_export(&workbook))
         })
         .collect()
 }

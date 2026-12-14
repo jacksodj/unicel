@@ -1,7 +1,7 @@
 // Test SUM function recalculation
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::{CellAddr, Sheet};
-use unicel_lib::core::units::{BaseDimension, Unit};
+use unicel_core::cell::Cell;
+use unicel_core::table::{CellAddr, Sheet};
+use unicel_core::units::{BaseDimension, Unit};
 
 fn main() {
     println!("Testing SUM recalculation...\n");

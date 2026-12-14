@@ -11,7 +11,7 @@
 //! way here as in a formula.
 //!
 //! The conversion itself is the unit conversion service
-//! ([`crate::core::units::Converter`]), the same one formulas use; this
+//! ([`crate::units::Converter`]), the same one formulas use; this
 //! module only chooses the unit to show and the rates to convert with.
 //!
 //! **Currency rates.** Display converts with [`display_converter`]: the
@@ -22,11 +22,11 @@
 //! is given the workbook's preferences), so a displayed value and a formula
 //! over the same cells agree; changing a rate recalculates the workbook.
 
-use crate::core::settings::UnitPreferences;
-use crate::core::units::{
+use crate::settings::UnitPreferences;
+use crate::units::{
     symbol_dimension, BaseDimension, Converter, RateSource, UnitLibrary, UnitTerm, UnitTerms,
 };
-use crate::core::workbook::DisplayPreference;
+use crate::workbook::DisplayPreference;
 
 impl RateSource for UnitPreferences {
     /// The workbook's rate for a currency (units per US dollar), used by

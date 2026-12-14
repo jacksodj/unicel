@@ -1,9 +1,9 @@
 // Tests for conversion-aware arithmetic
 // Tests the critical TB/GB cross-scale multiplication and GB cancellation issues
 
-use unicel_lib::core::formula::ast::Expr;
-use unicel_lib::core::formula::evaluator::{EvalValue, Evaluator};
-use unicel_lib::core::units::UnitLibrary;
+use unicel_core::formula::ast::Expr;
+use unicel_core::formula::evaluator::{EvalValue, Evaluator};
+use unicel_core::units::UnitLibrary;
 
 #[test]
 fn test_tb_times_dollar_per_gb() {
@@ -223,7 +223,7 @@ fn test_hour_times_gb_per_hour() {
 
 #[test]
 fn a_cancelled_currency_rate_is_still_a_currency() {
-    use unicel_lib::core::formula::{parse_formula, Evaluator};
+    use unicel_core::formula::{parse_formula, Evaluator};
     let library = UnitLibrary::new();
     let eval = |formula: &str| {
         Evaluator::new(&library)

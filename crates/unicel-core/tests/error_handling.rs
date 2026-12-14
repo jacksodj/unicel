@@ -8,11 +8,11 @@
 
 use std::fs;
 use std::path::PathBuf;
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::{CellAddr, Sheet};
-use unicel_lib::core::units::{BaseDimension, Unit};
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::json::WorkbookFile;
+use unicel_core::cell::Cell;
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::table::{CellAddr, Sheet};
+use unicel_core::units::{BaseDimension, Unit};
+use unicel_core::workbook::Workbook;
 
 /// Helper to create a temporary test file path
 fn temp_test_path(name: &str) -> PathBuf {

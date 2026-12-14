@@ -2,7 +2,7 @@
 
 use super::plan::{ExportPlan, ExportValue, PlannedCell};
 use super::ExcelError;
-use crate::core::cell::boolean_text;
+use crate::cell::boolean_text;
 use rust_xlsxwriter::{Color, Format, Formula, Note, Workbook as XlsxWorkbook, Worksheet};
 use std::path::Path;
 

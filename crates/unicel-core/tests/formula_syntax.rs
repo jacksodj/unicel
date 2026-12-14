@@ -1,7 +1,7 @@
 //! Formula syntax: operator precedence, literals, and print/parse round trips.
 
-use unicel_lib::core::formula::{parse_formula, EvalError, EvalResult, Evaluator};
-use unicel_lib::core::units::UnitLibrary;
+use unicel_core::formula::{parse_formula, EvalError, EvalResult, Evaluator};
+use unicel_core::units::UnitLibrary;
 
 fn eval(formula: &str) -> Result<EvalResult, EvalError> {
     let library = UnitLibrary::new();

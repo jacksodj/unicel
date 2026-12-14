@@ -29,12 +29,12 @@
 //! time. A cell holding the result shows it as ISO text.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::value::{EvalError, EvalResult, EvalValue};
-use crate::core::units::Unit;
+use crate::formula::ast::Expr;
+use crate::formula::value::{EvalError, EvalResult, EvalValue};
+use crate::units::Unit;
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime};
 
-use crate::core::value_format::{NumberFormat, MAX_SERIAL};
+use crate::value_format::{NumberFormat, MAX_SERIAL};
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
 const SERIAL_RESULT: &str = "Dimensionless serial day number, shown as a date (yyyy-mm-dd).";
@@ -221,7 +221,7 @@ fn epoch() -> NaiveDate {
 /// The serial Excel gives its fictitious 1900-02-29.
 const LEAP_1900: i64 = 60;
 
-pub(super) use crate::core::value_format::serial_to_ymd;
+pub(super) use crate::value_format::serial_to_ymd;
 
 /// Excel's `#NUM!`.
 fn num_error(message: String) -> EvalError {

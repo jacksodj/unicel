@@ -10,9 +10,9 @@
 //!    formula, a number with an optional unit, a percentage, a currency
 //!    amount, or text.
 
-use crate::core::cell::Cell;
-use crate::core::units::{parse_unit_lenient, BaseDimension, Unit, UnitLibrary};
-use crate::core::value_format::{parse_date_input, NumberFormat};
+use crate::cell::Cell;
+use crate::units::{parse_unit_lenient, BaseDimension, Unit, UnitLibrary};
+use crate::value_format::{parse_date_input, NumberFormat};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -529,10 +529,7 @@ mod tests {
         let library = UnitLibrary::new();
         for text in ["m^2", "kg*m/s^2", "USD/GB/month", "1/ft^2", "mi/hr^2"] {
             let (_, unit) = number(&format!("5 {}", text));
-            assert_eq!(
-                unit,
-                crate::core::units::parse_unit(text, &library).unwrap()
-            );
+            assert_eq!(unit, crate::units::parse_unit(text, &library).unwrap());
         }
         // Whitespace inside a unit is normalised.
         assert_eq!(number("15 $ / ft").1.canonical(), "$/ft");
@@ -575,7 +572,7 @@ mod tests {
         let library = UnitLibrary::new();
         let cell = if previous.starts_with('=') {
             let mut cell = Cell::with_formula(previous);
-            cell.set_value(crate::core::cell::CellValue::Number(3.0));
+            cell.set_value(crate::cell::CellValue::Number(3.0));
             cell.set_storage_unit(Unit::simple("m", BaseDimension::Length));
             cell
         } else {

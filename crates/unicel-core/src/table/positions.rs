@@ -19,7 +19,7 @@
 //! take 1.4 s in a debug build, all of it in those seeks). In column-major
 //! order the same scan is one contiguous walk.
 
-use crate::core::address::{CellAddr, CellRange};
+use crate::address::{CellAddr, CellRange};
 use std::collections::btree_map;
 use std::collections::{BTreeMap, HashMap};
 

@@ -8,11 +8,11 @@
 // - Percentage calculations
 
 use std::path::PathBuf;
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{BaseDimension, Unit};
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::json::WorkbookFile;
+use unicel_core::cell::Cell;
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::table::CellAddr;
+use unicel_core::units::{BaseDimension, Unit};
+use unicel_core::workbook::Workbook;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut workbook = Workbook::new("Investment Portfolio Tracker");

@@ -4,14 +4,14 @@
 //! here, so one shape is used everywhere. `docs/MCP_SERVER.md` documents the
 //! shapes.
 
-use crate::core::{
+use serde_json::{json, Map, Value};
+use unicel_core::{
     cell::{Cell, CellValue},
     display::{date_text, display_text},
     table::{CellAddr, Sheet},
     units::{BaseDimension, Dimension, UnitLibrary},
     workbook::{DisplayPreference, Workbook},
 };
-use serde_json::{json, Map, Value};
 
 /// A cell as `read_cell` returns it:
 /// `{cell_ref, value, unit: {canonical, dimension, display}, formula,
@@ -241,7 +241,7 @@ fn base_dimension_name(base: &BaseDimension) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::units::{parse_unit, parse_unit_lenient};
+    use unicel_core::units::{parse_unit, parse_unit_lenient};
 
     fn name_of(text: &str) -> String {
         let library = UnitLibrary::new();

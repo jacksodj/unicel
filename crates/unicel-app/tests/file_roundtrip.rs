@@ -4,16 +4,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use unicel_lib::commands::workbook::{
-    add_sheet_impl, create_named_range_impl, create_workbook_impl, delete_row_impl,
-    get_load_warnings_impl, get_sheet_cells_impl, get_workbook_info_impl, load_workbook_impl,
-    rename_sheet_impl, save_workbook_impl, set_cell_impl, set_column_width_impl, AppState,
-    CellValueData,
-};
-use unicel_lib::core::cell::CellValue;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::json::{check_format_version, LoadWarning, WorkbookFile};
+use unicel_app::{AppState, CellValueData};
+use unicel_core::cell::CellValue;
+use unicel_core::formats::json::{check_format_version, LoadWarning, WorkbookFile};
+use unicel_core::table::CellAddr;
+use unicel_core::workbook::Workbook;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -31,7 +26,8 @@ fn path_string(path: &Path) -> String {
 }
 
 fn number(state: &AppState, a1: &str) -> Option<f64> {
-    get_sheet_cells_impl(state, None)
+    state
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .find(|(a, _)| a == a1)
@@ -74,17 +70,23 @@ fn after_loading_a_file_formulas_using_a_name_follow_the_named_cell() {
     let path = dir.join("names.usheet");
 
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "5".into()).unwrap();
-    create_named_range_impl(&state, "x".into(), 0, "A1".into()).unwrap();
-    set_cell_impl(&state, None, "B1".into(), "=x * 2".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state.set_cell(None, "A1".into(), "5".into(), None).unwrap();
+    state
+        .create_named_range("x".into(), 0, "A1".into())
+        .unwrap();
+    state
+        .set_cell(None, "B1".into(), "=x * 2".into(), None)
+        .unwrap();
     assert_eq!(number(&state, "B1"), Some(10.0));
-    save_workbook_impl(&state, path_string(&path)).unwrap();
+    state.save_workbook(path_string(&path)).unwrap();
 
     let loaded = AppState::default();
-    load_workbook_impl(&loaded, path_string(&path)).unwrap();
-    assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
-    set_cell_impl(&loaded, None, "A1".into(), "7".into()).unwrap();
+    loaded.load_workbook(path_string(&path)).unwrap();
+    assert!(loaded.get_load_warnings().unwrap().is_empty());
+    loaded
+        .set_cell(None, "A1".into(), "7".into(), None)
+        .unwrap();
     assert_eq!(number(&loaded, "B1"), Some(14.0));
 
     let _ = std::fs::remove_dir_all(dir);
@@ -97,7 +99,7 @@ fn after_loading_a_name_on_one_sheet_drives_formulas_on_another() {
     wb.set_cell(
         0,
         CellAddr::parse("A1").unwrap(),
-        unicel_lib::core::cell::Cell::new(2.0, unicel_lib::core::units::Unit::dimensionless()),
+        unicel_core::cell::Cell::new(2.0, unicel_core::units::Unit::dimensionless()),
     )
     .unwrap();
     wb.create_named_range("rate", 0, CellAddr::parse("A1").unwrap())
@@ -105,7 +107,7 @@ fn after_loading_a_name_on_one_sheet_drives_formulas_on_another() {
     wb.set_cell(
         1,
         CellAddr::parse("A1").unwrap(),
-        unicel_lib::core::cell::Cell::with_formula("=rate * 100"),
+        unicel_core::cell::Cell::with_formula("=rate * 100"),
     )
     .unwrap();
     let json = WorkbookFile::from_workbook(&wb).to_json().unwrap();
@@ -119,7 +121,7 @@ fn after_loading_a_name_on_one_sheet_drives_formulas_on_another() {
         .set_cell(
             0,
             CellAddr::parse("A1").unwrap(),
-            unicel_lib::core::cell::Cell::new(3.0, unicel_lib::core::units::Unit::dimensionless()),
+            unicel_core::cell::Cell::new(3.0, unicel_core::units::Unit::dimensionless()),
         )
         .unwrap();
     let total = loaded
@@ -145,12 +147,14 @@ fn formulas_that_read_other_sheets_round_trip_whatever_the_sheet_order() {
     let path = dir.join("cross.usheet");
 
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    add_sheet_impl(&state).unwrap();
-    add_sheet_impl(&state).unwrap();
-    rename_sheet_impl(&state, 2, "Last Sheet".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state.add_sheet().unwrap();
+    state.add_sheet().unwrap();
+    state.rename_sheet(2, "Last Sheet".into()).unwrap();
     let set = |sheet: usize, a1: &str, text: &str| {
-        set_cell_impl(&state, Some(sheet), a1.into(), text.into()).unwrap();
+        state
+            .set_cell(Some(sheet), a1.into(), text.into(), None)
+            .unwrap();
     };
     // Sheet1 reads sheets that come after it; the last reads the first.
     set(0, "A1", "=SUM(Sheet2!A1:A3) + 'Last Sheet'!B1");
@@ -163,25 +167,29 @@ fn formulas_that_read_other_sheets_round_trip_whatever_the_sheet_order() {
     set(2, "B2", "=Sheet1!B1 + Sheet2!A1");
     let before = state.with_workbook(|wb| Ok(snapshot(wb))).unwrap();
     assert_eq!(number(&state, "A1"), Some(5.6));
-    save_workbook_impl(&state, path_string(&path)).unwrap();
+    state.save_workbook(path_string(&path)).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert!(saved.contains("=SUM(Sheet2!A1:A3) + 'Last Sheet'!B1"));
 
     let loaded = AppState::default();
-    load_workbook_impl(&loaded, path_string(&path)).unwrap();
-    assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
+    loaded.load_workbook(path_string(&path)).unwrap();
+    assert!(loaded.get_load_warnings().unwrap().is_empty());
     let after = loaded.with_workbook(|wb| Ok(snapshot(wb))).unwrap();
     assert_eq!(after, before);
 
     // Still connected across sheets after the load.
-    set_cell_impl(&loaded, Some(1), "A1".into(), "2 m".into()).unwrap();
+    loaded
+        .set_cell(Some(1), "A1".into(), "2 m".into(), None)
+        .unwrap();
     assert_eq!(number(&loaded, "A1"), Some(6.6));
     assert_eq!(number(&loaded, "A2"), Some(12.0));
 
     // Saving the loaded workbook again writes the same sheets.
     let again = dir.join("again.usheet");
-    set_cell_impl(&loaded, Some(1), "A1".into(), "1 m".into()).unwrap();
-    save_workbook_impl(&loaded, path_string(&again)).unwrap();
+    loaded
+        .set_cell(Some(1), "A1".into(), "1 m".into(), None)
+        .unwrap();
+    loaded.save_workbook(path_string(&again)).unwrap();
     let sheets = |path: &Path| {
         let json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -294,13 +302,13 @@ fn load_workbook_keeps_the_warnings_for_the_frontend() {
     std::fs::write(&path, damaged_file()).unwrap();
 
     let state = AppState::default();
-    load_workbook_impl(&state, path_string(&path)).unwrap();
-    let warnings = get_load_warnings_impl(&state).unwrap();
+    state.load_workbook(path_string(&path)).unwrap();
+    let warnings = state.get_load_warnings().unwrap();
     assert!(warnings.len() >= 6, "{warnings:#?}");
 
     // A new workbook clears them.
-    create_workbook_impl(&state, "fresh".into()).unwrap();
-    assert!(get_load_warnings_impl(&state).unwrap().is_empty());
+    state.create_workbook("fresh".into()).unwrap();
+    assert!(state.get_load_warnings().unwrap().is_empty());
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -328,7 +336,7 @@ fn saving_replaces_an_existing_file_and_leaves_no_temporary_files() {
     wb.set_cell(
         0,
         CellAddr::parse("A1").unwrap(),
-        unicel_lib::core::cell::Cell::new(42.0, unicel_lib::core::units::Unit::dimensionless()),
+        unicel_core::cell::Cell::new(42.0, unicel_core::units::Unit::dimensionless()),
     )
     .unwrap();
     WorkbookFile::from_workbook(&wb)
@@ -427,7 +435,7 @@ fn saving_keeps_the_original_creation_time_and_writes_the_current_version() {
 // ---------------------------------------------------------------------------
 
 fn is_dirty(state: &AppState) -> bool {
-    get_workbook_info_impl(state).unwrap().is_dirty
+    state.get_workbook_info().unwrap().is_dirty
 }
 
 #[test]
@@ -436,24 +444,26 @@ fn the_dirty_flag_follows_edits_saves_and_loads() {
     let path = dir.join("dirty.usheet");
 
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     assert!(!is_dirty(&state));
 
-    set_cell_impl(&state, None, "A1".into(), "5 m".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "5 m".into(), None)
+        .unwrap();
     assert!(is_dirty(&state), "editing a cell marks the workbook dirty");
 
-    save_workbook_impl(&state, path_string(&path)).unwrap();
+    state.save_workbook(path_string(&path)).unwrap();
     assert!(!is_dirty(&state), "saving marks it clean");
 
-    set_column_width_impl(&state, None, "A".into(), 120.0).unwrap();
+    state.set_column_width(None, "A".into(), 120.0).unwrap();
     assert!(is_dirty(&state), "resizing a column is an unsaved change");
-    save_workbook_impl(&state, path_string(&path)).unwrap();
+    state.save_workbook(path_string(&path)).unwrap();
 
-    delete_row_impl(&state, None, 3).unwrap();
+    state.delete_row(None, 3).unwrap();
     assert!(is_dirty(&state), "a structural edit marks it dirty");
 
     let loaded = AppState::default();
-    load_workbook_impl(&loaded, path_string(&path)).unwrap();
+    loaded.load_workbook(path_string(&path)).unwrap();
     assert!(!is_dirty(&loaded), "a freshly loaded workbook is clean");
 
     let _ = std::fs::remove_dir_all(dir);
@@ -541,7 +551,8 @@ fn snapshot(wb: &Workbook) -> (Vec<SheetSnapshot>, BTreeMap<String, (usize, Stri
 
 #[test]
 fn every_example_workbook_loads_without_warnings_and_round_trips() {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    // The repository's example workbooks (the files the app bundles).
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&examples)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -644,11 +655,17 @@ fn booleans_round_trip_through_a_file() {
     let dir = temp_dir("booleans");
     let path = dir.join("flags.usheet");
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "TRUE".into()).unwrap();
-    set_cell_impl(&state, None, "A2".into(), "false".into()).unwrap();
-    set_cell_impl(&state, None, "A3".into(), "=OR(A1, A2)".into()).unwrap();
-    save_workbook_impl(&state, path_string(&path)).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "TRUE".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A2".into(), "false".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A3".into(), "=OR(A1, A2)".into(), None)
+        .unwrap();
+    state.save_workbook(path_string(&path)).unwrap();
 
     let text = std::fs::read_to_string(&path).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -659,9 +676,10 @@ fn booleans_round_trip_through_a_file() {
     );
 
     let loaded = AppState::default();
-    load_workbook_impl(&loaded, path_string(&path)).unwrap();
-    assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
-    let values: BTreeMap<String, CellValueData> = get_sheet_cells_impl(&loaded, None)
+    loaded.load_workbook(path_string(&path)).unwrap();
+    assert!(loaded.get_load_warnings().unwrap().is_empty());
+    let values: BTreeMap<String, CellValueData> = loaded
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .map(|(a, d)| (a, d.value))
@@ -692,12 +710,18 @@ fn date_formats_round_trip_through_a_file() {
     let dir = temp_dir("date_formats");
     let path = dir.join("dates.usheet");
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "2024-01-31".into()).unwrap();
-    set_cell_impl(&state, None, "A2".into(), "=A1 + 1".into()).unwrap();
-    set_cell_impl(&state, None, "A3".into(), "08:15".into()).unwrap();
-    set_cell_impl(&state, None, "A4".into(), "7".into()).unwrap();
-    save_workbook_impl(&state, path_string(&path)).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "2024-01-31".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A2".into(), "=A1 + 1".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A3".into(), "08:15".into(), None)
+        .unwrap();
+    state.set_cell(None, "A4".into(), "7".into(), None).unwrap();
+    state.save_workbook(path_string(&path)).unwrap();
 
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -708,8 +732,9 @@ fn date_formats_round_trip_through_a_file() {
     assert!(cells["A4"].get("format").is_none());
 
     let loaded = AppState::default();
-    load_workbook_impl(&loaded, path_string(&path)).unwrap();
-    let shown: BTreeMap<String, String> = get_sheet_cells_impl(&loaded, None)
+    loaded.load_workbook(path_string(&path)).unwrap();
+    let shown: BTreeMap<String, String> = loaded
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .map(|(a, d)| (a, d.display_text))

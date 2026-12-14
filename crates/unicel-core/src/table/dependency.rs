@@ -14,7 +14,7 @@
 //! calculation order) are the same for both.
 
 use super::positions::{PositionIndex, RectangleIndex};
-use crate::core::address::{CellAddr, CellRange};
+use crate::address::{CellAddr, CellRange};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;

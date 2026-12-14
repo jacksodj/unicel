@@ -3,11 +3,11 @@ mod excel_support;
 use excel_support::{assert_fidelity, cell, formula_of, recalculate};
 use std::env;
 use std::fs;
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::Unit;
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::{export_to_excel, plan_export, ExportValue};
+use unicel_core::cell::Cell;
+use unicel_core::formats::excel::{export_to_excel, plan_export, ExportValue};
+use unicel_core::table::CellAddr;
+use unicel_core::units::Unit;
+use unicel_core::workbook::Workbook;
 
 #[test]
 fn test_excel_export_string_concatenation() {
@@ -130,7 +130,7 @@ fn test_excel_export_mixed_concatenation() {
             CellAddr::new("B", 2),
             Cell::new(
                 100.0,
-                Unit::simple("m", unicel_lib::core::units::BaseDimension::Length),
+                Unit::simple("m", unicel_core::units::BaseDimension::Length),
             ),
         )
         .unwrap();

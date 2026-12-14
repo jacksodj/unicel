@@ -8,15 +8,11 @@
 //! rates.
 
 use std::path::PathBuf;
-use unicel_lib::commands::workbook::{
-    add_sheet_impl, create_workbook_impl, get_sheet_cells_impl, get_unit_preferences_impl,
-    load_workbook_impl, redo_impl, save_workbook_impl, set_cell_impl, set_currency_rate_impl,
-    undo_impl, update_unit_preferences_impl, AppState, CellData, CellValueData,
-};
-use unicel_lib::core::cell::{Cell, CellValue};
-use unicel_lib::core::table::{CellAddr, Sheet};
-use unicel_lib::core::units::UnitLibrary;
-use unicel_lib::core::workbook::Workbook;
+use unicel_app::{AppState, CellData, CellValueData};
+use unicel_core::cell::{Cell, CellValue};
+use unicel_core::table::{CellAddr, Sheet};
+use unicel_core::units::UnitLibrary;
+use unicel_core::workbook::Workbook;
 
 /// The library's fixed rate: 1 EUR is 1.08 USD, 1 GBP is 1.27 USD.
 const LIBRARY_USD_PER_EUR: f64 = 1.08;
@@ -28,17 +24,19 @@ fn close(actual: f64, expected: f64) -> bool {
 
 fn with_workbook() -> AppState {
     let state = AppState::default();
-    create_workbook_impl(&state, "rates".into()).unwrap();
+    state.create_workbook("rates".into()).unwrap();
     state
 }
 
 fn set(state: &AppState, sheet: Option<usize>, address: &str, input: &str) {
-    set_cell_impl(state, sheet, address.into(), input.into())
+    state
+        .set_cell(sheet, address.into(), input.into(), None)
         .unwrap_or_else(|e| panic!("{address} = {input}: {e:?}"));
 }
 
 fn data(state: &AppState, sheet: Option<usize>, address: &str) -> CellData {
-    get_sheet_cells_impl(state, sheet)
+    state
+        .get_sheet_cells(sheet)
         .unwrap()
         .into_iter()
         .find(|(a, _)| a == address)
@@ -130,18 +128,18 @@ fn every_arithmetic_path_uses_the_workbooks_rate() {
     assert_every_path(&state, 1.0 / LIBRARY_USD_PER_EUR);
 
     // At 0.6 EUR per USD, 60 EUR is exactly 100 USD.
-    set_currency_rate_impl(&state, "EUR".into(), 0.6).unwrap();
+    state.set_currency_rate("EUR".into(), 0.6).unwrap();
     assert_every_path(&state, 0.6);
     assert!(boolean(&state, "C12"), "60 EUR equals 100 USD at 0.6");
 
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
     assert_every_path(&state, 0.5);
 }
 
 #[test]
 fn a_formula_entered_after_a_rate_change_uses_the_new_rate() {
     let state = with_workbook();
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
     every_path(&state);
     assert_every_path(&state, 0.5);
 }
@@ -149,10 +147,10 @@ fn a_formula_entered_after_a_rate_change_uses_the_new_rate() {
 #[test]
 fn a_currency_without_a_workbook_rate_uses_the_librarys() {
     let state = with_workbook();
-    let mut preferences = get_unit_preferences_impl(&state).unwrap();
+    let mut preferences = state.get_unit_preferences().unwrap();
     preferences.currency_rates.remove("GBP");
     preferences.currency_rates.insert("EUR".into(), 0.5);
-    update_unit_preferences_impl(&state, preferences).unwrap();
+    state.update_unit_preferences(preferences).unwrap();
 
     set(&state, None, "A1", "=$100 + 10GBP");
     assert_value(&state, None, "A1", 100.0 + 10.0 * LIBRARY_USD_PER_GBP, "$");
@@ -170,23 +168,23 @@ fn a_currency_without_a_workbook_rate_uses_the_librarys() {
 fn a_rate_change_recalculates_dependents_on_every_sheet() {
     let state = with_workbook();
     set(&state, Some(0), "A1", "10 EUR");
-    let second = add_sheet_impl(&state).unwrap();
-    let third = add_sheet_impl(&state).unwrap();
+    let second = state.add_sheet().unwrap();
+    let third = state.add_sheet().unwrap();
     set(&state, Some(second), "A1", "=$0 + Sheet1!A1");
     set(&state, Some(third), "A1", "=Sheet2!A1 * 2");
     set(&state, Some(third), "A2", "=SUM(Sheet1!A1:A1, Sheet2!A1)");
     assert_value(&state, Some(second), "A1", 10.0 * LIBRARY_USD_PER_EUR, "$");
 
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
     assert_value(&state, Some(second), "A1", 20.0, "$");
     assert_value(&state, Some(third), "A1", 40.0, "$");
     // EUR first: 10 EUR + 20 USD (10 EUR) = 20 EUR.
     assert_value(&state, Some(third), "A2", 20.0, "EUR");
 
     // Replacing the preferences whole does the same.
-    let mut preferences = get_unit_preferences_impl(&state).unwrap();
+    let mut preferences = state.get_unit_preferences().unwrap();
     preferences.currency_rates.insert("EUR".into(), 0.25);
-    update_unit_preferences_impl(&state, preferences).unwrap();
+    state.update_unit_preferences(preferences).unwrap();
     assert_value(&state, Some(second), "A1", 40.0, "$");
     assert_value(&state, Some(third), "A1", 80.0, "$");
 }
@@ -196,17 +194,18 @@ fn undo_and_redo_restore_the_rate_and_the_values() {
     let state = with_workbook();
     set(&state, None, "A1", "10 EUR");
     set(&state, None, "B1", "=$0 + A1");
-    let second = add_sheet_impl(&state).unwrap();
+    let second = state.add_sheet().unwrap();
     set(&state, Some(second), "A1", "=Sheet1!B1 * 3");
     let library_b1 = 10.0 * LIBRARY_USD_PER_EUR;
 
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
     assert_value(&state, Some(0), "B1", 20.0, "$");
     assert_value(&state, Some(second), "A1", 60.0, "$");
 
     // One step undoes the rate and every value computed from it.
-    undo_impl(&state).unwrap();
-    let rate = get_unit_preferences_impl(&state)
+    state.undo().unwrap();
+    let rate = state
+        .get_unit_preferences()
         .unwrap()
         .currency_rate("EUR")
         .unwrap();
@@ -214,22 +213,20 @@ fn undo_and_redo_restore_the_rate_and_the_values() {
     assert_value(&state, Some(0), "B1", library_b1, "$");
     assert_value(&state, Some(second), "A1", 3.0 * library_b1, "$");
 
-    redo_impl(&state).unwrap();
+    state.redo().unwrap();
     assert_eq!(
-        get_unit_preferences_impl(&state)
-            .unwrap()
-            .currency_rate("EUR"),
+        state.get_unit_preferences().unwrap().currency_rate("EUR"),
         Some(0.5)
     );
     assert_value(&state, Some(0), "B1", 20.0, "$");
     assert_value(&state, Some(second), "A1", 60.0, "$");
 
     // The same for replacing the preferences.
-    let mut preferences = get_unit_preferences_impl(&state).unwrap();
+    let mut preferences = state.get_unit_preferences().unwrap();
     preferences.currency_rates.insert("EUR".into(), 0.25);
-    update_unit_preferences_impl(&state, preferences).unwrap();
+    state.update_unit_preferences(preferences).unwrap();
     assert_value(&state, Some(second), "A1", 120.0, "$");
-    undo_impl(&state).unwrap();
+    state.undo().unwrap();
     assert_value(&state, Some(0), "B1", 20.0, "$");
     assert_value(&state, Some(second), "A1", 60.0, "$");
 }
@@ -241,13 +238,18 @@ fn a_saved_file_loads_and_recalculates_at_its_own_rates() {
     let state = with_workbook();
     set(&state, None, "A1", "10 EUR");
     set(&state, None, "B1", "=$0 + A1");
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
-    save_workbook_impl(&state, path.to_string_lossy().into_owned()).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
+    state
+        .save_workbook(path.to_string_lossy().into_owned())
+        .unwrap();
 
     let reopened = AppState::default();
-    load_workbook_impl(&reopened, path.to_string_lossy().into_owned()).unwrap();
+    reopened
+        .load_workbook(path.to_string_lossy().into_owned())
+        .unwrap();
     assert_eq!(
-        get_unit_preferences_impl(&reopened)
+        reopened
+            .get_unit_preferences()
             .unwrap()
             .currency_rate("EUR"),
         Some(0.5)
@@ -262,7 +264,9 @@ fn a_saved_file_loads_and_recalculates_at_its_own_rates() {
         serde_json::json!(0.25);
     std::fs::write(&path, serde_json::to_string(&json).unwrap()).unwrap();
     let edited = AppState::default();
-    load_workbook_impl(&edited, path.to_string_lossy().into_owned()).unwrap();
+    edited
+        .load_workbook(path.to_string_lossy().into_owned())
+        .unwrap();
     assert_value(&edited, None, "B1", 40.0, "$");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -317,8 +321,8 @@ fn a_sheet_without_a_workbook_uses_the_librarys_rates() {
     );
 }
 
-fn eur() -> unicel_lib::core::units::Unit {
-    unicel_lib::core::units::parse_unit("EUR", &UnitLibrary::new()).unwrap()
+fn eur() -> unicel_core::units::Unit {
+    unicel_core::units::parse_unit("EUR", &UnitLibrary::new()).unwrap()
 }
 
 /// The MCP conversion tools answer for the workbook the server holds, at
@@ -327,7 +331,7 @@ fn eur() -> unicel_lib::core::units::Unit {
 fn mcp_conversion_tools_use_the_workbooks_rates() {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
-    use unicel_lib::mcp::{ToolContent, ToolHandler};
+    use unicel_mcp::{ToolContent, ToolHandler};
 
     let mut workbook = Workbook::new("rates");
     let mut preferences = workbook.unit_preferences().clone();

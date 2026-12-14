@@ -1,11 +1,11 @@
 //! Information functions: type, blank and error tests, NA, N, UNIT and MAGNITUDE.
 
 use std::collections::HashMap;
-use unicel_lib::core::formula::{
+use unicel_core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::UnitLibrary;
+use unicel_core::table::CellAddr;
+use unicel_core::units::UnitLibrary;
 
 /// Cells held in a plain map.
 struct Cells(HashMap<CellAddr, CellContent>);
@@ -98,8 +98,8 @@ fn is_div0(context: &Cells, formula: &str) -> bool {
     matches!(eval(context, formula), Err(EvalError::DivisionByZero))
 }
 
-use unicel_lib::core::cell::{Cell, CellValue};
-use unicel_lib::core::table::Sheet;
+use unicel_core::cell::{Cell, CellValue};
+use unicel_core::table::Sheet;
 
 /// A1 empty, A2 a length, A3 text, A4 #DIV/0!, A5 #N/A, A6 a plain number.
 fn sample() -> Cells {

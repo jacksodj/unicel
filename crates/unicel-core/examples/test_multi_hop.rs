@@ -1,7 +1,4 @@
-use unicel_lib::{
-    core::{table::CellAddr, units::UnitLibrary},
-    formats::json::WorkbookFile,
-};
+use unicel_core::{formats::json::WorkbookFile, table::CellAddr, units::UnitLibrary};
 
 fn main() {
     println!("Testing multi-hop unit conversions...\n");

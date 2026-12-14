@@ -24,11 +24,11 @@ mod prop_support;
 
 use prop_support::unit;
 use std::time::{Duration, Instant};
-use unicel_lib::core::cell::{Cell, CellValue};
-use unicel_lib::core::formula::EvalValue;
-use unicel_lib::core::table::{CellAddr, Sheet, SheetError};
-use unicel_lib::core::units::Unit;
-use unicel_lib::core::workbook::Workbook;
+use unicel_core::cell::{Cell, CellValue};
+use unicel_core::formula::EvalValue;
+use unicel_core::table::{CellAddr, Sheet, SheetError};
+use unicel_core::units::Unit;
+use unicel_core::workbook::Workbook;
 
 fn at(text: &str) -> CellAddr {
     CellAddr::parse(text).unwrap()

@@ -9,6 +9,8 @@
 //! cannot show), the file, the MCP tools, and the Excel export's number
 //! formats read back from the written file by Gnumeric.
 
+// The engine's Excel test helpers, shared with unicel-core's export tests.
+#[path = "../../unicel-core/tests/excel_support/mod.rs"]
 mod excel_support;
 
 use excel_support::{program_on_path, scratch_dir, Book};
@@ -17,19 +19,16 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_sheet_cells_impl, load_workbook_impl, save_workbook_impl,
-    set_cell_impl, AppState,
-};
-use unicel_lib::core::cell::{Cell, CellValue, NumberFormat};
-use unicel_lib::core::cell_input::{parse_cell_entry, CellEntry};
-use unicel_lib::core::display::{display_text, edit_text};
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::UnitLibrary;
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::excel::{write_plan, WriteOptions};
-use unicel_lib::formats::json::WorkbookFile;
-use unicel_lib::mcp::{ToolContent, ToolHandler};
+use unicel_app::AppState;
+use unicel_core::cell::{Cell, CellValue, NumberFormat};
+use unicel_core::cell_input::{parse_cell_entry, CellEntry};
+use unicel_core::display::{display_text, edit_text};
+use unicel_core::formats::excel::{write_plan, WriteOptions};
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::table::CellAddr;
+use unicel_core::units::UnitLibrary;
+use unicel_core::workbook::Workbook;
+use unicel_mcp::{ToolContent, ToolHandler};
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -376,14 +375,19 @@ fn display_and_edit_text_round_trip_through_the_editor() {
     }
 
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    let data = set_cell_impl(&state, None, "A1".into(), "2024-01-31".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    let data = state
+        .set_cell(None, "A1".into(), "2024-01-31".into(), None)
+        .unwrap();
     assert_eq!(data.display_text, "2024-01-31");
     assert_eq!(data.edit_text, "2024-01-31");
-    let data = set_cell_impl(&state, None, "A2".into(), "=A1+1".into()).unwrap();
+    let data = state
+        .set_cell(None, "A2".into(), "=A1+1".into(), None)
+        .unwrap();
     assert_eq!(data.display_text, "2024-02-01");
     assert_eq!(data.edit_text, "=A1+1");
-    let shown: HashMap<String, String> = get_sheet_cells_impl(&state, None)
+    let shown: HashMap<String, String> = state
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .map(|(a, d)| (a, d.display_text))
@@ -444,7 +448,7 @@ fn a_serial_a_date_cannot_show_is_shown_as_a_number() {
     assert_eq!(show(JAN_31, "", NumberFormat::General), "45322");
 
     // A typed number over a date cell is a General number.
-    let mut typed = Cell::new(-3.0, unicel_lib::core::units::Unit::dimensionless());
+    let mut typed = Cell::new(-3.0, unicel_core::units::Unit::dimensionless());
     typed.set_format(NumberFormat::Date);
     assert_eq!(edit_text(&typed), "-3");
 }
@@ -499,13 +503,18 @@ fn formats_round_trip_through_the_file() {
     let dir = scratch_dir("date-file");
     let path = dir.join("dates.usheet").to_string_lossy().into_owned();
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "2024-01-31".into()).unwrap();
-    set_cell_impl(&state, None, "A2".into(), "=A1 + 3 day".into()).unwrap();
-    save_workbook_impl(&state, path.clone()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "2024-01-31".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A2".into(), "=A1 + 3 day".into(), None)
+        .unwrap();
+    state.save_workbook(path.clone()).unwrap();
     let other = AppState::default();
-    load_workbook_impl(&other, path).unwrap();
-    let shown: HashMap<String, (String, String)> = get_sheet_cells_impl(&other, None)
+    other.load_workbook(path).unwrap();
+    let shown: HashMap<String, (String, String)> = other
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .map(|(a, d)| (a, (d.display_text, d.edit_text)))

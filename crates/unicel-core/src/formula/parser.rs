@@ -6,7 +6,7 @@ use pest_derive::Parser;
 use thiserror::Error;
 
 #[derive(Parser)]
-#[grammar = "core/formula/formula.pest"]
+#[grammar = "formula/formula.pest"]
 struct FormulaParser;
 
 #[derive(Debug, Error)]

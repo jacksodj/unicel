@@ -1,10 +1,10 @@
 // JSON serialization for workbook files (.usheet format)
 
-use crate::core::cell::{Cell, CellValue, NumberFormat};
-use crate::core::settings::UnitPreferences;
-use crate::core::table::{CellAddr, Sheet};
-use crate::core::units::{parse_unit_lenient, Unit, UnitLibrary};
-use crate::core::workbook::{DisplayPreference, Workbook, WorkbookSettings};
+use crate::cell::{Cell, CellValue, NumberFormat};
+use crate::settings::UnitPreferences;
+use crate::table::{CellAddr, Sheet};
+use crate::units::{parse_unit_lenient, Unit, UnitLibrary};
+use crate::workbook::{DisplayPreference, Workbook, WorkbookSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
@@ -579,7 +579,7 @@ impl WorkbookData {
                 .map(|s| s.name.as_str())
                 .unwrap_or_else(|| sheet_names[sheet].as_str());
             let what = match error {
-                crate::core::table::SheetError::CircularReference(_) => {
+                crate::table::SheetError::CircularReference(_) => {
                     "The formula refers to itself (a circular reference)".to_string()
                 }
                 other => format!("The formula could not be read ({})", other),
@@ -738,7 +738,7 @@ fn parse_unit_from_canonical(canonical: &str) -> Unit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::units::BaseDimension;
+    use crate::units::BaseDimension;
 
     #[test]
     fn test_serialize_empty_workbook() {

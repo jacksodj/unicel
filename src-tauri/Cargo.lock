@@ -5146,9 +5146,37 @@ dependencies = [
 name = "unicel"
 version = "0.6.0"
 dependencies = [
- "arboard",
  "chrono",
  "dirs",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tracing",
+ "tracing-subscriber",
+ "unicel-app",
+]
+
+[[package]]
+name = "unicel-app"
+version = "0.6.0"
+dependencies = [
+ "arboard",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tracing",
+ "unicel-core",
+ "unicel-mcp",
+]
+
+[[package]]
+name = "unicel-core"
+version = "0.6.0"
+dependencies = [
+ "chrono",
  "pest",
  "pest_derive",
  "proptest",
@@ -5156,13 +5184,18 @@ dependencies = [
  "serde",
  "serde_json",
  "statrs",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "unicel-mcp"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
+ "unicel-core",
 ]
 
 [[package]]

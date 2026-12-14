@@ -32,7 +32,7 @@ pub use plan::{plan_export, DefinedName, ExportPlan, ExportValue, PlannedCell, P
 pub use translate::{translate, TranslateContext, Translation};
 pub use writer::{write_plan, write_plan_with_check, WriteOptions, CHECK_SHEET};
 
-use crate::core::workbook::Workbook;
+use crate::workbook::Workbook;
 use std::path::Path;
 use thiserror::Error;
 
@@ -46,6 +46,17 @@ pub enum ExcelError {
 
     #[error("Excel library error: {0}")]
     XlsxError(#[from] rust_xlsxwriter::XlsxError),
+}
+
+impl ExcelError {
+    /// Whether the export failed reading or writing a file (as opposed to
+    /// a workbook Excel cannot represent), whichever layer reported it.
+    pub fn is_io(&self) -> bool {
+        matches!(
+            self,
+            ExcelError::IoError(_) | ExcelError::XlsxError(rust_xlsxwriter::XlsxError::IoError(_))
+        )
+    }
 }
 
 /// Export a workbook to an Excel file: plan the export, then write it, with

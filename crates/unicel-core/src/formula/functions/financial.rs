@@ -14,10 +14,10 @@
 //!   `Arithmetic::align_all` treats the operands of an addition.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::value::{EvalError, EvalResult};
-use crate::core::units::algebra::is_percentage_unit;
-use crate::core::units::Unit;
+use crate::formula::ast::Expr;
+use crate::formula::value::{EvalError, EvalResult};
+use crate::units::algebra::is_percentage_unit;
+use crate::units::Unit;
 
 const MONEY_RESULT: &str = "Unit of the first money argument; the other money arguments are converted to it. The rate is dimensionless or a percentage; period counts and type are dimensionless.";
 

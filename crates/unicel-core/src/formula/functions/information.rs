@@ -4,9 +4,9 @@
 //! engine they do not fail when the argument is blank or an error.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::value::{EvalError, EvalResult};
-use crate::core::units::Unit;
+use crate::formula::ast::Expr;
+use crate::formula::value::{EvalError, EvalResult};
+use crate::units::Unit;
 
 const BOOLEAN: &str = "A boolean (TRUE or FALSE), with no unit. The argument may have any unit.";
 const PARITY: &str =

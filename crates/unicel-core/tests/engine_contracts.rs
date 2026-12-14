@@ -2,13 +2,13 @@
 //! context, the function registry, and the sheet's dependency tracking.
 
 use std::collections::HashMap;
-use unicel_lib::core::cell::{Cell, CellValue};
-use unicel_lib::core::formula::{
+use unicel_core::cell::{Cell, CellValue};
+use unicel_core::formula::{
     parse_formula, Arity, Category, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
     ExcelExport, FunctionRegistry, FunctionSpec,
 };
-use unicel_lib::core::table::{CellAddr, Sheet};
-use unicel_lib::core::units::{BaseDimension, Unit, UnitLibrary};
+use unicel_core::table::{CellAddr, Sheet};
+use unicel_core::units::{BaseDimension, Unit, UnitLibrary};
 
 /// A context backed by a plain map: proves the evaluator needs no `Sheet`.
 struct MapContext(HashMap<CellAddr, CellContent>);

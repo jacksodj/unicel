@@ -1,16 +1,16 @@
 //! Lookup and reference functions: finding values in ranges and tables.
 //!
 //! Lookups are unit-aware. A lookup value is compared with a cell through
-//! [`Arithmetic::compare`](crate::core::formula::arithmetic::Arithmetic::compare),
+//! [`Arithmetic::compare`](crate::formula::arithmetic::Arithmetic::compare),
 //! so `1km` finds a cell holding `1000 m`, and text matches ignore case. A
 //! cell of another type or dimension never matches; it is not an error.
 //! A found cell is returned with its own unit; a blank one is 0, as in Excel.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::address::column_to_number;
-use crate::core::formula::ast::Expr;
-use crate::core::formula::context::{CellContent, Grid};
-use crate::core::formula::value::{EvalError, EvalResult};
+use crate::address::column_to_number;
+use crate::formula::ast::Expr;
+use crate::formula::context::{CellContent, Grid};
+use crate::formula::value::{EvalError, EvalResult};
 use std::cmp::Ordering;
 
 const FOUND_CELL: &str =

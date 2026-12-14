@@ -2,9 +2,9 @@
 //! the Excel baseline.
 //!
 //! Run from the repository root:
-//! `cargo run --example function_catalog > docs/FUNCTIONS.md`
+//! `cargo run -p unicel-core --example function_catalog > docs/FUNCTIONS.md`
 
-use unicel_lib::core::formula::functions::catalog;
+use unicel_core::formula::functions::catalog;
 
 fn main() {
     print!("{}", catalog::markdown());

@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn default_rates_agree_with_the_unit_library() {
-        let library = crate::core::units::UnitLibrary::new();
+        let library = crate::units::UnitLibrary::new();
         let prefs = UnitPreferences::default();
         for code in ["USD", "EUR", "GBP"] {
             let library_rate = library.convert(1.0, "USD", code).unwrap();

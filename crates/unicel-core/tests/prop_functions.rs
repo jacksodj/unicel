@@ -16,12 +16,12 @@ use proptest::prelude::*;
 use proptest::test_runner::{TestCaseError, TestRunner};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use unicel_lib::core::formula::{
+use unicel_core::formula::{
     Arity, CellContent, EvalContext, EvalError, EvalResult, Evaluator, Expr, FunctionRegistry,
     FunctionSpec,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::Unit;
+use unicel_core::table::CellAddr;
+use unicel_core::units::Unit;
 
 /// A prepared grid A1:E5 with mixed content: numbers with and without
 /// units, text (including numeric-looking text), booleans (E1, E2, E4), a

@@ -2,6 +2,8 @@
 name = "tauri-options-daemon"
 version = "0.1.0"
 edition = "2021"
+# A member of the Cargo workspace rooted at src-tauri/ (decision D58).
+workspace = "../../src-tauri"
 license = "MIT OR Apache-2.0"
 
 [dependencies]

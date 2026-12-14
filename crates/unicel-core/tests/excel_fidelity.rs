@@ -9,9 +9,9 @@
 mod excel_support;
 
 use excel_support::*;
-use unicel_lib::core::formula::FunctionRegistry;
-use unicel_lib::formats::excel::{ExportValue, Translation};
-use unicel_lib::formats::WorkbookFile;
+use unicel_core::formats::excel::{ExportValue, Translation};
+use unicel_core::formats::WorkbookFile;
+use unicel_core::formula::FunctionRegistry;
 
 #[test]
 fn every_formula_in_the_fidelity_workbook_is_faithful_or_value_only() {
@@ -269,15 +269,15 @@ fn cross_sheet_formulas_are_faithful_and_written_as_excel_writes_them() {
 
 #[test]
 fn uncalculated_formulas_are_not_claimed_faithful() {
-    let mut workbook = unicel_lib::core::workbook::Workbook::new("Raw");
+    let mut workbook = unicel_core::workbook::Workbook::new("Raw");
     workbook
         .active_sheet_mut()
         .set(
-            unicel_lib::core::table::CellAddr::new("A", 1),
-            unicel_lib::core::cell::Cell::with_formula("=1+1"),
+            unicel_core::table::CellAddr::new("A", 1),
+            unicel_core::cell::Cell::with_formula("=1+1"),
         )
         .unwrap();
-    let plan = unicel_lib::formats::excel::plan_export(&workbook);
+    let plan = unicel_core::formats::excel::plan_export(&workbook);
     let c = cell(&plan, 0, "A1");
     assert!(c.value_only_reason().unwrap().contains("no value"), "{c:?}");
 }
@@ -318,7 +318,8 @@ fn every_registered_function_is_faithful_or_value_only() {
 /// The example workbooks: report how much is exported as formulas.
 #[test]
 fn example_workbooks_export_mostly_as_formulas() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    // The repository's example workbooks (the files the app bundles).
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -333,7 +334,7 @@ fn example_workbooks_export_mostly_as_formulas() {
             .to_workbook()
             .unwrap();
         recalculate(&mut workbook);
-        let plan = unicel_lib::formats::excel::plan_export(&workbook);
+        let plan = unicel_core::formats::excel::plan_export(&workbook);
         let tally = assert_fidelity(&plan);
         println!(
             "{}: {} formulas, {} values",
@@ -368,7 +369,7 @@ fn example_workbooks_export_mostly_as_formulas() {
 /// Unicel accepts but Excel does not are exported as values.
 #[test]
 fn every_exported_formula_is_one_excel_accepts() {
-    use unicel_lib::formats::excel::Translation;
+    use unicel_core::formats::excel::Translation;
     let mut formulas = 0;
     for (name, plan) in check_plans() {
         for cell in plan.sheets.iter().flat_map(|s| &s.cells) {

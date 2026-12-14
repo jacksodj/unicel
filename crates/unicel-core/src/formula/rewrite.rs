@@ -13,7 +13,7 @@
 //! only, as for a sheet on its own.
 
 use super::ast::{sheet_names_match, Expr};
-use crate::core::address::{column_to_number, number_to_column};
+use crate::address::{column_to_number, number_to_column};
 
 fn cell(col: impl Into<String>, row: usize) -> Expr {
     Expr::CellRef {
@@ -249,7 +249,7 @@ fn delete_in_reference(expr: &Expr, locate: Locate<'_>) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::formula::parse_formula;
+    use crate::formula::parse_formula;
 
     fn rewritten(formula: &str, f: impl Fn(&Expr) -> Expr) -> String {
         f(&parse_formula(formula).unwrap()).to_string()
@@ -382,8 +382,8 @@ mod tests {
 
     #[test]
     fn the_reference_error_parses_and_fails_to_evaluate() {
-        use crate::core::formula::{EvalError, Evaluator};
-        use crate::core::units::UnitLibrary;
+        use crate::formula::{EvalError, Evaluator};
+        use crate::units::UnitLibrary;
         let expr = parse_formula("=1 + #REF!").unwrap();
         assert_eq!(expr.to_string(), "1 + #REF!");
         let library = UnitLibrary::new();

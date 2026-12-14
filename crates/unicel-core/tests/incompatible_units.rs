@@ -2,10 +2,10 @@
 //! the operation is still performed, the result is dimensionless, and the
 //! cell carries a warning.
 
-use unicel_lib::core::cell::Cell;
-use unicel_lib::core::formula::{parse_formula, EvalError, EvalResult, Evaluator};
-use unicel_lib::core::table::{CellAddr, Sheet};
-use unicel_lib::core::units::{BaseDimension, Unit, UnitLibrary};
+use unicel_core::cell::Cell;
+use unicel_core::formula::{parse_formula, EvalError, EvalResult, Evaluator};
+use unicel_core::table::{CellAddr, Sheet};
+use unicel_core::units::{BaseDimension, Unit, UnitLibrary};
 
 fn eval(formula: &str) -> Result<EvalResult, EvalError> {
     let library = UnitLibrary::new();

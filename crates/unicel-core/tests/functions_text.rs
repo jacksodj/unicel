@@ -2,11 +2,11 @@
 //! numbers with units used as text, the unit-aware VALUE and TEXT formats.
 
 use std::collections::HashMap;
-use unicel_lib::core::formula::{
+use unicel_core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{BaseDimension, Unit, UnitLibrary};
+use unicel_core::table::CellAddr;
+use unicel_core::units::{BaseDimension, Unit, UnitLibrary};
 
 /// A context backed by a plain map of cells.
 struct MapContext(HashMap<CellAddr, CellContent>);
@@ -887,7 +887,7 @@ fn text_rejects_bad_dates_and_unsupported_formats() {
 
 #[test]
 fn every_text_function_is_registered_with_a_complete_spec() {
-    use unicel_lib::core::formula::{Category, FunctionRegistry};
+    use unicel_core::formula::{Category, FunctionRegistry};
     let registry = FunctionRegistry::standard();
     for name in [
         "CONCATENATE",
@@ -932,7 +932,7 @@ fn every_text_function_is_registered_with_a_complete_spec() {
 /// the longest text a cell can hold is an error there.
 #[test]
 fn replace_refuses_a_count_beyond_the_text_limit() {
-    let sheet = unicel_lib::core::table::Sheet::new();
+    let sheet = unicel_core::table::Sheet::new();
     assert!(sheet
         .evaluate_formula("=REPLACE(\"0.05\", 3, 45000, \"1\")")
         .is_err());

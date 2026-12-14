@@ -6,10 +6,10 @@
 //! A reference to a blank cell reads as empty text.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::context::{CellContent, Grid};
-use crate::core::formula::value::{boolean_text, EvalError, EvalResult};
-use crate::core::units::{parse_unit, BaseDimension, Unit};
+use crate::formula::ast::Expr;
+use crate::formula::context::{CellContent, Grid};
+use crate::formula::value::{boolean_text, EvalError, EvalResult};
+use crate::units::{parse_unit, BaseDimension, Unit};
 
 /// Longest text a function may build, as in Excel.
 const MAX_TEXT_CHARS: usize = 32_767;

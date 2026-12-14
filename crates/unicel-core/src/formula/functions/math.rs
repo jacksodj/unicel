@@ -2,10 +2,10 @@
 //! products, integer arithmetic and random numbers.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::context::CellContent;
-use crate::core::formula::value::{EvalError, EvalResult};
-use crate::core::units::algebra::transform_unit_exponents;
+use crate::formula::ast::Expr;
+use crate::formula::context::CellContent;
+use crate::formula::value::{EvalError, EvalResult};
+use crate::units::algebra::transform_unit_exponents;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 

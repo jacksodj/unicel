@@ -3,7 +3,7 @@
 //! application opening it computes it, with Unicel's value.
 //!
 //! ```text
-//! cargo run --example excel_check -- <output directory>
+//! cargo run -p unicel-core --example excel_check -- <output directory>
 //! ```
 //!
 //! Open each file in Excel: cell B1 of the first sheet is the number of
@@ -12,11 +12,11 @@
 #[path = "../tests/excel_support/mod.rs"]
 mod excel_support;
 
-use unicel_lib::formats::excel::write_plan_with_check;
+use unicel_core::formats::excel::write_plan_with_check;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(dir) = std::env::args().nth(1) else {
-        eprintln!("usage: cargo run --example excel_check -- <output directory>");
+        eprintln!("usage: cargo run -p unicel-core --example excel_check -- <output directory>");
         std::process::exit(2);
     };
     let dir = std::path::PathBuf::from(dir);

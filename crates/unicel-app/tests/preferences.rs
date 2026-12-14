@@ -3,16 +3,11 @@
 //! the currency rates change what is shown and what formulas compute alike.
 
 use std::path::PathBuf;
-use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_currencies_impl, get_display_mode_impl, get_load_warnings_impl,
-    get_sheet_cells_impl, get_unit_preferences_impl, get_workbook_info_impl, load_workbook_impl,
-    save_workbook_impl, set_cell_impl, set_currency_rate_impl, set_display_mode_impl,
-    set_metric_system_impl, update_unit_preferences_impl, AppState, CellData, CellValueData,
-};
-use unicel_lib::commands::ErrorKind;
-use unicel_lib::core::settings::{MetricSystem, UnitPreferences};
-use unicel_lib::core::workbook::DisplayPreference;
-use unicel_lib::formats::json::WorkbookFile;
+use unicel_app::ErrorKind;
+use unicel_app::{AppState, CellData, CellValueData};
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::settings::{MetricSystem, UnitPreferences};
+use unicel_core::workbook::DisplayPreference;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir =
@@ -28,12 +23,13 @@ fn path_string(path: &std::path::Path) -> String {
 
 fn with_workbook() -> AppState {
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
     state
 }
 
 fn cell(state: &AppState, a1: &str) -> CellData {
-    get_sheet_cells_impl(state, None)
+    state
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .find(|(a, _)| a == a1)
@@ -49,7 +45,7 @@ fn number(data: &CellData) -> f64 {
 }
 
 fn is_dirty(state: &AppState) -> bool {
-    get_workbook_info_impl(state).unwrap().is_dirty
+    state.get_workbook_info().unwrap().is_dirty
 }
 
 fn close(actual: f64, expected: f64) -> bool {
@@ -59,13 +55,13 @@ fn close(actual: f64, expected: f64) -> bool {
 #[test]
 fn display_mode_strings_are_the_ones_the_frontend_sends() {
     let state = with_workbook();
-    assert_eq!(get_display_mode_impl(&state).unwrap(), "AsEntered");
+    assert_eq!(state.get_display_mode().unwrap(), "AsEntered");
     for mode in ["Metric", "Imperial", "AsEntered"] {
-        set_display_mode_impl(&state, mode.into()).unwrap();
-        assert_eq!(get_display_mode_impl(&state).unwrap(), mode);
+        state.set_display_mode(mode.into()).unwrap();
+        assert_eq!(state.get_display_mode().unwrap(), mode);
     }
     for bad in ["metric", "As Entered", ""] {
-        let error = set_display_mode_impl(&state, bad.into()).unwrap_err();
+        let error = state.set_display_mode(bad.into()).unwrap_err();
         assert_eq!(error.kind, ErrorKind::InvalidInput);
     }
 }
@@ -74,13 +70,11 @@ fn display_mode_strings_are_the_ones_the_frontend_sends() {
 fn preferences_need_a_workbook() {
     let state = AppState::default();
     assert_eq!(
-        set_display_mode_impl(&state, "Metric".into())
-            .unwrap_err()
-            .kind,
+        state.set_display_mode("Metric".into()).unwrap_err().kind,
         ErrorKind::NoWorkbook
     );
     assert_eq!(
-        get_unit_preferences_impl(&state).unwrap_err().kind,
+        state.get_unit_preferences().unwrap_err().kind,
         ErrorKind::NoWorkbook
     );
 }
@@ -91,44 +85,40 @@ fn changing_preferences_marks_the_workbook_unsaved() {
     let path = path_string(&dir.join("t.usheet"));
     let state = with_workbook();
     let save = |state: &AppState| {
-        save_workbook_impl(state, path.clone()).unwrap();
+        state.save_workbook(path.clone()).unwrap();
         assert!(!is_dirty(state));
     };
 
     save(&state);
-    set_display_mode_impl(&state, "Metric".into()).unwrap();
+    state.set_display_mode("Metric".into()).unwrap();
     assert!(is_dirty(&state));
 
     save(&state);
-    set_display_mode_impl(&state, "Metric".into()).unwrap();
+    state.set_display_mode("Metric".into()).unwrap();
     assert!(!is_dirty(&state), "the same mode again is not a change");
 
-    set_metric_system_impl(&state, "CGS".into()).unwrap();
+    state.set_metric_system("CGS".into()).unwrap();
     assert!(is_dirty(&state));
-    let prefs = get_unit_preferences_impl(&state).unwrap();
+    let prefs = state.get_unit_preferences().unwrap();
     assert_eq!(prefs.metric_system, MetricSystem::CGS);
     assert_eq!(
         (prefs.metric_length.as_str(), prefs.metric_mass.as_str()),
         ("cm", "g")
     );
     assert_eq!(
-        set_metric_system_impl(&state, "SI".into())
-            .unwrap_err()
-            .kind,
+        state.set_metric_system("SI".into()).unwrap_err().kind,
         ErrorKind::InvalidInput
     );
 
     save(&state);
-    set_currency_rate_impl(&state, "CHF".into(), 0.9).unwrap();
+    state.set_currency_rate("CHF".into(), 0.9).unwrap();
     assert!(is_dirty(&state));
-    assert!(get_currencies_impl(&state)
-        .unwrap()
-        .contains(&"CHF".to_string()));
+    assert!(state.get_currencies().unwrap().contains(&"CHF".to_string()));
 
     save(&state);
-    let mut prefs = get_unit_preferences_impl(&state).unwrap();
+    let mut prefs = state.get_unit_preferences().unwrap();
     prefs.time_rate_unit = "month".into();
-    update_unit_preferences_impl(&state, prefs).unwrap();
+    state.update_unit_preferences(prefs).unwrap();
     assert!(is_dirty(&state));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -138,15 +128,17 @@ fn preferences_are_saved_in_the_file() {
     let dir = temp_dir("saved");
     let path = path_string(&dir.join("prefs.usheet"));
     let state = with_workbook();
-    set_cell_impl(&state, None, "A1".into(), "1609.344 m".into()).unwrap();
-    set_display_mode_impl(&state, "Imperial".into()).unwrap();
-    set_metric_system_impl(&state, "CGS".into()).unwrap();
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
-    let mut prefs = get_unit_preferences_impl(&state).unwrap();
+    state
+        .set_cell(None, "A1".into(), "1609.344 m".into(), None)
+        .unwrap();
+    state.set_display_mode("Imperial".into()).unwrap();
+    state.set_metric_system("CGS".into()).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
+    let mut prefs = state.get_unit_preferences().unwrap();
     prefs.imperial_length = "mi".into();
     prefs.time_rate_unit = "day".into();
-    update_unit_preferences_impl(&state, prefs.clone()).unwrap();
-    save_workbook_impl(&state, path.clone()).unwrap();
+    state.update_unit_preferences(prefs.clone()).unwrap();
+    state.save_workbook(path.clone()).unwrap();
 
     let json = std::fs::read_to_string(&path).unwrap();
     assert!(
@@ -157,17 +149,15 @@ fn preferences_are_saved_in_the_file() {
 
     // A new session starts from defaults, then the file brings them back.
     let loaded = AppState::default();
-    create_workbook_impl(&loaded, "other".into()).unwrap();
-    assert_eq!(get_display_mode_impl(&loaded).unwrap(), "AsEntered");
-    load_workbook_impl(&loaded, path).unwrap();
-    assert!(get_load_warnings_impl(&loaded).unwrap().is_empty());
+    loaded.create_workbook("other".into()).unwrap();
+    assert_eq!(loaded.get_display_mode().unwrap(), "AsEntered");
+    loaded.load_workbook(path).unwrap();
+    assert!(loaded.get_load_warnings().unwrap().is_empty());
     assert!(!is_dirty(&loaded));
-    assert_eq!(get_display_mode_impl(&loaded).unwrap(), "Imperial");
-    assert_eq!(get_unit_preferences_impl(&loaded).unwrap(), prefs);
+    assert_eq!(loaded.get_display_mode().unwrap(), "Imperial");
+    assert_eq!(loaded.get_unit_preferences().unwrap(), prefs);
     assert_eq!(
-        get_unit_preferences_impl(&loaded)
-            .unwrap()
-            .currency_rate("EUR"),
+        loaded.get_unit_preferences().unwrap().currency_rate("EUR"),
         Some(0.5)
     );
     // ...and the display follows them: metres shown in the imperial length.
@@ -227,8 +217,12 @@ fn a_file_with_a_bad_rate_loads_with_a_warning() {
 #[test]
 fn a_user_currency_rate_changes_the_display_and_formulas_alike() {
     let state = with_workbook();
-    set_cell_impl(&state, None, "A1".into(), "100 EUR".into()).unwrap();
-    set_cell_impl(&state, None, "B1".into(), "=A1 + 5USD".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "100 EUR".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "B1".into(), "=A1 + 5USD".into(), None)
+        .unwrap();
 
     // Out of the box the workbook's EUR rate is the library's (1 EUR = 1.08 USD).
     let stored = cell(&state, "B1");
@@ -236,7 +230,7 @@ fn a_user_currency_rate_changes_the_display_and_formulas_alike() {
     assert!(close(number(&stored), 100.0 + 5.0 / 1.08), "{stored:?}");
 
     // Metric mode shows currencies in the preferred currency (USD).
-    set_display_mode_impl(&state, "Metric".into()).unwrap();
+    state.set_display_mode("Metric".into()).unwrap();
     let shown = cell(&state, "A1");
     assert_eq!(shown.display_unit.as_deref(), Some("USD"));
     assert!(close(number(&shown), 108.0), "{shown:?}");
@@ -244,13 +238,13 @@ fn a_user_currency_rate_changes_the_display_and_formulas_alike() {
     // With a user rate of 0.5 EUR per USD, 100 EUR shows as 200 USD, and
     // the formula is recalculated at the same rate: 100 EUR + 5 USD is
     // 102.5 EUR, shown as 205 USD.
-    set_currency_rate_impl(&state, "EUR".into(), 0.5).unwrap();
+    state.set_currency_rate("EUR".into(), 0.5).unwrap();
     let shown = cell(&state, "A1");
     assert!(close(number(&shown), 200.0), "{shown:?}");
     let shown = cell(&state, "B1");
     assert!(close(number(&shown), 205.0), "{shown:?}");
 
-    set_display_mode_impl(&state, "AsEntered".into()).unwrap();
+    state.set_display_mode("AsEntered".into()).unwrap();
     let stored = cell(&state, "B1");
     assert_eq!(stored.storage_unit, "EUR");
     assert!(close(number(&stored), 102.5), "{stored:?}");

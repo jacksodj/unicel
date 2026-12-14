@@ -1,11 +1,11 @@
 //! Functions that exist because values carry units.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::address::CellAddr;
-use crate::core::formula::ast::Expr;
-use crate::core::formula::context::CellContent;
-use crate::core::formula::value::{EvalError, EvalResult};
-use crate::core::units::{parse_unit, BaseDimension, Unit};
+use crate::address::CellAddr;
+use crate::formula::ast::Expr;
+use crate::formula::context::CellContent;
+use crate::formula::value::{EvalError, EvalResult};
+use crate::units::{parse_unit, BaseDimension, Unit};
 
 pub(super) fn register(registry: &mut FunctionRegistry) {
     registry.builtin(

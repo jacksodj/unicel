@@ -6,12 +6,12 @@ use super::super::document;
 use super::super::serialize;
 use super::super::tools::{get_tool_definitions, ToolHandler};
 use super::super::types::*;
-use crate::core::{units::UnitLibrary, workbook::Workbook};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tracing::{debug, error, info, warn};
+use unicel_core::{units::UnitLibrary, workbook::Workbook};
 
 /// The MCP protocol version this server speaks.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";

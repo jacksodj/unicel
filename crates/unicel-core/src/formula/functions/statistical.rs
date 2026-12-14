@@ -1,10 +1,10 @@
 //! Descriptive statistics.
 
 use super::{Arity, CallScope, Category, ExcelExport, FunctionRegistry, FunctionSpec};
-use crate::core::formula::ast::Expr;
-use crate::core::formula::value::{EvalError, EvalResult};
-use crate::core::units::algebra::{is_percentage_unit, transform_unit_exponents};
-use crate::core::units::Unit;
+use crate::formula::ast::Expr;
+use crate::formula::value::{EvalError, EvalResult};
+use crate::units::algebra::{is_percentage_unit, transform_unit_exponents};
+use crate::units::Unit;
 use statrs::statistics::{Data, Distribution, OrderStatistics};
 
 pub(super) fn register(registry: &mut FunctionRegistry) {

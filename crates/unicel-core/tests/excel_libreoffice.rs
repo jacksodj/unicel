@@ -10,7 +10,7 @@ mod excel_support;
 use excel_support::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use unicel_lib::formats::excel::{
+use unicel_core::formats::excel::{
     write_plan, write_plan_with_check, ExportPlan, ExportValue, WriteOptions, CHECK_SHEET,
 };
 

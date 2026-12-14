@@ -366,7 +366,7 @@ impl fmt::Display for CellValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::units::BaseDimension;
+    use crate::units::BaseDimension;
 
     #[test]
     fn test_empty_cell() {

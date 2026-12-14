@@ -11,19 +11,16 @@
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use unicel_lib::commands::workbook::{
-    create_workbook_impl, get_sheet_cells_impl, load_workbook_impl, redo_impl, save_workbook_impl,
-    set_cell_impl, undo_impl, AppState, CellValueData,
-};
-use unicel_lib::core::cell::{Cell, CellValue, NumberFormat};
-use unicel_lib::core::cell_input::{parse_cell_entry, CellEntry};
-use unicel_lib::core::display::{display_text, edit_text};
-use unicel_lib::core::formula::{parse_formula, EvalError, EvalResult, EvalValue};
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::UnitLibrary;
-use unicel_lib::core::workbook::Workbook;
-use unicel_lib::formats::json::WorkbookFile;
-use unicel_lib::mcp::{ToolContent, ToolHandler};
+use unicel_app::{AppState, CellValueData};
+use unicel_core::cell::{Cell, CellValue, NumberFormat};
+use unicel_core::cell_input::{parse_cell_entry, CellEntry};
+use unicel_core::display::{display_text, edit_text};
+use unicel_core::formats::json::WorkbookFile;
+use unicel_core::formula::{parse_formula, EvalError, EvalResult, EvalValue};
+use unicel_core::table::CellAddr;
+use unicel_core::units::UnitLibrary;
+use unicel_core::workbook::Workbook;
+use unicel_mcp::{ToolContent, ToolHandler};
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -428,19 +425,24 @@ fn display_and_edit_text() {
     assert_eq!(edit_text(cell), "=1<2");
 
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    let data = set_cell_impl(&state, None, "B2".into(), "true".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    let data = state
+        .set_cell(None, "B2".into(), "true".into(), None)
+        .unwrap();
     assert!(matches!(data.value, CellValueData::Boolean { value: true }));
     assert_eq!(data.display_text, "TRUE");
     assert_eq!(data.edit_text, "TRUE");
-    let data = set_cell_impl(&state, None, "B3".into(), "=NOT(B2)".into()).unwrap();
+    let data = state
+        .set_cell(None, "B3".into(), "=NOT(B2)".into(), None)
+        .unwrap();
     assert!(matches!(
         data.value,
         CellValueData::Boolean { value: false }
     ));
     assert_eq!(data.display_text, "FALSE");
     assert_eq!(data.edit_text, "=NOT(B2)");
-    let shown: HashMap<String, String> = get_sheet_cells_impl(&state, None)
+    let shown: HashMap<String, String> = state
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .map(|(a, d)| (a, d.display_text))
@@ -454,15 +456,19 @@ fn display_and_edit_text() {
 #[test]
 fn typing_over_a_cell() {
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "10 m".into()).unwrap();
-    let data = set_cell_impl(&state, None, "A1".into(), "FALSE".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "10 m".into(), None)
+        .unwrap();
+    let data = state
+        .set_cell(None, "A1".into(), "FALSE".into(), None)
+        .unwrap();
     assert!(matches!(
         data.value,
         CellValueData::Boolean { value: false }
     ));
     assert_eq!(data.storage_unit, "");
-    let data = set_cell_impl(&state, None, "A1".into(), "4".into()).unwrap();
+    let data = state.set_cell(None, "A1".into(), "4".into(), None).unwrap();
     assert!(matches!(data.value, CellValueData::Number { value } if value == 4.0));
 }
 
@@ -508,12 +514,19 @@ fn booleans_round_trip_through_the_file() {
 #[test]
 fn undo_and_redo_a_boolean_edit() {
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "TRUE".into()).unwrap();
-    set_cell_impl(&state, None, "A2".into(), "=IF(A1, 10, 20)".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "FALSE".into()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "TRUE".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A2".into(), "=IF(A1, 10, 20)".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A1".into(), "FALSE".into(), None)
+        .unwrap();
     let cells = || -> HashMap<String, CellValueData> {
-        get_sheet_cells_impl(&state, None)
+        state
+            .get_sheet_cells(None)
             .unwrap()
             .into_iter()
             .map(|(a, d)| (a, d.value))
@@ -527,11 +540,11 @@ fn undo_and_redo_a_boolean_edit() {
     assert!(is(&cells()["A1"], false));
     assert_eq!(num(&cells()["A2"]), 20.0);
 
-    assert_eq!(undo_impl(&state).unwrap(), "Edit A1");
+    assert_eq!(state.undo().unwrap(), "Edit A1");
     assert!(is(&cells()["A1"], true));
     assert_eq!(num(&cells()["A2"]), 10.0);
 
-    assert_eq!(redo_impl(&state).unwrap(), "Edit A1");
+    assert_eq!(state.redo().unwrap(), "Edit A1");
     assert!(is(&cells()["A1"], false));
     assert_eq!(num(&cells()["A2"]), 20.0);
 }
@@ -620,14 +633,23 @@ fn save_and_load_through_the_commands() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("flags.usheet");
     let state = AppState::default();
-    create_workbook_impl(&state, "t".into()).unwrap();
-    set_cell_impl(&state, None, "A1".into(), "TRUE".into()).unwrap();
-    set_cell_impl(&state, None, "A2".into(), "=A1=FALSE".into()).unwrap();
-    save_workbook_impl(&state, path.to_string_lossy().into_owned()).unwrap();
+    state.create_workbook("t".into()).unwrap();
+    state
+        .set_cell(None, "A1".into(), "TRUE".into(), None)
+        .unwrap();
+    state
+        .set_cell(None, "A2".into(), "=A1=FALSE".into(), None)
+        .unwrap();
+    state
+        .save_workbook(path.to_string_lossy().into_owned())
+        .unwrap();
 
     let other = AppState::default();
-    load_workbook_impl(&other, path.to_string_lossy().into_owned()).unwrap();
-    let cells: HashMap<String, String> = get_sheet_cells_impl(&other, None)
+    other
+        .load_workbook(path.to_string_lossy().into_owned())
+        .unwrap();
+    let cells: HashMap<String, String> = other
+        .get_sheet_cells(None)
         .unwrap()
         .into_iter()
         .map(|(a, d)| (a, d.display_text))

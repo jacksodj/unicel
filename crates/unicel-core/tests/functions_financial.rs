@@ -2,11 +2,11 @@
 //! case, unit handling and failure to converge.
 
 use std::collections::HashMap;
-use unicel_lib::core::formula::{
+use unicel_core::formula::{
     parse_formula, CellContent, EvalContext, EvalError, EvalResult, Evaluator,
 };
-use unicel_lib::core::table::CellAddr;
-use unicel_lib::core::units::{Unit, UnitLibrary};
+use unicel_core::table::CellAddr;
+use unicel_core::units::{Unit, UnitLibrary};
 
 struct MapContext(HashMap<CellAddr, CellContent>);
 
