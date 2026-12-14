@@ -1,17 +1,16 @@
 // The GitHub Actions workflows: the ones GitHub runs (.github/workflows) and
-// the copies kept in release/workflows, which scripts/wizard-install-workflows.sh
+// the copies kept in release/workflows, which the owner
 // installs (this session cannot push workflow files; D60). Every file must
 // parse, keep the job names that branch protection and the release process
 // rely on, pin third-party actions to commits, and never use
 // pull_request_target. The release workflow's secrets must be the ones the
-// Apple wizard writes or asks about, so a renamed secret fails here rather
-// than in a release run.
+// owner's set-up stores (listed below and in docs/RELEASING.md), so a renamed
+// secret fails here rather than in a release run.
 //
 // YAML is parsed with js-yaml, which ESLint already brings in (no new
 // dependency; see src/types/js-yaml.d.ts).
 import { describe, expect, it } from 'vitest';
 import { load } from 'js-yaml';
-import appleWizard from '../../scripts/wizard-apple-release.sh?raw';
 
 const installed = import.meta.glob('../../.github/workflows/*.{yml,yaml}', {
   query: '?raw',
@@ -128,26 +127,19 @@ describe('release workflow (release/workflows/release.yml)', () => {
     expect(needs).not.toContain('ios');
   });
 
-  it('reads exactly the secrets the Apple wizard sets or asks about, plus the optional Windows ones', () => {
+  it('reads exactly the secrets the owner set-up stores, plus the optional Windows ones', () => {
     const used = new Set([...text.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]));
     used.delete('GITHUB_TOKEN');
 
-    const written = [...appleWizard.matchAll(/^\s*set_secret ([A-Z0-9_]+) /gm)].map((m) => m[1]);
-    const existing = (appleWizard.match(/^EXISTING_SECRETS=\(([^)]*)\)/m)?.[1] ?? '')
-      .split(/\s+/)
-      .filter(Boolean);
-    const unused = (appleWizard.match(/^UNUSED_SECRETS=\(([^)]*)\)/m)?.[1] ?? '')
-      .split(/\s+/)
-      .filter(Boolean);
+    // The App Store Connect API key (docs/RELEASING.md, "One-time set-up").
+    const written = ['APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_API_PRIVATE_KEY'];
+    // Developer ID signing, set before the API key existed.
+    const existing = ['APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_SIGNING_IDENTITY'];
+    // Apple ID notarization, replaced by the API key (D60).
+    const unused = ['APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID'];
     // Windows signing is off until the owner adds these (docs/RELEASING.md).
     const optional = ['AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TENANT_ID'];
 
-    expect(written.sort()).toEqual([
-      'APPLE_API_ISSUER',
-      'APPLE_API_KEY_ID',
-      'APPLE_API_PRIVATE_KEY',
-    ]);
-    expect(existing.length).toBeGreaterThan(0);
     expect([...used].sort()).toEqual([...new Set([...written, ...existing, ...optional])].sort());
     for (const name of unused) {
       expect(used.has(name), `${name} is meant to be unused`).toBe(false);

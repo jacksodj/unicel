@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-14
+
 ### Added
 - **iOS viewer:** a read-only app for iPhone and iPad (`src-tauri/gen/apple`,
   `src/components/mobile`): opens `.usheet` files from Files, Mail and other

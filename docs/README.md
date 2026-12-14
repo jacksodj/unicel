@@ -36,7 +36,7 @@ Use this directory as the starting point for project documentation.
 
 ## Release History
 
-- [Releasing](./RELEASING.md) - How a version is released (desktop and TestFlight), the set-up wizards, and recovering from failures
+- [Releasing](./RELEASING.md) - How a version is released (desktop and TestFlight), the owner set-up, and recovering from failures
 - [Changelog](./CHANGELOG.md) - Version-by-version changes
 - [Release Notes](./RELEASE_NOTES.md) - Notes for the current release
 

@@ -50,7 +50,7 @@ docs/agents/                Issue-tracker, triage-label and domain notes for age
 .claude/agents/, .claude/commands/   Project agents (commit-gatekeeper, release-manager, unit-debugger, ...) and slash commands
 .claude/skills/             Vendored planning skills (installed by the repo standard; skills-lock.json pins them)
 .github/workflows/          pr-checks.yml (merge gate), ci.yml (cross-platform build and lint), release.yml (releases); installed from release/workflows
-release/workflows/          The workflow sources agents edit (sessions cannot push .github/workflows); release/wizards/STAGES.md lists the owner's set-up
+release/workflows/          The workflow sources agents edit (sessions cannot push .github/workflows); docs/RELEASING.md lists the owner's set-up
 ```
 
 ## Build, test and run
@@ -80,7 +80,7 @@ The frontend has ESLint and a Vitest suite: `npm run check` runs both, and `npm 
 
 ### CI
 
-The workflow files are edited in `release/workflows/`, never in `.github/workflows/`: sessions cannot push workflow files. The owner installs them with `scripts/wizard-install-workflows.sh`, and `scripts/check-release.sh` reports any file that differs. `src/test/release-workflows.test.ts` (run by `npm run build`) parses both copies and checks the job names, the action pins and the release secrets. The `release/workflows/` versions:
+The workflow files are edited in `release/workflows/`, never in `.github/workflows/`: sessions cannot push workflow files. The owner installs them (`docs/RELEASING.md`), and `scripts/check-release.sh` reports any file that differs. `src/test/release-workflows.test.ts` (run by `npm run build`) parses both copies and checks the job names, the action pins and the release secrets. The `release/workflows/` versions:
 
 - `pr-checks.yml` is the merge gate. Its `tests` job runs shellcheck on the hook scripts and `scripts/*.sh`, then the frontend build, `cargo test --workspace`, `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` on Ubuntu. `secrets` runs gitleaks; `vulnerabilities` runs npm audit and the Python scanners.
 - `ci.yml` runs the same build, tests, format check and Clippy on Ubuntu, macOS and Windows for pushes and PRs to `main`. Clippy follows the latest stable toolchain, so new lints can turn it red without a code change.

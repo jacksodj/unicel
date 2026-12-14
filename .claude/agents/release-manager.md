@@ -56,7 +56,7 @@ In `docs/CHANGELOG.md`, move the `[Unreleased]` notes under a new `## [X.Y.Z] - 
 Do not commit directly. Hand the changes to the `commit-gatekeeper` agent (summary "Version bump to vX.Y.Z", the file list and the changelog text). It runs the checks, commits and pushes the branch. Open a PR and merge it with `gh pr merge --auto --squash` once the checks pass.
 
 ### 5. Preflight (after the merge)
-On an up-to-date `main`, run `scripts/check-release.sh`. It is read-only. It must end with "Ready to release"; it fails if the installed workflows differ from `release/workflows/` (the owner then runs `scripts/wizard-install-workflows.sh`), if the version is already published, or if the tree is dirty. Report its warnings, such as leftover drafts.
+On an up-to-date `main`, run `scripts/check-release.sh`. It is read-only. It must end with "Ready to release"; it fails if the installed workflows differ from `release/workflows/` (the owner then runs the install steps in `docs/RELEASING.md`), if the version is already published, or if the tree is dirty. Report its warnings, such as leftover drafts.
 
 ### 6. Start the release (only when the user asks)
 Either:
@@ -81,7 +81,7 @@ Expected jobs: `prepare`, `build-frontend`, `desktop (macOS Apple Silicon)`, `de
 `gh release view vX.Y.Z` must list the two `.dmg` files, the `.msi` and the `-setup.exe`, and must not be a draft. On TestFlight, the build `X.Y.Z (<run>.<attempt>)` appears in App Store Connect a few minutes after the `ios` job.
 
 ## When something fails
-Use the recovery table in `docs/RELEASING.md` ("Recovering from a failure"). Re-running is safe: the workflow reuses the draft and clears its assets. Never delete or move a published tag. Account-side fixes (Apple agreement, API key, certificates) are the owner's: point to `scripts/wizard-apple-release.sh` and file a `needs-human` issue (`docs/agents/issue-tracker.md`).
+Use the recovery table in `docs/RELEASING.md` ("Recovering from a failure"). Re-running is safe: the workflow reuses the draft and clears its assets. Never delete or move a published tag. Account-side fixes (Apple agreement, API key, certificates) are the owner's: point to the Apple set-up in `docs/RELEASING.md` and file a `needs-human` issue (`docs/agents/issue-tracker.md`).
 
 ## Secrets (names only; never ask for values)
 `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` (Developer ID signing); `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_API_PRIVATE_KEY` (the App Store Connect key: notarization, iOS signing, TestFlight). The optional Windows signing values are listed in `docs/RELEASING.md`. `release/wizards/STAGES.md` says which wizard stage creates each one.

@@ -1122,12 +1122,13 @@ simulator or a device.
 
 **Decided by the implementer, for review** (details in `docs/RELEASING.md`):
 - **The workflows live in `release/workflows/`**, because sessions cannot
-  push `.github/workflows/`. `scripts/wizard-install-workflows.sh` copies
-  them in through a PR. `scripts/check-release.sh` reports any
+  push `.github/workflows/`. The owner copies them in through a PR. `scripts/check-release.sh` reports any
   difference, and `src/test/release-workflows.test.ts` parses both copies
   and checks job names, action pins, the absence of
-  `pull_request_target`, and the secret names against the Apple wizard.
-  Owner set-up is in two wizards (`release/wizards/STAGES.md`).
+  `pull_request_target`, and the secret names against a fixed list.
+  Owner set-up is two lists in `docs/RELEASING.md`, each also handed to
+  the owner as a throwaway terminal wizard; the wizards are not kept in
+  the repository (owner, 14 Dec 2026).
 - **One draft per version, pinned to the commit built.** The `prepare`
   job refuses a tag that is not `v<version>` or that points elsewhere,
   and refuses a version already published. It reuses the newest draft
@@ -1151,7 +1152,7 @@ simulator or a device.
   `APPLE_API_PRIVATE_KEY` (the `.p8` text, written to a 0600 file on the
   runner and removed after). The certificate secrets keep their names.
   `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` become unused, and the
-  Apple wizard's `--cleanup` removes them after a green run.
+  owner removes them after a green run.
 - **Pinned:** `tauri-action` stays at v0.6.2 (the version that ran
   before; v1.0.0 renames inputs). The Tauri crates are pinned to the npm
   minors (`~2.8`, dialog `~2.4`, opener `~2.5`), and a test compares the

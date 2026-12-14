@@ -3,7 +3,7 @@
 # builds the iOS app (iPhone and iPad) and uploads it to TestFlight.
 #
 # This file is kept in release/workflows/ and installed into .github/workflows/
-# by scripts/wizard-install-workflows.sh (the two copies must be identical;
+# by the owner (docs/RELEASING.md; the two copies must be identical;
 # scripts/check-release.sh compares them). docs/RELEASING.md is the process;
 # decision D60 in docs/DECISIONS.md records why it is built this way.
 #
@@ -14,7 +14,7 @@
 # Re-running is safe: the prepare job reuses the draft release for the tag
 # and clears its assets, so a version never gets a second release.
 #
-# Secrets (scripts/wizard-apple-release.sh creates the App Store Connect ones):
+# Secrets (docs/RELEASING.md, "One-time set-up"):
 #   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY
 #       Developer ID Application certificate (.p12, base64), its password and
 #       its name: signs the macOS app.
@@ -147,7 +147,7 @@ jobs:
             if (drafts.length > 0) {
               release = drafts[0];
               for (const extra of drafts.slice(1)) {
-                core.warning(`Another draft for ${tag} exists and is left alone: ${extra.html_url}. Delete it (scripts/wizard-install-workflows.sh offers to).`);
+                core.warning(`Another draft for ${tag} exists and is left alone: ${extra.html_url}. Delete it.`);
               }
               // A re-run starts clean: drop the assets of the previous attempt.
               const assets = await github.paginate(github.rest.repos.listReleaseAssets, { owner, repo, release_id: release.id, per_page: 100 });
@@ -273,7 +273,7 @@ jobs:
             [[ -n "${!name}" ]] || missing="$missing $name"
           done
           if [[ -n "$missing" ]]; then
-            echo "::error::Missing repository secrets:$missing. Run scripts/wizard-apple-release.sh (docs/RELEASING.md)."
+            echo "::error::Missing repository secrets:$missing. See the Apple set-up in docs/RELEASING.md."
             exit 1
           fi
 
@@ -417,7 +417,7 @@ jobs:
             [[ -n "${!name}" ]] || missing="$missing $name"
           done
           if [[ -n "$missing" ]]; then
-            echo "::error::Missing repository secrets:$missing. Run scripts/wizard-apple-release.sh (docs/RELEASING.md)."
+            echo "::error::Missing repository secrets:$missing. See the Apple set-up in docs/RELEASING.md."
             exit 1
           fi
           xcodebuild -version

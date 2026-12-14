@@ -12,8 +12,8 @@
 #      the release notes).
 #   3. The working tree is clean.
 #   4. The workflows GitHub runs (.github/workflows) are the ones kept in
-#      release/workflows; prints which differ. scripts/wizard-install-workflows.sh
-#      installs them.
+#      release/workflows; prints which differ. The owner
+#      installs them (docs/RELEASING.md).
 #   5. The tag vX.Y.Z: whether it exists on origin, and where it points.
 #   6. GitHub releases for vX.Y.Z (needs gh with read access): fails if one is
 #      already published; lists drafts (the workflow reuses one draft).
@@ -87,7 +87,7 @@ for dest in .github/workflows/*.yml; do
 done
 if [ "$differ" = 1 ]; then
   info "Install them from a machine that can push workflow files:"
-  info "  scripts/wizard-install-workflows.sh"
+  info "  cp release/workflows/*.yml .github/workflows/   (then a PR; docs/RELEASING.md)"
   info "See the differences with: diff -ru .github/workflows release/workflows"
 fi
 
@@ -135,7 +135,7 @@ EOF
       fail "$tag is already published: bump the version for a new release"
     fi
     if [ "$drafts" -gt 1 ]; then
-      warn "$drafts drafts for $tag: the workflow reuses the newest; delete the others (scripts/wizard-install-workflows.sh offers to)"
+      warn "$drafts drafts for $tag: the workflow reuses the newest; delete the others"
     elif [ "$drafts" = 1 ]; then
       ok "one draft for $tag: the workflow reuses it and clears its assets"
     fi

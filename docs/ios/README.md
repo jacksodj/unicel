@@ -44,11 +44,11 @@ was then; where they disagree with the code, the code and this section win.
 - **Platform detection.** The shell sets `window.__UNICEL_PLATFORM__`
   (`"ios"`) before the page loads, so the mobile viewer is chosen on the
   first render, including on an iPad whose web view reports a Mac.
-- **Version.** `Info.plist` and `project.yml` carry 0.6.0; a test keeps them
+- **Version.** `Info.plist` and `project.yml` carry the release version; a test keeps them
   in step with the workspace version.
 - **Version.** The release workflow sets the build number
   (`CFBundleVersion`) on the runner to `<run number>.<attempt>`; the
-  checked-in files keep `0.6.0`.
+  checked-in files keep the release version.
 
 ## Building for TestFlight (December 2026)
 
@@ -60,7 +60,7 @@ The job runs `npm run tauri:ios:build:appstore` on a `macos-26` runner,
 signs through Xcode's automatic signing with the App Store Connect API key,
 and uploads the `.ipa` with `xcrun altool`. The owner's Apple set-up (agreement, API key, App ID with
 iCloud, app record, TestFlight testers) is
-`scripts/wizard-apple-release.sh`.
+the Apple set-up in `docs/RELEASING.md`.
 
 **Superseded: the Xcode Cloud route.** `src-tauri/gen/apple/ci_scripts/`,
 `tools/tauri-options-daemon`, `XCODE_CLOUD_CHECKLIST.md` and

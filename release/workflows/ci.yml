@@ -1,6 +1,6 @@
 # Cross-platform build, tests, formatting and lint for pushes and PRs to main.
 # Kept in release/workflows/ and installed into .github/workflows/ by
-# scripts/wizard-install-workflows.sh (scripts/check-release.sh compares the
+# the owner (docs/RELEASING.md; scripts/check-release.sh compares the
 # two copies). The Cargo workspace root is src-tauri/Cargo.toml (D58); the
 # build output is the repository's top-level target/ (.cargo/config.toml).
 

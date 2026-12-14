@@ -1,5 +1,5 @@
 # Kept in release/workflows/ and installed into .github/workflows/ by
-# scripts/wizard-install-workflows.sh (scripts/check-release.sh compares the
+# the owner (docs/RELEASING.md; scripts/check-release.sh compares the
 # two copies).
 #
 # Merge gate: repo checks, secret scanning, and vulnerability scanning.
