@@ -1,5 +1,7 @@
 # Xcode Cloud Setup Checklist
 
+> **Superseded (December 2026).** iOS builds now go to TestFlight from the GitHub Actions release workflow; see `docs/RELEASING.md` and decision D60. This page is kept for reference only.
+
 Quick reference for enabling Xcode Cloud builds for Unicel iOS.
 
 ## Pre-Flight Checklist

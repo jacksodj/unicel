@@ -1,0 +1,579 @@
+# Release: builds Windows and macOS (Apple Silicon and Intel) installers into
+# one draft GitHub release, publishes it when every desktop build passed, and
+# builds the iOS app (iPhone and iPad) and uploads it to TestFlight.
+#
+# This file is kept in release/workflows/ and installed into .github/workflows/
+# by scripts/wizard-install-workflows.sh (the two copies must be identical;
+# scripts/check-release.sh compares them). docs/RELEASING.md is the process;
+# decision D60 in docs/DECISIONS.md records why it is built this way.
+#
+# Start it by pushing the tag v<version> (it must equal package.json's
+# version), or with "Run workflow" (Actions → Release), which builds the ref
+# given (main by default) and tags it when the release is published.
+#
+# Re-running is safe: the prepare job reuses the draft release for the tag
+# and clears its assets, so a version never gets a second release.
+#
+# Secrets (scripts/wizard-apple-release.sh creates the App Store Connect ones):
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY
+#       Developer ID Application certificate (.p12, base64), its password and
+#       its name: signs the macOS app.
+#   APPLE_API_KEY_ID, APPLE_API_ISSUER, APPLE_API_PRIVATE_KEY
+#       One App Store Connect API key (Key ID, Issuer ID, the .p8 file's text):
+#       notarizes the macOS app, signs the iOS app (automatic signing) and
+#       uploads it to TestFlight.
+#   AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID (optional)
+#       With the repository variables AZURE_ARTIFACT_SIGNING_ENDPOINT,
+#       AZURE_ARTIFACT_SIGNING_ACCOUNT and AZURE_ARTIFACT_SIGNING_PROFILE,
+#       sign the Windows app with Azure Artifact Signing. Without all six,
+#       Windows builds unsigned (the default).
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit to release (its package.json version names the release)'
+        required: false
+        default: main
+      ios:
+        description: 'Also build the iOS app and upload it to TestFlight'
+        type: boolean
+        required: false
+        default: true
+
+# Jobs get no token permissions unless they ask for them below.
+permissions: {}
+
+# One release run at a time; a second waits rather than racing on the draft.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Actions are pinned to full commit SHAs (version in the trailing comment) so a
+# moved tag cannot change what runs next to the signing secrets.
+
+jobs:
+  # Works out what is being released and gets the one draft release for it.
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # create, update and clean the draft release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
+      release_id: ${{ steps.release.outputs.release_id }}
+      release_url: ${{ steps.release.outputs.release_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+
+      - name: Read and check the version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSHED_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Fails unless package.json, tauri.conf.json and Cargo.toml agree.
+          version="$(scripts/release-version.sh --verbose)"
+          tag="v${version}"
+          if [[ "$EVENT" == "push" && "$PUSHED_TAG" != "$tag" ]]; then
+            echo "::error::The tag $PUSHED_TAG does not match the version in package.json ($version). Push the tag $tag, or bump the version first."
+            exit 1
+          fi
+          sha="$(git rev-parse HEAD)"
+          # The release notes: the changelog's section for this version.
+          scripts/release-notes.sh "$version" > "$RUNNER_TEMP/release-notes.md"
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $sha"
+
+      - name: Get the draft release (reuse or create)
+        id: release
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const tag = process.env.TAG;
+            const sha = process.env.SHA;
+            const name = `Unicel ${tag}`;
+            const body = fs.readFileSync(process.env.NOTES_FILE, 'utf8');
+
+            // An existing tag must point at the commit being built: tags are
+            // never moved.
+            try {
+              const { data: ref } = await github.rest.git.getRef({ owner, repo, ref: `tags/${tag}` });
+              let target = ref.object.sha;
+              if (ref.object.type === 'tag') {
+                const { data: annotated } = await github.rest.git.getTag({ owner, repo, tag_sha: target });
+                target = annotated.object.sha;
+              }
+              if (target !== sha) {
+                core.setFailed(`The tag ${tag} already exists at ${target}, not at the commit being built (${sha}). Build the tag itself, or bump the version.`);
+                return;
+              }
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+
+            const releases = (await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 }))
+              .filter((r) => r.tag_name === tag);
+            const published = releases.find((r) => !r.draft);
+            if (published) {
+              core.setFailed(`${tag} is already published (${published.html_url}). Bump the version for a new release.`);
+              return;
+            }
+
+            const drafts = releases.sort((a, b) => b.created_at.localeCompare(a.created_at));
+            let release;
+            if (drafts.length > 0) {
+              release = drafts[0];
+              for (const extra of drafts.slice(1)) {
+                core.warning(`Another draft for ${tag} exists and is left alone: ${extra.html_url}. Delete it (scripts/wizard-install-workflows.sh offers to).`);
+              }
+              // A re-run starts clean: drop the assets of the previous attempt.
+              const assets = await github.paginate(github.rest.repos.listReleaseAssets, { owner, repo, release_id: release.id, per_page: 100 });
+              for (const asset of assets) {
+                core.info(`Deleting stale asset ${asset.name}`);
+                await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: asset.id });
+              }
+              ({ data: release } = await github.rest.repos.updateRelease({
+                owner, repo, release_id: release.id,
+                tag_name: tag, target_commitish: sha, name, body, draft: true, prerelease: false,
+              }));
+              core.info(`Reusing draft release ${release.id}`);
+            } else {
+              ({ data: release } = await github.rest.repos.createRelease({
+                owner, repo,
+                tag_name: tag, target_commitish: sha, name, body, draft: true, prerelease: false,
+              }));
+              core.info(`Created draft release ${release.id}`);
+            }
+            core.setOutput('release_id', String(release.id));
+            core.setOutput('release_url', release.html_url);
+
+  # npm dependencies install and run here, in a job with no secrets and a
+  # read-only token. The signing jobs below only receive the built files.
+  build-frontend:
+    name: build-frontend
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # Runs ESLint and the Vitest suite first (npm prebuild, decision D41).
+      - name: Build frontend
+        run: npm run build
+
+      - name: Upload frontend build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop:
+    name: desktop (${{ matrix.name }})
+    needs: [prepare, build-frontend]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: write   # upload the installers to the draft release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            os: macos
+            runner: macos-26
+            args: '--target aarch64-apple-darwin'
+          - name: macOS Intel
+            os: macos
+            runner: macos-26
+            args: '--target x86_64-apple-darwin'
+          - name: Windows
+            os: windows
+            runner: windows-latest
+            args: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+          targets: ${{ matrix.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      # Only the Tauri CLI is needed here. Exact versions from the lockfile,
+      # and no package install scripts run in this job.
+      - name: Install Tauri CLI from the lockfile
+        run: npm ci --ignore-scripts
+
+      - name: Download frontend build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-dist
+          path: dist
+
+      # ── macOS: Developer ID signing and notarization ──────────────────────
+      - name: Check the Apple secrets
+        if: matrix.os == 'macos'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          missing=""
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+                      APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_API_PRIVATE_KEY; do
+            [[ -n "${!name}" ]] || missing="$missing $name"
+          done
+          if [[ -n "$missing" ]]; then
+            echo "::error::Missing repository secrets:$missing. Run scripts/wizard-apple-release.sh (docs/RELEASING.md)."
+            exit 1
+          fi
+
+      # Tauri notarizes with the App Store Connect key when APPLE_API_KEY,
+      # APPLE_API_ISSUER and APPLE_API_KEY_PATH are set (and APPLE_ID is not).
+      - name: Write the App Store Connect key
+        if: matrix.os == 'macos'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/app-store-connect"
+          mkdir -p "$dir"
+          key="$dir/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key"
+          echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+
+      # .github/tauri-prebuilt-frontend.json removes beforeBuildCommand, so
+      # Tauri bundles the downloaded dist/ instead of running npm run build.
+      - name: Build, sign and notarize (macOS)
+        if: matrix.os == 'macos'
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          # APPLE_API_KEY_PATH comes from the step above.
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          includeUpdaterJson: false   # no auto-updater (D60)
+          args: ${{ matrix.args }} --config .github/tauri-prebuilt-frontend.json
+
+      - name: Remove the App Store Connect key
+        if: always() && matrix.os == 'macos'
+        run: rm -rf "$RUNNER_TEMP/app-store-connect"
+
+      # ── Windows: unsigned unless the signing secrets and variables exist ───
+      - name: Decide whether to sign (Windows)
+        id: winsign
+        if: matrix.os == 'windows'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$AZURE_CLIENT_ID" || -z "$AZURE_CLIENT_SECRET" || -z "$AZURE_TENANT_ID" \
+                || -z "$ENDPOINT" || -z "$ACCOUNT" || -z "$PROFILE" ]]; then
+            echo "::notice::Windows build is unsigned: the Azure Artifact Signing secrets and variables are not all set (docs/RELEASING.md)."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The values go into a command line: accept only plain names.
+          [[ "$ENDPOINT" =~ ^https://[A-Za-z0-9.-]+/?$ ]] || { echo "::error::AZURE_ARTIFACT_SIGNING_ENDPOINT is not an https URL"; exit 1; }
+          [[ "$ACCOUNT" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::AZURE_ARTIFACT_SIGNING_ACCOUNT is not a plain name"; exit 1; }
+          [[ "$PROFILE" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::AZURE_ARTIFACT_SIGNING_PROFILE is not a plain name"; exit 1; }
+          # Tauri runs signCommand for each executable and installer, with %1
+          # replaced by the file's path.
+          printf '{"bundle":{"windows":{"signCommand":"artifact-signing-cli -e %s -a %s -c %s -d Unicel %%1"}}}\n' \
+            "$ENDPOINT" "$ACCOUNT" "$PROFILE" > .github/tauri-windows-sign.generated.json
+          cat .github/tauri-windows-sign.generated.json
+          echo "sign=true" >> "$GITHUB_OUTPUT"
+          echo "config_arg=--config .github/tauri-windows-sign.generated.json" >> "$GITHUB_OUTPUT"
+
+      - name: Install artifact-signing-cli (Windows signing)
+        if: matrix.os == 'windows' && steps.winsign.outputs.sign == 'true'
+        run: cargo install --locked artifact-signing-cli --version 0.12.0
+
+      - name: Build (Windows)
+        if: matrix.os == 'windows'
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Read by artifact-signing-cli; empty (and unused) when not signing.
+          AZURE_CLIENT_ID: ${{ steps.winsign.outputs.sign == 'true' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ steps.winsign.outputs.sign == 'true' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_TENANT_ID: ${{ steps.winsign.outputs.sign == 'true' && secrets.AZURE_TENANT_ID || '' }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          includeUpdaterJson: false   # no auto-updater (D60)
+          args: ${{ matrix.args }} --config .github/tauri-prebuilt-frontend.json ${{ steps.winsign.outputs.config_arg }}
+
+  # The iOS app: built, signed through the App Store Connect key (Xcode's
+  # automatic signing) and uploaded to TestFlight. Its result is reported on
+  # its own: a failure here does not hold back the desktop release.
+  ios:
+    name: ios
+    needs: [prepare, build-frontend]
+    if: github.event_name != 'workflow_dispatch' || inputs.ios
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      # CFBundleVersion: unique and increasing per run and attempt, e.g. 57.1;
+      # CFBundleShortVersionString stays the app's version.
+      IOS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios
+
+      - name: Install Tauri CLI from the lockfile
+        run: npm ci --ignore-scripts
+
+      - name: Download frontend build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Check the App Store Connect secrets
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          missing=""
+          for name in APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_API_PRIVATE_KEY; do
+            [[ -n "${!name}" ]] || missing="$missing $name"
+          done
+          if [[ -n "$missing" ]]; then
+            echo "::error::Missing repository secrets:$missing. Run scripts/wizard-apple-release.sh (docs/RELEASING.md)."
+            exit 1
+          fi
+          xcodebuild -version
+          xcrun --find altool
+
+      # altool looks for the key as AuthKey_<id>.p8 in ~/.appstoreconnect/private_keys;
+      # the Tauri CLI takes its path from APPLE_API_KEY_PATH.
+      - name: Write the App Store Connect key
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$dir"
+          key="$dir/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key"
+          echo "APPLE_API_KEY_PATH=$key" >> "$GITHUB_ENV"
+
+      # bundle.iOS.bundleVersion sets CFBundleVersion (the Tauri CLI passes it
+      # to agvtool). Xcode's export must not renumber the build.
+      - name: Set the build number
+        run: |
+          set -euo pipefail
+          printf '{"bundle":{"iOS":{"bundleVersion":"%s"}}}\n' "$IOS_BUILD_NUMBER" > "$RUNNER_TEMP/ios-build-number.json"
+          plist=src-tauri/gen/apple/ExportOptions.plist
+          /usr/libexec/PlistBuddy -c "Delete :manageAppVersionAndBuildNumber" "$plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :manageAppVersionAndBuildNumber bool false" "$plist"
+          echo "Build number $IOS_BUILD_NUMBER"
+
+      # tauri:ios:build:appstore patches Info.plist's document types, then runs
+      # `tauri ios build --export-method app-store-connect`. With APPLE_API_KEY,
+      # APPLE_API_ISSUER and APPLE_API_KEY_PATH set, the Tauri CLI signs through
+      # Xcode's automatic signing with -allowProvisioningUpdates and the key.
+      - name: Build and sign the iOS app
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: >-
+          npm run tauri:ios:build:appstore --
+          --ci
+          --config .github/tauri-prebuilt-frontend.json
+          --config "$RUNNER_TEMP/ios-build-number.json"
+
+      - name: Check the IPA
+        id: ipa
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          ipa="$(find src-tauri/gen/apple/build -name '*.ipa' -print | head -n 1)"
+          [[ -n "$ipa" ]] || { echo "::error::No .ipa under src-tauri/gen/apple/build"; exit 1; }
+          work="$RUNNER_TEMP/ipa"
+          rm -rf "$work"; mkdir -p "$work"
+          unzip -q "$ipa" -d "$work"
+          app="$(find "$work/Payload" -maxdepth 1 -name '*.app' -print | head -n 1)"
+          short="$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")"
+          build="$(plutil -extract CFBundleVersion raw "$app/Info.plist")"
+          family="$(plutil -extract UIDeviceFamily json -o - "$app/Info.plist" || echo '?')"
+          echo "$ipa: version $short, build $build, device family $family"
+          [[ "$short" == "$VERSION" ]] || { echo "::error::CFBundleShortVersionString is $short, expected $VERSION"; exit 1; }
+          [[ "$build" == "$IOS_BUILD_NUMBER" ]] || { echo "::error::CFBundleVersion is $build, expected $IOS_BUILD_NUMBER"; exit 1; }
+          echo "Entitlements:"
+          codesign -d --entitlements - "$app" 2>/dev/null || true
+          echo "path=$ipa" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the IPA as a workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unicel-ios-${{ needs.prepare.outputs.version }}-${{ github.run_number }}.${{ github.run_attempt }}
+          path: ${{ steps.ipa.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload to TestFlight
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          IPA: ${{ steps.ipa.outputs.path }}
+        run: |
+          xcrun altool --upload-app --type ios --file "$IPA" \
+            --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+
+      - name: Remove the App Store Connect key
+        if: always()
+        run: rm -rf "$HOME/.appstoreconnect/private_keys"
+
+  # Publishes the draft (creating the tag at the commit built, if it was not
+  # pushed) once every desktop build passed. The iOS job is not waited for.
+  publish:
+    name: publish
+    needs: [prepare, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the release
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const { data } = await github.rest.repos.updateRelease({
+              owner, repo,
+              release_id: Number(process.env.RELEASE_ID),
+              target_commitish: process.env.SHA,
+              draft: false,
+              make_latest: 'true',
+            });
+            core.notice(`Published ${data.tag_name}: ${data.html_url}`);
+
+  # One table of results, whatever happened above.
+  report:
+    name: report
+    needs: [prepare, build-frontend, desktop, ios, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Summarize
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          RELEASE_URL: ${{ needs.prepare.outputs.release_url }}
+          PREPARE: ${{ needs.prepare.result }}
+          FRONTEND: ${{ needs.build-frontend.result }}
+          DESKTOP: ${{ needs.desktop.result }}
+          IOS: ${{ needs.ios.result }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: |
+          {
+            echo "## Release ${TAG:-?}"
+            echo
+            echo "Commit: \`${SHA:-?}\`"
+            echo
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "| prepare | $PREPARE |"
+            echo "| build-frontend | $FRONTEND |"
+            echo "| desktop (macOS x2, Windows) | $DESKTOP |"
+            echo "| publish (GitHub release) | $PUBLISH |"
+            echo "| ios (TestFlight) | $IOS |"
+            echo
+            if [[ "$PUBLISH" == "success" ]]; then
+              echo "Published: $RELEASE_URL"
+            else
+              echo "Not published. The draft (if any): $RELEASE_URL"
+            fi
+            if [[ "$IOS" != "success" ]]; then
+              echo
+              echo "iOS did not reach TestFlight ($IOS). The desktop release does not depend on it; see docs/RELEASING.md."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
